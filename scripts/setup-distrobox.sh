@@ -14,4 +14,5 @@ fi
 distrobox enter "$NAME" -- sudo dnf install -y \
   webkit2gtk4.1-devel openssl-devel curl wget file \
   libappindicator-gtk3-devel librsvg2-devel libxdo-devel \
-  gcc gcc-c++ make rpm-build nodejs npm
+  gcc gcc-c++ make rpm-build nodejs npm patchelf \
+  gstreamer1-plugins-base gstreamer1-plugins-good gstreamer1-plugins-bad-free
