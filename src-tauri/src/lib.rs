@@ -1,3 +1,4 @@
+mod downloads;
 mod nav;
 mod notifications;
 mod shortcuts;
@@ -21,7 +22,8 @@ fn build_main_window(app: &App) -> tauri::Result<WebviewWindow> {
     // Si parte dalla pagina locale, che controlla la connessione e poi naviga su endstep.cc.
     let url = WebviewUrl::App("index.html".into());
     let builder = WebviewWindowBuilder::new(app, MAIN_LABEL, url);
-    nav::attach(builder, app.handle().clone())
+    let builder = nav::attach(builder, app.handle().clone());
+    downloads::attach(builder)
         .title("Endstep")
         .inner_size(1440.0, 900.0)
         .min_inner_size(1024.0, 640.0)

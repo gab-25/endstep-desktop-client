@@ -19,7 +19,6 @@ pub fn show_notification<R: Runtime>(
 }
 
 /// Notifica semplice generata dall'app (es. download completato), senza clic verso la pagina.
-#[allow(dead_code)] // usata dai download (Task 5)
 pub fn notify_simple<R: Runtime>(app: &AppHandle<R>, title: &str, body: &str) {
     if let Err(err) = platform::show(app.clone(), None, title.to_owned(), body.to_owned(), None) {
         eprintln!("notifica non mostrata: {err}");
