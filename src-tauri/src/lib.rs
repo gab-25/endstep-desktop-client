@@ -30,6 +30,7 @@ fn build_main_window(app: &App) -> tauri::Result<WebviewWindow> {
         .background_color(Color(0x0a, 0x08, 0x06, 0xff))
         .zoom_hotkeys_enabled(true)
         .initialization_script(include_str!("../scripts/notification-shim.js"))
+        .initialization_script(include_str!("../scripts/shortcuts.js"))
         .build()
 }
 
@@ -48,6 +49,12 @@ pub fn run() {
             shortcuts::toggle_fullscreen
         ])
         .setup(|app| {
+            #[cfg(target_os = "macos")]
+            {
+                app.manage(shortcuts::Zoom::default());
+                app.set_menu(shortcuts::build_menu(app.handle())?)?;
+                app.on_menu_event(shortcuts::handle_menu_event);
+            }
             build_main_window(app)?;
             Ok(())
         })
