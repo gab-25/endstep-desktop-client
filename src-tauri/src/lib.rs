@@ -4,9 +4,6 @@ use tauri::{webview::Color, App, Manager, WebviewUrl, WebviewWindow, WebviewWind
 
 /// Etichetta dell'unica finestra dell'app.
 pub const MAIN_LABEL: &str = "main";
-/// Origine di gioco.
-pub const START_URL: &str = "https://endstep.cc/";
-
 /// Porta in primo piano la finestra principale, se esiste.
 fn focus_main<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
     if let Some(window) = app.get_webview_window(MAIN_LABEL) {
@@ -18,7 +15,8 @@ fn focus_main<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
 
 /// Crea la finestra principale. I task successivi aggiungono qui handler e script.
 fn build_main_window(app: &App) -> tauri::Result<WebviewWindow> {
-    let url = WebviewUrl::External(START_URL.parse().expect("START_URL valido"));
+    // Si parte dalla pagina locale, che controlla la connessione e poi naviga su START_URL.
+    let url = WebviewUrl::App("index.html".into());
     let builder = WebviewWindowBuilder::new(app, MAIN_LABEL, url);
     nav::attach(builder, app.handle().clone())
         .title("Endstep")

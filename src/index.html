@@ -1,3 +1,62 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><title>Endstep</title></head>
-<body style="background:#0a0806"></body></html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Endstep</title>
+    <style>
+      :root { color-scheme: dark; }
+      html, body { height: 100%; margin: 0; }
+      body {
+        background: #0a0806;
+        color: #e8e2d6;
+        font: 16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
+        display: grid;
+        place-items: center;
+        text-align: center;
+      }
+      main { max-width: 26rem; padding: 2rem; }
+      h1 { font-size: 1.25rem; font-weight: 600; margin: 0 0 .5rem; }
+      p { margin: 0 0 1.5rem; color: #b5ab9a; }
+      button {
+        font: inherit;
+        color: #0a0806;
+        background: #d8b46a;
+        border: 0;
+        border-radius: .5rem;
+        padding: .6rem 1.4rem;
+        cursor: pointer;
+      }
+      button:focus-visible { outline: 2px solid #f3e2b8; outline-offset: 3px; }
+      [hidden] { display: none; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <section id="checking" aria-live="polite">
+        <p>Connecting to Endstep…</p>
+      </section>
+      <section id="offline" hidden aria-live="polite">
+        <h1>Can't reach Endstep</h1>
+        <p>Check your connection. We'll retry automatically when you're back online.</p>
+        <button id="retry" type="button">Try again</button>
+      </section>
+    </main>
+    <script type="module">
+      import { startConnect } from "./connect.mjs";
+
+      const checking = document.getElementById("checking");
+      const offline = document.getElementById("offline");
+      const options = {
+        fetchFn: (...args) => fetch(...args),
+        win: window,
+        url: "https://endstep.cc/",
+        timeoutMs: 8000,
+        onChecking: () => { checking.hidden = false; offline.hidden = true; },
+        onOffline: () => { checking.hidden = true; offline.hidden = false; },
+      };
+      document.getElementById("retry").addEventListener("click", () => startConnect(options));
+      startConnect(options);
+    </script>
+  </body>
+</html>
