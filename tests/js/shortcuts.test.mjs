@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
-const { shortcutAction, installShortcuts } = require("../../src-tauri/scripts/shortcuts.js");
+const { shortcutAction, installShortcuts, shouldInstallShortcuts } = require("../../src-tauri/scripts/shortcuts.js");
 
 const k = (key, mods = {}) => ({
   key,
@@ -26,9 +26,9 @@ test("reload keys", () => {
 });
 
 test("manifest shortcuts", () => {
-  assert.deepEqual(shortcutAction(k("1", { ctrlKey: true })), { type: "go", path: "/" });
-  assert.deepEqual(shortcutAction(k("2", { ctrlKey: true })), { type: "go", path: "/decks" });
-  assert.deepEqual(shortcutAction(k("3", { metaKey: true })), { type: "go", path: "/cubes" });
+  assert.deepEqual(shortcutAction(k("1", { ctrlKey: true })), { type: "go", url: "https://endstep.cc/" });
+  assert.deepEqual(shortcutAction(k("2", { ctrlKey: true })), { type: "go", url: "https://endstep.cc/decks" });
+  assert.deepEqual(shortcutAction(k("3", { metaKey: true })), { type: "go", url: "https://endstep.cc/cubes" });
 });
 
 test("plain digits and modified combos are ignored", () => {
@@ -61,7 +61,7 @@ test("installShortcuts routes go and fullscreen", () => {
 
   const go = keydown("2", { ctrlKey: true });
   win.dispatchEvent(go);
-  assert.deepEqual(win.location.assign.mock.calls[0].arguments, ["/decks"]);
+  assert.deepEqual(win.location.assign.mock.calls[0].arguments, ["https://endstep.cc/decks"]);
   assert.equal(go.defaultPrevented, true);
 
   win.dispatchEvent(keydown("F11"));
@@ -86,4 +86,12 @@ test("fullscreen invoke failure does not throw into the page", async () => {
   installShortcuts(win, mock.fn(async () => { throw new Error("ipc down"); }));
   assert.doesNotThrow(() => win.dispatchEvent(keydown("F11")));
   await new Promise((r) => setImmediate(r));
+});
+
+test("shortcuts are installed on endstep and on the Discord login pages", () => {
+  assert.equal(shouldInstallShortcuts("endstep.cc"), true);
+  assert.equal(shouldInstallShortcuts("api.endstep.cc"), true);
+  assert.equal(shouldInstallShortcuts("discord.com"), true);
+  assert.equal(shouldInstallShortcuts("evilendstep.cc"), false);
+  assert.equal(shouldInstallShortcuts("example.com"), false);
 });

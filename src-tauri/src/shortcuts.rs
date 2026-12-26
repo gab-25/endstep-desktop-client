@@ -24,6 +24,16 @@ const ZOOM_STEP: f64 = 0.1;
 const ZOOM_MIN: f64 = 0.5;
 const ZOOM_MAX: f64 = 3.0;
 
+/// URL di destinazione delle voci di navigazione del menu (assoluti, validi anche fuori da endstep.cc).
+pub fn menu_target(id: &str) -> Option<&'static str> {
+    match id {
+        "go_play" => Some("https://endstep.cc/"),
+        "go_decks" => Some("https://endstep.cc/decks"),
+        "go_cubes" => Some("https://endstep.cc/cubes"),
+        _ => None,
+    }
+}
+
 /// Livello di zoom corrente (solo per le voci di menu macOS).
 pub struct Zoom(pub Mutex<f64>);
 
@@ -110,9 +120,12 @@ pub fn build_menu<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub fn handle_menu_event<R: Runtime>(app: &AppHandle<R>, event: MenuEvent) {
     let Some(window) = app.get_webview_window(crate::MAIN_LABEL) else { return };
-    let go = |path: &str| {
-        let _ = window.eval(format!("location.assign({path:?})"));
-    };
+    if let Some(target) = menu_target(event.id().as_ref()) {
+        if let Ok(url) = target.parse() {
+            let _ = window.navigate(url);
+        }
+        return;
+    }
     let zoom = |delta: f64| {
         let state = app.state::<Zoom>();
         let mut level = state.0.lock().unwrap();
@@ -120,9 +133,6 @@ pub fn handle_menu_event<R: Runtime>(app: &AppHandle<R>, event: MenuEvent) {
         let _ = window.set_zoom(*level);
     };
     match event.id().as_ref() {
-        "go_play" => go("/"),
-        "go_decks" => go("/decks"),
-        "go_cubes" => go("/cubes"),
         "reload" => {
             let _ = window.reload();
         }
@@ -143,6 +153,14 @@ pub fn handle_menu_event<R: Runtime>(app: &AppHandle<R>, event: MenuEvent) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn menu_navigation_uses_absolute_endstep_urls() {
+        assert_eq!(menu_target("go_play"), Some("https://endstep.cc/"));
+        assert_eq!(menu_target("go_decks"), Some("https://endstep.cc/decks"));
+        assert_eq!(menu_target("go_cubes"), Some("https://endstep.cc/cubes"));
+        assert_eq!(menu_target("reload"), None);
+    }
 
     #[test]
     fn zoom_steps_and_clamps() {

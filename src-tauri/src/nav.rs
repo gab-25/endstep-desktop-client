@@ -2,6 +2,7 @@
 
 use tauri::{webview::NewWindowResponse, AppHandle, Manager, Runtime, WebviewWindowBuilder};
 use tauri_plugin_opener::OpenerExt;
+use std::sync::{Arc, Mutex};
 use url::Url;
 
 #[derive(Debug, PartialEq, Eq)]
@@ -53,8 +54,56 @@ pub fn classify(url: &Url) -> NavDecision {
     }
 }
 
-/// Apre un URL nel browser di sistema; gli errori vengono solo registrati.
-fn open_external<R: Runtime>(app: &AppHandle<R>, url: &Url) {
+/// Cosa fare con una richiesta di nuova finestra (`target=_blank`, `window.open`).
+#[derive(Debug, PartialEq, Eq)]
+pub enum NewWindowAction {
+    /// Carica l'URL nella finestra principale.
+    NavigateMain,
+    /// Apri l'URL nel browser di sistema.
+    OpenExternal,
+    /// Ignora la richiesta.
+    Ignore,
+}
+
+pub fn new_window_action(url: &Url) -> NewWindowAction {
+    match classify(url) {
+        // Una nuova finestra vuota, blob o data sostituirebbe il gioco con una pagina senza via d'uscita.
+        NavDecision::InApp if matches!(url.scheme(), "about" | "blob" | "data") => NewWindowAction::Ignore,
+        NavDecision::InApp => NewWindowAction::NavigateMain,
+        NavDecision::External => NewWindowAction::OpenExternal,
+        NavDecision::Ignore => NewWindowAction::Ignore,
+    }
+}
+
+/// Limita le aperture automatiche nel browser di sistema: su Linux e macOS anche gli
+/// iframe passano dall'handler di navigazione, e un iframe in loop aprirebbe schede all'infinito.
+pub struct ExternalOpenGate {
+    last: Option<std::time::Instant>,
+}
+
+impl ExternalOpenGate {
+    pub const MIN_INTERVAL: std::time::Duration = std::time::Duration::from_secs(2);
+
+    pub fn new() -> Self {
+        Self { last: None }
+    }
+
+    /// true se un'apertura all'istante `now` è permessa (e la registra).
+    pub fn allow(&mut self, now: std::time::Instant) -> bool {
+        if self.last.is_some_and(|last| now.duration_since(last) < Self::MIN_INTERVAL) {
+            return false;
+        }
+        self.last = Some(now);
+        true
+    }
+}
+
+/// Apre un URL nel browser di sistema, al massimo una volta ogni `MIN_INTERVAL`.
+fn open_external<R: Runtime>(app: &AppHandle<R>, gate: &Mutex<ExternalOpenGate>, url: &Url) {
+    if !gate.lock().unwrap().allow(std::time::Instant::now()) {
+        eprintln!("apertura esterna di {url} ignorata (troppo ravvicinata)");
+        return;
+    }
     if let Err(err) = app.opener().open_url(url.as_str(), None::<&str>) {
         eprintln!("impossibile aprire {url} nel browser: {err}");
     }
@@ -65,19 +114,20 @@ pub fn attach<'a, R: Runtime, M: Manager<R>>(
     builder: WebviewWindowBuilder<'a, R, M>,
     app: AppHandle<R>,
 ) -> WebviewWindowBuilder<'a, R, M> {
-    let nav_app = app.clone();
+    let gate = Arc::new(Mutex::new(ExternalOpenGate::new()));
+    let (nav_app, nav_gate) = (app.clone(), gate.clone());
     builder
         .on_navigation(move |url| match classify(url) {
             NavDecision::InApp => true,
             NavDecision::External => {
-                open_external(&nav_app, url);
+                open_external(&nav_app, &nav_gate, url);
                 false
             }
             NavDecision::Ignore => false,
         })
         .on_new_window(move |url, _features| {
-            match classify(&url) {
-                NavDecision::InApp => {
+            match new_window_action(&url) {
+                NewWindowAction::NavigateMain => {
                     // I target=_blank interni restano nella finestra principale.
                     // La navigazione è rimandata per non agire dentro la callback della webview.
                     let app = app.clone();
@@ -87,8 +137,8 @@ pub fn attach<'a, R: Runtime, M: Manager<R>>(
                         }
                     });
                 }
-                NavDecision::External => open_external(&app, &url),
-                NavDecision::Ignore => {}
+                NewWindowAction::OpenExternal => open_external(&app, &gate, &url),
+                NewWindowAction::Ignore => {}
             }
             NewWindowResponse::Deny
         })
@@ -160,5 +210,34 @@ mod tests {
     fn dangerous_schemes_are_ignored() {
         assert_eq!(c("javascript:alert(1)"), NavDecision::Ignore);
         assert_eq!(c("file:///etc/passwd"), NavDecision::Ignore);
+    }
+
+    #[test]
+    fn blank_blob_and_data_new_windows_are_ignored() {
+        let w = |s: &str| new_window_action(&Url::parse(s).unwrap());
+        assert_eq!(w("about:blank"), NewWindowAction::Ignore);
+        assert_eq!(w("blob:https://endstep.cc/0f0e"), NewWindowAction::Ignore);
+        assert_eq!(w("data:text/plain,hi"), NewWindowAction::Ignore);
+        assert_eq!(w("javascript:alert(1)"), NewWindowAction::Ignore);
+    }
+
+    #[test]
+    fn endstep_new_windows_load_in_main_and_others_go_external() {
+        let w = |s: &str| new_window_action(&Url::parse(s).unwrap());
+        assert_eq!(w("https://endstep.cc/decks"), NewWindowAction::NavigateMain);
+        assert_eq!(w("https://discord.com/oauth2/authorize?x=1"), NewWindowAction::NavigateMain);
+        assert_eq!(w("https://www.patreon.com/c/endstep"), NewWindowAction::OpenExternal);
+        assert_eq!(w("mailto:contact@endstep.cc"), NewWindowAction::OpenExternal);
+    }
+
+    #[test]
+    fn external_opens_are_rate_limited() {
+        use std::time::{Duration, Instant};
+        let mut gate = ExternalOpenGate::new();
+        let t0 = Instant::now();
+        assert!(gate.allow(t0));
+        assert!(!gate.allow(t0 + Duration::from_millis(500)));
+        assert!(!gate.allow(t0 + Duration::from_millis(1900)));
+        assert!(gate.allow(t0 + ExternalOpenGate::MIN_INTERVAL));
     }
 }
