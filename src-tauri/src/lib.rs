@@ -1,3 +1,5 @@
+mod nav;
+
 use tauri::{webview::Color, App, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
 /// Etichetta dell'unica finestra dell'app.
@@ -17,7 +19,8 @@ fn focus_main<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
 /// Crea la finestra principale. I task successivi aggiungono qui handler e script.
 fn build_main_window(app: &App) -> tauri::Result<WebviewWindow> {
     let url = WebviewUrl::External(START_URL.parse().expect("START_URL valido"));
-    WebviewWindowBuilder::new(app, MAIN_LABEL, url)
+    let builder = WebviewWindowBuilder::new(app, MAIN_LABEL, url);
+    nav::attach(builder, app.handle().clone())
         .title("Endstep")
         .inner_size(1440.0, 900.0)
         .min_inner_size(1024.0, 640.0)
@@ -34,6 +37,7 @@ pub fn run() {
             focus_main(app);
         }))
         .plugin(tauri_plugin_window_state::Builder::default().build())
+        .plugin(tauri_plugin_opener::init())
         .setup(|app| {
             build_main_window(app)?;
             Ok(())
