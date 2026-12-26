@@ -1,0 +1,13 @@
+{
+  "name": "endstep-desktop-client",
+  "private": true,
+  "version": "0.1.0",
+  "license": "GPL-3.0-only",
+  "scripts": {
+    "tauri": "tauri",
+    "test": "node --test tests/js/"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "2.13.1"
+  }
+}
