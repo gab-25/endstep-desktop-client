@@ -1,2 +1,2 @@
 # endstep-desktop-client
-Endstep Desktop Client
+Unofficial Endstep Desktop Client
