@@ -1,6 +1,6 @@
 [package]
 name = "endstep-desktop"
-version = "0.1.0"
+version = "1.0.0"
 description = "Unofficial desktop client for Endstep"
 license = "GPL-3.0-only"
 edition = "2021"
