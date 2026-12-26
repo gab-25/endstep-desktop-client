@@ -17,9 +17,6 @@ pub fn toggle_fullscreen<R: Runtime>(window: WebviewWindow<R>) -> Result<(), Str
     window.set_fullscreen(!fullscreen).map_err(|e| e.to_string())
 }
 
-/// Id della voce di menu "Check for Updates…" (gestita in lib.rs con updates::check_for_updates).
-pub const CHECK_UPDATES_ID: &str = "check_updates";
-
 const ZOOM_STEP: f64 = 0.1;
 const ZOOM_MIN: f64 = 0.5;
 const ZOOM_MAX: f64 = 3.0;
@@ -71,7 +68,6 @@ pub fn build_menu<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
         true,
         &[
             &about,
-            &MenuItem::with_id(app, CHECK_UPDATES_ID, "Check for Updates…", true, None::<&str>)?,
             &PredefinedMenuItem::separator(app)?,
             &MenuItem::with_id(app, "go_play", "Play", true, Some("CmdOrCtrl+1"))?,
             &MenuItem::with_id(app, "go_decks", "Decks", true, Some("CmdOrCtrl+2"))?,

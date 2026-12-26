@@ -13,27 +13,21 @@ A native desktop app for [Endstep](https://endstep.cc), to use instead of instal
 - Shows Endstep's notifications as system notifications.
 - Saves downloads (replays, CSV exports) to your Downloads folder.
 - Shows a "Can't reach Endstep" page when you're offline, and retries automatically when your connection comes back.
-- Updates itself (see below).
 
 ## Download
 
-Get the latest version from the [Releases page](https://github.com/gab-25/endstep-desktop-client/releases/latest).
+For now the app is released for **Linux only**, as an AppImage. Get `Endstep_<version>_amd64.AppImage` from the [Releases page](https://github.com/gab-25/endstep-desktop-client/releases/latest), make it executable and run it:
 
-| System | Recommended file | Updates |
-|--------|------------------|---------|
-| Linux | `.AppImage` | automatic |
-| Linux (Debian/Ubuntu, Fedora) | `.deb` / `.rpm` | manual: the app tells you when a new version is out |
-| Windows | `-setup.exe` | automatic |
-| macOS | `.dmg` (Apple Silicon and Intel) | automatic |
+```bash
+chmod +x Endstep_*_amd64.AppImage
+./Endstep_*_amd64.AppImage
+```
 
-The app is not code-signed yet, so your system will warn you the first time:
-
-- **macOS:** right-click the app in Applications, choose **Open**, then confirm.
-- **Windows:** on the SmartScreen prompt, click **More info**, then **Run anyway**.
+The app doesn't update itself: to get a new version, download the new AppImage from the Releases page and replace the old one.
 
 ## Keyboard shortcuts
 
-On Linux and Windows the window has no menu bar, so the shortcuts do the work:
+The window has no menu bar, so the shortcuts do the work:
 
 | Shortcut | Action |
 |----------|--------|
@@ -42,11 +36,8 @@ On Linux and Windows the window has no menu bar, so the shortcuts do the work:
 | Ctrl+1 / Ctrl+2 / Ctrl+3 | Play / Decks / Cubes |
 | Ctrl+plus / Ctrl+minus / Ctrl+0 | Zoom in / out / reset |
 
-On macOS the same actions are in the menu bar, with Cmd instead of Ctrl (full screen is Ctrl+Cmd+F).
-
 ## Known limitations
 
-- Clicking a notification brings the window to the front and opens the related page only on Linux. On macOS and Windows the notification is shown, but clicking it does nothing.
 - If Endstep changes how its site works, some integrations may need an app update.
 
 ## Development
@@ -60,19 +51,17 @@ npm ci
 npx tauri dev                     # run the app
 npm test                          # JavaScript tests
 cargo test --manifest-path src-tauri/Cargo.toml
-npx tauri build                   # AppImage, .deb and .rpm in src-tauri/target/release/bundle/
+npx tauri build                   # AppImage in src-tauri/target/release/bundle/appimage/
 ```
 
 The AppImage bundles GStreamer so Endstep's sounds play. Fedora keeps the GStreamer plugins in `/usr/lib64`, so point the bundler at them when building locally:
 
 ```bash
 GSTREAMER_PLUGINS_DIR=/usr/lib64/gstreamer-1.0 GSTREAMER_HELPERS_DIR=/usr/libexec/gstreamer-1.0 \
-  npx tauri build -c '{"bundle":{"createUpdaterArtifacts":false}}'
+  npx tauri build
 ```
 
-(`createUpdaterArtifacts` is turned off here because signing update packages needs the release key, which only CI has.)
-
-Releases are built by GitHub Actions when a `v*` tag is pushed. They need the updater signing key in the `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` secrets, and its public key in `src-tauri/tauri.conf.json`.
+Releases are built by GitHub Actions when a `v*` tag is pushed: the workflow creates a draft release with the AppImage, to be published by hand.
 
 ## License
 
