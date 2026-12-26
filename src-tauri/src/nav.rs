@@ -54,6 +54,12 @@ pub fn classify(url: &Url) -> NavDecision {
     }
 }
 
+/// true se `url` appartiene al server di sviluppo della CLI di Tauri (`tauri dev` serve la
+/// pagina locale da `devUrl`, es. `http://127.0.0.1:1430/`). `dev_origin` è `None` nelle build release.
+pub fn is_dev_origin(url: &Url, dev_origin: Option<&Url>) -> bool {
+    dev_origin.is_some_and(|dev| url.origin() == dev.origin())
+}
+
 /// Cosa fare con una richiesta di nuova finestra (`target=_blank`, `window.open`).
 #[derive(Debug, PartialEq, Eq)]
 pub enum NewWindowAction {
@@ -116,8 +122,11 @@ pub fn attach<'a, R: Runtime, M: Manager<R>>(
 ) -> WebviewWindowBuilder<'a, R, M> {
     let gate = Arc::new(Mutex::new(ExternalOpenGate::new()));
     let (nav_app, nav_gate) = (app.clone(), gate.clone());
+    // Solo in sviluppo: con `tauri dev` la pagina locale arriva dal server della CLI.
+    let dev_origin = if tauri::is_dev() { app.config().build.dev_url.clone() } else { None };
     builder
         .on_navigation(move |url| match classify(url) {
+            _ if is_dev_origin(url, dev_origin.as_ref()) => true,
             NavDecision::InApp => true,
             NavDecision::External => {
                 open_external(&nav_app, &nav_gate, url);
@@ -239,5 +248,17 @@ mod tests {
         assert!(!gate.allow(t0 + Duration::from_millis(500)));
         assert!(!gate.allow(t0 + Duration::from_millis(1900)));
         assert!(gate.allow(t0 + ExternalOpenGate::MIN_INTERVAL));
+    }
+
+    #[test]
+    fn dev_server_origin_is_local_only_in_dev() {
+        let dev = Url::parse("http://127.0.0.1:1430/").unwrap();
+        let u = |s: &str| Url::parse(s).unwrap();
+        assert!(is_dev_origin(&u("http://127.0.0.1:1430/"), Some(&dev)));
+        assert!(is_dev_origin(&u("http://127.0.0.1:1430/index.html?x=1"), Some(&dev)));
+        assert!(!is_dev_origin(&u("http://127.0.0.1:1431/"), Some(&dev)));
+        assert!(!is_dev_origin(&u("http://localhost:1430/"), Some(&dev)));
+        assert!(!is_dev_origin(&u("https://127.0.0.1:1430/"), Some(&dev)));
+        assert!(!is_dev_origin(&u("http://127.0.0.1:1430/"), None));
     }
 }
