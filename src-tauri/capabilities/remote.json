@@ -1,0 +1,10 @@
+{
+  "$schema": "../gen/schemas/remote-schema.json",
+  "identifier": "remote",
+  "description": "Comandi dell'app che le pagine di endstep.cc possono chiamare",
+  "windows": ["main"],
+  "remote": {
+    "urls": ["https://endstep.cc/*", "https://*.endstep.cc/*"]
+  },
+  "permissions": ["allow-show-notification", "allow-toggle-fullscreen"]
+}

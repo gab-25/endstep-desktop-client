@@ -1,9 +1,12 @@
 mod nav;
+mod notifications;
+mod shortcuts;
 
 use tauri::{webview::Color, App, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
 /// Etichetta dell'unica finestra dell'app.
 pub const MAIN_LABEL: &str = "main";
+
 /// Porta in primo piano la finestra principale, se esiste.
 fn focus_main<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
     if let Some(window) = app.get_webview_window(MAIN_LABEL) {
@@ -15,7 +18,7 @@ fn focus_main<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
 
 /// Crea la finestra principale. I task successivi aggiungono qui handler e script.
 fn build_main_window(app: &App) -> tauri::Result<WebviewWindow> {
-    // Si parte dalla pagina locale, che controlla la connessione e poi naviga su START_URL.
+    // Si parte dalla pagina locale, che controlla la connessione e poi naviga su endstep.cc.
     let url = WebviewUrl::App("index.html".into());
     let builder = WebviewWindowBuilder::new(app, MAIN_LABEL, url);
     nav::attach(builder, app.handle().clone())
@@ -24,6 +27,7 @@ fn build_main_window(app: &App) -> tauri::Result<WebviewWindow> {
         .min_inner_size(1024.0, 640.0)
         .background_color(Color(0x0a, 0x08, 0x06, 0xff))
         .zoom_hotkeys_enabled(true)
+        .initialization_script(include_str!("../scripts/notification-shim.js"))
         .build()
 }
 
@@ -36,6 +40,11 @@ pub fn run() {
         }))
         .plugin(tauri_plugin_window_state::Builder::default().build())
         .plugin(tauri_plugin_opener::init())
+        .plugin(notifications::init())
+        .invoke_handler(tauri::generate_handler![
+            notifications::show_notification,
+            shortcuts::toggle_fullscreen
+        ])
         .setup(|app| {
             build_main_window(app)?;
             Ok(())
