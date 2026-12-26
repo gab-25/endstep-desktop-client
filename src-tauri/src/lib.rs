@@ -2,6 +2,7 @@ mod downloads;
 mod nav;
 mod notifications;
 mod shortcuts;
+mod updates;
 
 use tauri::{webview::Color, App, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
@@ -44,6 +45,9 @@ pub fn run() {
         .plugin(tauri_plugin_window_state::Builder::default().build())
         .plugin(tauri_plugin_opener::init())
         .plugin(notifications::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_process::init())
+        .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
             notifications::show_notification,
             shortcuts::toggle_fullscreen
@@ -53,9 +57,16 @@ pub fn run() {
             {
                 app.manage(shortcuts::Zoom::default());
                 app.set_menu(shortcuts::build_menu(app.handle())?)?;
-                app.on_menu_event(shortcuts::handle_menu_event);
+                app.on_menu_event(|app, event| {
+                    if event.id().as_ref() == shortcuts::CHECK_UPDATES_ID {
+                        tauri::async_runtime::spawn(updates::check_for_updates(app.clone(), true));
+                    } else {
+                        shortcuts::handle_menu_event(app, event);
+                    }
+                });
             }
             build_main_window(app)?;
+            tauri::async_runtime::spawn(updates::check_for_updates(app.handle().clone(), false));
             Ok(())
         })
         .run(tauri::generate_context!())

@@ -17,7 +17,7 @@ pub fn toggle_fullscreen<R: Runtime>(window: WebviewWindow<R>) -> Result<(), Str
     window.set_fullscreen(!fullscreen).map_err(|e| e.to_string())
 }
 
-/// Id della voce di menu "Check for Updates…", collegata nel Task degli aggiornamenti.
+/// Id della voce di menu "Check for Updates…" (gestita in lib.rs con updates::check_for_updates).
 pub const CHECK_UPDATES_ID: &str = "check_updates";
 
 const ZOOM_STEP: f64 = 0.1;
