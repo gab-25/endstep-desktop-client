@@ -47,18 +47,18 @@ On Linux the build dependencies live in a [distrobox](https://distrobox.it) cont
 ```bash
 bash scripts/setup-distrobox.sh   # creates the endstep-dev container (Fedora) with Tauri's dependencies
 distrobox enter endstep-dev
-cargo install tauri-cli --version "^2" --locked   # once: provides `cargo tauri`
-cargo tauri dev                   # run the app
+npm ci                            # once: installs the Tauri CLI pinned in package.json
+npm run tauri dev                 # run the app
 npm test                          # JavaScript tests
 cargo test --manifest-path src-tauri/Cargo.toml
-cargo tauri build                 # AppImage in src-tauri/target/release/bundle/appimage/
+npm run tauri build               # AppImage in src-tauri/target/release/bundle/appimage/
 ```
 
 The AppImage bundles GStreamer so Endstep's sounds play. Fedora keeps the GStreamer plugins in `/usr/lib64`, so point the bundler at them when building locally:
 
 ```bash
 GSTREAMER_PLUGINS_DIR=/usr/lib64/gstreamer-1.0 GSTREAMER_HELPERS_DIR=/usr/libexec/gstreamer-1.0 \
-  cargo tauri build
+  npm run tauri build
 ```
 
 Releases are built by GitHub Actions when a `v*` tag is pushed: the workflow creates a draft release with the AppImage, to be published by hand.
