@@ -27,7 +27,6 @@ var _requested: Dictionary = {} # nomi già chiesti al catalogo
 var _player_count := 2
 var _bottom := 0
 var _top := 1
-var _prev_life: Dictionary = {} # seat -> vita
 var _clock_ms: Dictionary = {} # seat -> ms rimasti all'arrivo dello stato
 var _clock_running := -1
 var _clock_at := 0
@@ -74,7 +73,6 @@ func set_feed(f: GameFeed) -> void:
 	f.prompt_changed.connect(_on_prompt)
 	f.event_received.connect(_on_event)
 	_log.clear()
-	_prev_life.clear()
 	if f.state != null:
 		_apply_state(f.state)
 
@@ -648,10 +646,7 @@ func _update_huds(st: GameState) -> void:
 		(hud["initial"] as Label).text = p.name.substr(0, 1).to_upper()
 		var life_l: Label = hud["life"]
 		life_l.text = str(p.life)
-		if _prev_life.has(seat) and p.life < int(_prev_life[seat]):
-			life_l.modulate = Color(1.0, 0.55, 0.5)
-			create_tween().tween_property(life_l, "modulate", Color.WHITE, 1.2)
-		_prev_life[seat] = p.life
+		# L'impulso sulla vita è dell'EventAnimator (segue le impostazioni degli effetti).
 		_set_zone(hud["library"], p.library_size)
 		_set_zone(hud["graveyard"], p.graveyard.size())
 		_set_zone(hud["exile"], p.exile.size())

@@ -34,6 +34,7 @@ var _busy := false
 var _fx: Array[Node] = []
 var _fx_tweens: Array[Tween] = []
 var _tinted: Array[Control] = []
+var _prop_tweens: Dictionary = {}
 
 
 func attach_table(t: Table) -> void:
@@ -121,10 +122,11 @@ func sound_for(ev: Dictionary) -> String:
 		"TURN_BEGAN":
 			return "turn_start"
 		"GAME_OUTCOME":
-			if not ev.has("playerIndex"):
-				return ""
+			# `playerIndex` è il vincitore ("Winner: Player B"). Lo spettatore non sente nulla.
 			var local: int = table.feed.local_seat if table != null and table.feed != null else -1
-			return "win" if local < 0 or Card.to_int(ev["playerIndex"], -2) == local else "lose"
+			if local < 0 or not ev.has("playerIndex"):
+				return ""
+			return "win" if Card.to_int(ev["playerIndex"], -2) == local else "lose"
 	return ""
 
 
@@ -143,8 +145,11 @@ func enqueue(ev: Dictionary) -> void:
 	if sound_for(ev) == "" and not _animates(ev):
 		return
 	_queue.append({"event": ev, "dur": duration_for(ev)})
-	while _queue.size() > MAX_PENDING:
-		_queue.pop_front()
+	if _queue.size() > MAX_PENDING:
+		# Come il flush: gli effetti più vecchi si scartano, dei loro suoni resta il più recente.
+		var dropped: Array = _queue.slice(0, _queue.size() - MAX_PENDING)
+		_queue = _queue.slice(_queue.size() - MAX_PENDING)
+		_play(_last_sound(dropped))
 	_refresh_pending()
 	if not _busy:
 		_start_next()
@@ -222,12 +227,16 @@ func on_prompt(prompt: PendingAction, can_act: bool) -> void:
 	flush()
 
 
+func _last_sound(items: Array) -> String:
+	for i in range(items.size() - 1, -1, -1):
+		var snd := sound_for(items[i]["event"])
+		if snd != "":
+			return snd
+	return ""
+
+
 func flush() -> void:
-	var last := ""
-	for i in range(_queue.size() - 1, -1, -1):
-		last = sound_for(_queue[i]["event"])
-		if last != "":
-			break
+	var last := _last_sound(_queue)
 	_queue.clear()
 	_busy = false
 	_left = 0.0
@@ -239,9 +248,18 @@ func flush() -> void:
 
 # --- effetti ----------------------------------------------------------------------------------
 
-func _tween() -> Tween:
+## Se `owner`/`key` sono dati, ferma il tween precedente sulla stessa proprietà dello stesso nodo.
+func _tween(owner: Object = null, key: String = "") -> Tween:
 	tweens_created += 1
+	if owner != null:
+		var k := "%d:%s" % [owner.get_instance_id(), key]
+		var old: Tween = _prop_tweens.get(k)
+		if old != null and old.is_valid():
+			old.kill()
+		_prop_tweens[k] = null
 	var tw := create_tween()
+	if owner != null:
+		_prop_tweens["%d:%s" % [owner.get_instance_id(), key]] = tw
 	_fx_tweens.append(tw)
 	return tw
 
@@ -251,6 +269,7 @@ func _cleanup_fx() -> void:
 		if tw != null and tw.is_valid():
 			tw.kill()
 	_fx_tweens.clear()
+	_prop_tweens.clear()
 	for n in _fx:
 		if is_instance_valid(n):
 			n.queue_free()
@@ -311,7 +330,7 @@ func _flash_card(card_id: int, col: Color, dur: float) -> void:
 		return
 	_tinted.append(v)
 	v.modulate = col.lerp(Color.WHITE, 0.2) * 1.4
-	_tween().tween_property(v, "modulate", Color.WHITE, dur * 1.5)
+	_tween(v, "modulate").tween_property(v, "modulate", Color.WHITE, dur * 1.5)
 
 
 func _ghost(text: String, size: Vector2) -> Control:
@@ -361,7 +380,11 @@ func _fx_cast(ev: Dictionary, dur: float) -> void:
 
 func _fx_attack(ev: Dictionary, dur: float) -> void:
 	var seat := Card.to_int(ev.get("playerIndex"), -1)
-	var defender := table.top_seat() if seat == table.bottom_seat() else table.bottom_seat()
+	# TODO(Task 15, tavolo a più giocatori): l'evento non porta il difensore. Se un domani ha
+	# `defenderIndex` lo si usa, altrimenti si deduce l'altro posto (vale solo per il 1 contro 1).
+	var defender := Card.to_int(ev.get("defenderIndex"), -1)
+	if defender < 0:
+		defender = table.top_seat() if seat == table.bottom_seat() else table.bottom_seat()
 	var target := table.fx_point(defender, "life")
 	for id in _attackers(ev):
 		var v := table.view_for(Card.to_int(id, -1))
@@ -400,7 +423,7 @@ func _fx_player_hit(seat: int, amount: int, dur: float, full: bool) -> void:
 		return
 	l.pivot_offset = l.size / 2.0
 	l.modulate = Color(1.0, 0.5, 0.45)
-	var tw := _tween()
+	var tw := _tween(l, "life")
 	tw.set_parallel(true)
 	tw.tween_property(l, "scale", Vector2(1.25, 1.25), dur * 0.3)
 	tw.tween_property(l, "scale", Vector2.ONE, dur * 0.7).set_delay(dur * 0.3)

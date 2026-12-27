@@ -66,7 +66,39 @@ func test_maps_events_to_sounds() -> void:
 		anim.enqueue(e)
 	anim.advance(100.0)
 	assert_eq(sfx.played, ["draw", "land", "cast", "resolve", "attack", "block", "damage", "damage",
-		"life_loss", "life_gain", "counter", "shuffle", "reveal", "turn_start", "win"])
+		"life_loss", "life_gain", "counter", "shuffle", "reveal", "turn_start"])
+
+
+class FakeFeedLocal:
+	extends GameFeed
+
+
+func test_game_outcome_sounds() -> void:
+	var t := Table.new()
+	var f := FakeFeedLocal.new()
+	t.feed = f
+	add_child_autofree(t)
+	anim.attach_table(t)
+	var win := _ev("GAME_OUTCOME", {"playerIndex": "1", "message": "Winner: Player B"})
+	f.local_seat = -1
+	assert_eq(anim.sound_for(win), "")
+	f.local_seat = 1
+	assert_eq(anim.sound_for(win), "win")
+	f.local_seat = 0
+	assert_eq(anim.sound_for(win), "lose")
+
+
+func test_queue_cap_plays_only_newest_dropped_sound() -> void:
+	anim.enqueue(_ev("SHUFFLE")) # in corso
+	var before := sfx.played.size()
+	for i in EventAnimator.MAX_PENDING - 1:
+		anim.enqueue(_ev("SHUFFLE"))
+	assert_eq(sfx.played.size(), before)
+	anim.enqueue(_ev("LAND_PLAYED", {"cardId": 1}))
+	anim.enqueue(_ev("SPELL_CAST", {"cardId": 1, "playerIndex": "0"}))
+	assert_eq(anim._queue.size(), EventAnimator.MAX_PENDING)
+	assert_eq(sfx.played.size() - before, 1)
+	assert_eq(sfx.played[-1], "shuffle")
 
 
 func test_unmapped_events_are_ignored() -> void:
@@ -140,15 +172,109 @@ func test_prompt_keeps_short_queue_or_when_cannot_act() -> void:
 	assert_eq(anim.pending, 23)
 
 
-func test_effects_on_table_do_not_crash_on_replay() -> void:
+# --- con un Table vero ----------------------------------------------------------------------
+
+class FakeCatalog:
+	extends Node
+	signal texture_ready(card_name: String, size: String)
+	var ph: Texture2D = CardCatalog._make_tex(Color.RED, Color.WHITE)
+	func texture(_n: String, _s: String = "normal") -> Texture2D:
+		return ph
+	func placeholder() -> Texture2D:
+		return ph
+	func card_back() -> Texture2D:
+		return ph
+	func info(_n: String) -> Dictionary:
+		return {}
+	func request(_names: Array) -> void:
+		pass
+
+
+func _real_table(effects: String) -> Array:
+	var cat := FakeCatalog.new()
+	add_child_autofree(cat)
+	settings.effects = effects
 	var table: Table = load("res://scenes/game/table.tscn").instantiate()
-	add_child_autofree(table)
+	table.catalog = cat
+	add_child(table)
+	var an := table.event_animator()
+	an.sfx = sfx
+	an.settings = settings
+	an.auto_process = false
+	an.set_process(false)
 	var feed := ReplayFeed.new()
 	add_child_autofree(feed)
 	assert_true(feed.load_file("res://tests/fixtures/replay_pauper_1.esreplay"))
 	table.set_feed(feed)
-	var an := table.event_animator()
-	assert_not_null(an)
-	for i in 400:
+	return [table, an, feed]
+
+
+func _step_until_attack(feed: ReplayFeed) -> bool:
+	var seen := [false]
+	feed.event_received.connect(func(ev: Dictionary) -> void:
+		if ev.get("type") == "ATTACKERS_DECLARED" and not (ev.get("attackerIds", []) as Array).is_empty():
+			seen[0] = true)
+	for i in 3000:
+		if seen[0]:
+			return true
 		feed.step(1)
-	assert_gt(an.pending + an.tweens_created, 0)
+	return seen[0]
+
+
+func _overlay_fx_count(table: Table) -> int:
+	var n := 0
+	for c in table.overlay_layer().get_children():
+		if c is Control and c.name != "OverlayRoot":
+			n += 1
+	return n
+
+
+func test_table_full_effects_create_tweens() -> void:
+	var r := _real_table("full")
+	var table: Table = r[0]
+	var an: EventAnimator = r[1]
+	assert_true(_step_until_attack(r[2]))
+	assert_gt(an.tweens_created, 0)
+	assert_gt(sfx.played.size(), 0)
+	table.free()
+
+
+func test_table_effects_off_no_tweens_but_sounds() -> void:
+	var r := _real_table("off")
+	var table: Table = r[0]
+	var an: EventAnimator = r[1]
+	assert_true(_step_until_attack(r[2]))
+	assert_eq(an.tweens_created, 0)
+	assert_gt(sfx.played.size(), 0)
+	table.free()
+
+
+func test_table_flush_removes_nodes_and_restores_modulate() -> void:
+	var r := _real_table("full")
+	var table: Table = r[0]
+	var an: EventAnimator = r[1]
+	assert_true(_step_until_attack(r[2]))
+	an.advance(0.05)
+	assert_gt(_overlay_fx_count(table), 0)
+	an.flush()
+	await get_tree().process_frame
+	assert_eq(_overlay_fx_count(table), 0)
+	for seat in [table.bottom_seat(), table.top_seat()]:
+		assert_eq(table.life_label(seat).modulate, Color.WHITE)
+		for v in table.front_views(seat) + table.land_views(seat):
+			assert_eq(v.modulate, Color.WHITE)
+	table.free()
+
+
+func test_table_new_state_during_effect_and_free_mid_effect() -> void:
+	var r := _real_table("full")
+	var table: Table = r[0]
+	var an: EventAnimator = r[1]
+	var feed: ReplayFeed = r[2]
+	assert_true(_step_until_attack(feed))
+	feed.step(5) # nuovi stati mentre l'effetto è in corso
+	an.advance(0.1)
+	await get_tree().process_frame
+	table.free() # liberato a metà effetto
+	await get_tree().process_frame
+	assert_true(true)
