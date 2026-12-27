@@ -191,6 +191,26 @@ func layout_size() -> Vector2:
 	return Vector2(base.y, base.x) if tapped else base
 
 
+## Centro della carta sullo schermo, anche se ruotata (tappata, ventaglio) o scalata.
+## `get_global_rect()` non tiene conto della rotazione.
+func global_center() -> Vector2:
+	return get_global_transform() * (size / 2.0)
+
+
+## Rettangolo allineato agli assi che contiene la carta come si vede (rotazione inclusa).
+func global_bounds() -> Rect2:
+	var t := get_global_transform()
+	var r := Rect2(t * Vector2.ZERO, Vector2.ZERO)
+	for p in [Vector2(size.x, 0), size, Vector2(0, size.y)]:
+		r = r.expand(t * p)
+	return r
+
+
+## true se il punto globale cade sulla carta come si vede (rotazione inclusa).
+func contains_global(global_pos: Vector2) -> bool:
+	return Rect2(Vector2.ZERO, size).has_point(get_global_transform().affine_inverse() * global_pos)
+
+
 func _is_sick() -> bool:
 	return summoning_sick or (card != null and card.summoning_sick and not _is_hidden() and card.types.has("Creature"))
 

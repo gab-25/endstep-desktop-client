@@ -390,7 +390,7 @@ func _fx_attack(ev: Dictionary, dur: float) -> void:
 		var v := table.view_for(Card.to_int(id, -1))
 		if v == null:
 			continue
-		var from := v.get_global_rect().get_center()
+		var from := v.global_center()
 		var arrow := _arrow(from, target)
 		arrow.modulate.a = 0.0
 		var tw := _tween()

@@ -133,7 +133,7 @@ func card_at(global_pos: Vector2) -> int:
 		var v: CardView = _views[id]
 		if not is_instance_valid(v) or not v.is_visible_in_tree() or v.card == null:
 			continue
-		if v.get_global_rect().has_point(global_pos) and v.get_index() > best_z:
+		if v.contains_global(global_pos) and v.get_index() > best_z:
 			best = id
 			best_z = v.get_index()
 	return best

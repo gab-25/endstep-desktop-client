@@ -128,6 +128,7 @@ func _input(ev: InputEvent) -> void:
 		return
 	if ev is InputEventMouseButton and ev.pressed and not get_global_rect().has_point(ev.global_position):
 		close()
+		get_viewport().set_input_as_handled()
 	elif ev is InputEventKey and ev.pressed and ev.keycode == KEY_ESCAPE:
 		close()
 		get_viewport().set_input_as_handled()

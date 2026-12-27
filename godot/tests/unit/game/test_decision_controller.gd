@@ -144,16 +144,16 @@ func _attackers_state() -> Dictionary:
 
 
 ## DECLARE_BLOCKERS sintetica: due attaccanti avversari, due potenziali bloccanti.
-func _blockers_state(max_assign: Variant = null) -> Dictionary:
+func _blockers_state(max_assign: Variant = null, pv := 50, tapped := false) -> Dictionary:
 	var p := {"type": "DECLARE_BLOCKERS", "message": "Declare blockers", "cardOptions": [
 			{"id": 10, "name": "Generous Ent", "zone": "Battlefield", "types": ["Creature"]},
 			{"id": 11, "name": "Avenging Hunter", "zone": "Battlefield", "types": ["Creature"]}],
-		"min": 0, "max": 2, "contextType": "combat", "promptVersion": 50}
+		"min": 0, "max": 2, "contextType": "combat", "promptVersion": pv}
 	if max_assign != null:
 		p["maxAssignments"] = max_assign
 	return _state(
-		[_card(20, "Chittering Rats", {"isAttacking": true}),
-			_card(21, "Troll of Khazad-dum", {"isAttacking": true})],
+		[_card(20, "Chittering Rats", {"isAttacking": true, "tapped": tapped}),
+			_card(21, "Troll of Khazad-dum", {"isAttacking": true, "tapped": tapped})],
 		[_card(10, "Generous Ent"), _card(11, "Avenging Hunter"), _card(12, "Llanowar Elves")],
 		[], p, {"activePlayerId": "0", "phase": "COMBAT_DECLARE_BLOCKERS",
 			"step": "COMBAT_DECLARE_BLOCKERS"})
@@ -174,11 +174,11 @@ func _targets_state(mn := 1, mx := 1) -> Dictionary:
 		[_card(102, "Masked Vandal")], [], p)
 
 
-func _pay_state(cancel_is_decline := false) -> Dictionary:
+func _pay_state(cancel_is_decline := false, pv := 61) -> Dictionary:
 	var p := {"type": "PAY_MANA", "message": "Pay {1}{G}", "cardOptions": [
 			{"id": 1, "name": "Forest", "zone": "Battlefield", "types": ["Land"]}],
 		"min": 0, "max": 0, "contextType": "mana_payment", "cancellable": true,
-		"promptVersion": 61}
+		"promptVersion": pv}
 	if cancel_is_decline:
 		p["cancelIsDecline"] = true
 	return _state([], [_card(1, "Forest", {"types": ["Land"]}), _card(2, "Forest", {"types": ["Land"]})],
@@ -339,13 +339,13 @@ func test_blockers_multi_assignment_respects_max() -> void:
 	assert_eq(ctl.block_map(), {10: [21]})
 	_click(10)
 	_click(20)
-	feed.push(_blockers_state(1))
+	feed.push(_blockers_state(1, 51))
 	_click(11)
 	_click(20)
 	_click(11)
 	_click(21)
 	assert_eq(ctl.block_map()[11], [21], "con massimo 1 il nuovo sostituisce")
-	feed.push(_blockers_state(2))
+	feed.push(_blockers_state(2, 52))
 	_bar().button("CONFERMA").pressed.emit()
 	assert_eq(feed.sent, [GameActions.declare_blockers({}, {})],
 		"con maxAssignments si invia blockerAssignments anche vuoto")
@@ -388,7 +388,7 @@ func test_targets_optional_decline() -> void:
 	_click(27) # massimo 1: sostituisce
 	assert_eq(ctl.target_selection(), [27])
 	_bar().button("Rinuncia").pressed.emit()
-	assert_eq(feed.sent, [GameActions.decline()])
+	assert_eq(feed.sent, [GameActions.no()], "come il sito: NO")
 
 
 func test_targets_off_board_not_handled_on_table() -> void:
@@ -439,8 +439,7 @@ func test_pay_mana_tap_and_cancel() -> void:
 	_click(2) # non tra le opzioni
 	_click(1)
 	assert_eq(feed.sent, [GameActions.tap_mana(1)])
-	feed.push(_pay_state(true))
-	feed.prompt_changed.emit(feed.prompt)
+	feed.push(_pay_state(true, 62))
 	_bar().button("Annulla").pressed.emit()
 	assert_eq(feed.sent[1], GameActions.decline(), "cancelIsDecline")
 
@@ -465,7 +464,11 @@ func test_auto_pass_until_end_turn() -> void:
 
 
 func test_yield_to_stack() -> void:
+	var s0 := _priority_state()
+	s0["pendingAction"]["promptVersion"] = 86
+	feed.push(s0)
 	ctl.handle_key(_key(KEY_F3))
+	assert_eq(feed.sent, [], "pila vuota: niente da cedere ancora")
 	assert_true(ctl.yield_stack)
 	var s := _priority_state()
 	s["stack"] = [{"sourceCard": {"id": 500, "name": "Lightning Bolt", "controllerId": "0"}}]
@@ -496,4 +499,98 @@ func test_spectator_shows_nothing() -> void:
 	feed.push(_priority_state())
 	_click(98)
 	assert_false(_bar().visible)
+	assert_eq(feed.sent, [])
+
+
+func test_blockers_drag_onto_tapped_attacker() -> void:
+	feed.push(_blockers_state(null, 50, true))
+	await wait_physics_frames(3)
+	var rats := table.view_for(20)
+	assert_true(rats.tapped)
+	assert_eq(table.card_at(rats.global_center()), 20, "hit-test con la rotazione")
+	table.card_drag_started.emit(10)
+	assert_true(ctl.drop_at(rats.global_center()))
+	assert_eq(ctl.block_map(), {10: [20]})
+
+
+func test_arrow_ends_on_tapped_card() -> void:
+	feed.push(_blockers_state(null, 50, true))
+	await wait_physics_frames(3)
+	_click(10)
+	_click(20)
+	var ends := ctl.arrow_endpoints(0)
+	assert_eq(ends.size(), 2)
+	var rats := table.view_for(20)
+	assert_almost_eq(ends[1].x, rats.global_center().x, 1.0, "la freccia arriva al centro della carta tappata")
+	assert_true(rats.global_bounds().grow(1.0).has_point(ends[1]), "e finisce sulla carta visibile")
+	var ent := table.view_for(10)
+	assert_almost_eq(ends[0].x, ent.global_center().x, 1.0)
+
+
+func test_same_prompt_version_keeps_sent() -> void:
+	feed.push(_priority_state())
+	ctl.handle_key(_key(KEY_SPACE))
+	assert_eq(feed.sent.size(), 1)
+	feed.can_act = true # MatchService la riattiva a ogni stato
+	feed.push(_priority_state()) # stesso tipo e promptVersion
+	ctl.handle_key(_key(KEY_SPACE))
+	assert_eq(feed.sent.size(), 1, "nessun secondo invio per la stessa richiesta")
+	assert_eq(table.view_for(98).highlight, "", "niente evidenziazioni dopo l'invio")
+
+
+func test_send_failure_shows_note() -> void:
+	feed.push(_priority_state())
+	feed.can_act = false # riconnessione in corso
+	ctl.handle_key(_key(KEY_SPACE))
+	assert_eq(feed.sent, [])
+	assert_string_contains(_bar().note_text(), "Azione non inviata")
+	assert_false(_bar().button("PASSA").disabled, "si può riprovare a mano")
+
+
+func test_rejection_clears_all_auto_modes() -> void:
+	feed.push(_priority_state())
+	ctl.handle_key(_key(KEY_F4))
+	assert_true(ctl.yield_turn)
+	assert_eq(feed.sent.size(), 1)
+	ctl.handle_key(_key(KEY_F6))
+	feed.reject("no")
+	assert_false(ctl.yield_turn)
+	assert_false(ctl.yield_always)
+	assert_eq(ctl.auto_pass_until, "")
+
+
+func test_auto_keys_ignored_when_inactive() -> void:
+	assert_false(ctl.handle_key(_key(KEY_E)))
+	assert_false(ctl.handle_key(_key(KEY_F3)))
+	assert_eq(ctl.auto_pass_until, "")
+	assert_false(ctl.yield_stack)
+
+
+func test_space_without_attackers_is_no_attack() -> void:
+	settings.over["gameplay.confirm_empty_attack"] = true
+	feed.push(_attackers_state())
+	ctl.handle_key(_key(KEY_SPACE))
+	assert_eq(feed.sent, [], "chiede conferma")
+	ctl.handle_key(_key(KEY_SPACE))
+	assert_eq(feed.sent, [GameActions.declare_attackers([])])
+
+
+func test_auto_pass_only_with_own_priority() -> void:
+	feed.push(_priority_state())
+	ctl.handle_key(_key(KEY_E))
+	assert_eq(feed.sent.size(), 1)
+	var s := _priority_state()
+	s["step"] = "COMBAT_BEGIN"
+	s["priorityPlayerId"] = "0"
+	s["pendingAction"]["promptVersion"] = 89
+	feed.push(s)
+	assert_eq(feed.sent.size(), 1, "la priorità non è nostra: nessun passaggio automatico")
+
+
+func test_option_without_id_goes_to_overlay() -> void:
+	var p := _priority_prompt()
+	p["cardOptions"].append({"name": "Senza id", "zone": "Hand"})
+	feed.push(_state([], [_card(98, "Quirion Ranger")], [], p))
+	assert_eq(ctl.family(feed.prompt), "overlay")
+	_click(98)
 	assert_eq(feed.sent, [])

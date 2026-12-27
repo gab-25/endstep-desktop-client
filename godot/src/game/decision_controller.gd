@@ -75,6 +75,7 @@ var _dragging := -1
 var _targets: Array = []
 var _auto_start := {}
 var _yield_turn_number := -1
+var _yield_stack_seen := false # F3: la pila è stata vista non vuota da quando è attivo
 var _stops_sent_for := ""
 
 
@@ -155,11 +156,19 @@ func arrows() -> Array:
 	return _arrows.items.duplicate() if _arrows != null else []
 
 
+## [inizio, fine] globali della freccia `i` (vedi arrows()).
+func arrow_endpoints(i: int) -> Array:
+	if _arrows == null or i < 0 or i >= _arrows.items.size():
+		return []
+	return _arrows.endpoints(_arrows.items[i])
+
+
 ## "board", "bar" o "overlay".
 func family(p: PendingAction) -> String:
 	if p == null:
 		return ""
-	if BOARD_TYPES.has(p.type) and (p.type != "CHOOSE_TARGETS" or _targets_on_board(p)):
+	if BOARD_TYPES.has(p.type) and _all_options_have_ids(p) \
+			and (p.type != "CHOOSE_TARGETS" or _targets_on_board(p)):
 		return "board"
 	if _bar != null and _bar.accepts(p):
 		return "bar"
@@ -187,6 +196,13 @@ func _on_state(st: GameState) -> void:
 
 
 func _on_prompt(p: PendingAction) -> void:
+	# Stessa richiesta (tipo e promptVersion uguali): si tengono scelte e stato dell'invio.
+	if p != null and _prompt != null and p.type == _prompt.type \
+			and p.prompt_version == _prompt.prompt_version and _active():
+		_prompt = p
+		if _family == "board":
+			_render()
+		return
 	_prompt = p
 	_sent = false
 	_note = ""
@@ -232,7 +248,11 @@ func _on_rejected(msg: String) -> void:
 		return
 	_sent = false
 	_note = msg
-	auto_pass_until = "" # niente passaggi a raffica dopo un rifiuto
+	# Niente passaggi a raffica dopo un rifiuto.
+	auto_pass_until = ""
+	yield_stack = false
+	yield_turn = false
+	yield_always = false
 	if _family == "board":
 		_render()
 	elif _bar != null:
@@ -244,6 +264,13 @@ func _send(action: Dictionary) -> bool:
 	if _sent or feed == null:
 		return false
 	var ok := feed.send_action(action)
+	if not ok:
+		_note = "Azione non inviata: connessione in corso…"
+		if _family == "board":
+			_render()
+		elif _bar != null:
+			_bar.show_note(_note)
+		return false
 	if ok:
 		_sent = true
 		_note = ""
@@ -279,17 +306,30 @@ func _options(p: PendingAction = _prompt) -> Array:
 
 func _option(id: int) -> Dictionary:
 	for o in _options():
-		if not _is_player_option(o) and Card.to_int(o.get("id"), -1) == id:
+		if not _is_player_option(o) and _has_id(o) and Card.to_int(o.get("id"), -1) == id:
 			return o
 	return {}
 
 
+## Id delle opzioni carta (senza giocatori né opzioni senza id valido).
 func _option_ids() -> Array:
 	var out: Array = []
 	for o in _options():
-		if not _is_player_option(o):
+		if not _is_player_option(o) and _has_id(o):
 			out.append(Card.to_int(o.get("id"), -1))
 	return out
+
+
+## Un'opzione senza `id` (o con id negativo) non si può mandare al server dal tavolo.
+static func _has_id(o: Dictionary) -> bool:
+	return o.has("id") and Card.to_int(o["id"], -1) >= 0
+
+
+func _all_options_have_ids(p: PendingAction) -> bool:
+	for o in _options(p):
+		if not _has_id(o):
+			return false
+	return true
 
 
 static func _is_player_option(o: Dictionary) -> bool:
@@ -395,8 +435,9 @@ func _render() -> void:
 	var buttons: Array = []
 	match _prompt.type:
 		"PRIORITY":
+			# Dopo l'invio (anche automatico) niente evidenziazioni: "" copre anche quelle di base.
 			for id in _option_ids():
-				hl[id] = "playable"
+				hl[id] = "" if _sent else "playable"
 			var has_stack: bool = feed.state != null and not feed.state.stack.is_empty()
 			msg = "Rispondi alla pila" if has_stack else "Hai la priorità"
 			sub = "Clic su una carta evidenziata per giocarla, Spazio per passare."
@@ -472,7 +513,7 @@ func _render() -> void:
 			sub = (src + " · " if src != "" else "") + range_text + " · %d selezionat%s" % [_targets.size(),
 				"o" if _targets.size() == 1 else "i"]
 			if mn == 0:
-				buttons.append({"label": "Rinuncia", "action": func() -> void: _send(GameActions.decline())})
+				buttons.append({"label": "Rinuncia", "action": func() -> void: _send(GameActions.no())})
 			var n := _targets.size()
 			buttons.append({"label": "CONFERMA", "primary": true, "disabled": n < maxi(mn, 1) or n > mx,
 				"action": func() -> void: _send(GameActions.choose_targets(_targets))})
@@ -518,7 +559,7 @@ func _play(id: int) -> void:
 	var abilities: Variant = o.get("playableAbilities")
 	if abilities is Array and (abilities as Array).size() > 1:
 		var v := table.view_for(id)
-		var r := v.get_global_rect() if v != null else Rect2(_bar.get_global_rect().position, Vector2.ZERO)
+		var r := v.global_bounds() if v != null else Rect2(_bar.get_global_rect().position, Vector2.ZERO)
 		_menu.set_meta("card_id", id)
 		_menu.open(Card.to_str(o.get("name")), abilities, r)
 		return
@@ -724,11 +765,20 @@ func handle_key(ev: InputEventKey) -> bool:
 	if not ev.pressed or ev.echo:
 		return false
 	if _matches(ev, _key_spec("pass")):
-		return _active() and _bar.press_primary()
+		if not _active():
+			return false
+		# Spazio senza attaccanti scelti vale "Nessun attacco" (con l'eventuale conferma).
+		if _family == "board" and _prompt.type == "DECLARE_ATTACKERS" and _attackers.is_empty() \
+				and not _confirm_empty and not _sent:
+			_no_attack()
+			return true
+		return _bar.press_primary()
 	if _matches(ev, _key_spec("undo")):
 		if _active() and _prompt.raw.get("canUndo") == true:
 			_send(GameActions.undo())
 			return true
+		return false
+	if not _active():
 		return false
 	for k in AUTO_KEYS:
 		if _matches(ev, _key_spec(k)):
@@ -736,6 +786,7 @@ func handle_key(ev: InputEventKey) -> bool:
 			return true
 	if _matches(ev, _key_spec("yield_to_stack")):
 		yield_stack = not yield_stack
+		_yield_stack_seen = false
 		_retry_auto_pass()
 		return true
 	if _matches(ev, _key_spec("yield_turn")):
@@ -847,14 +898,20 @@ func _should_auto_pass() -> bool:
 	var st := feed.state if feed != null else null
 	if st == null:
 		return false
+	# Difensivo: si passa solo una priorità che è davvero nostra.
+	if st.priority_player_id != "" and _local_player_id() != "" and st.priority_player_id != _local_player_id():
+		return false
 	var stack_empty := not (st.raw.get("stack") is Array and not (st.raw["stack"] as Array).is_empty())
 	var opp_top := _top_of_stack_is_opponent(st)
 	var do_pass := false
 	if yield_stack:
 		if stack_empty:
-			yield_stack = false
-		elif opp_top:
-			do_pass = true
+			if _yield_stack_seen:
+				yield_stack = false
+		else:
+			_yield_stack_seen = true
+			if opp_top:
+				do_pass = true
 	if yield_always and opp_top:
 		do_pass = true
 	if yield_turn:
@@ -940,35 +997,37 @@ class Arrows:
 		if table == null or not is_instance_valid(table):
 			return
 		for it: Dictionary in items:
-			var from := table.view_for(it["from"])
-			if from == null:
-				continue
-			var fr := _visible_rect(from)
-			var b: Vector2
-			if it["to_id"] >= 0:
-				var to := table.view_for(it["to_id"])
-				if to == null:
-					continue
-				var r := _visible_rect(to)
-				# Dal bordo della carta di partenza al bordo di quella d'arrivo, verso l'altra.
-				var up := fr.get_center().y > r.get_center().y
-				b = r.get_center() + Vector2(0, r.size.y * (0.42 if up else -0.42))
-			else:
-				b = table.fx_point(it["to_seat"], "life")
-			var a := fr.get_center() + Vector2(0, fr.size.y * (-0.42 if b.y < fr.get_center().y else 0.42))
-			_arrow(a, b, it["color"])
+			var ends := endpoints(it)
+			if not ends.is_empty():
+				_arrow(ends[0], ends[1], it["color"])
 		if drag_from >= 0:
 			var v := table.view_for(drag_from)
 			if v != null:
-				_arrow(v.get_global_rect().get_center(), get_global_mouse_position(), Color("#5fb4ff"))
+				_arrow(v.global_center(), get_global_mouse_position(), Color("#5fb4ff"))
 
-	## Rettangolo visibile: una carta tappata è ruotata di 90°, quindi larghezza e altezza si scambiano.
-	static func _visible_rect(v: CardView) -> Rect2:
-		var r := v.get_global_rect()
-		if not v.tapped:
-			return r
-		var s := Vector2(r.size.y, r.size.x)
-		return Rect2(r.get_center() - s / 2.0, s)
+	## [inizio, fine] di una freccia in coordinate globali, [] se una carta manca. Usa il
+	## rettangolo visibile (rotazione inclusa): dal bordo della carta di partenza al bordo di
+	## quella d'arrivo, dal lato rivolto verso l'altra.
+	func endpoints(it: Dictionary) -> Array:
+		if table == null or not is_instance_valid(table):
+			return []
+		var from := table.view_for(it["from"])
+		if from == null:
+			return []
+		var fr := from.global_bounds()
+		var fc := from.global_center()
+		var b: Vector2
+		if it["to_id"] >= 0:
+			var to := table.view_for(it["to_id"])
+			if to == null:
+				return []
+			var r := to.global_bounds()
+			var tc := to.global_center()
+			b = tc + Vector2(0, r.size.y * (0.42 if fc.y > tc.y else -0.42))
+		else:
+			b = table.fx_point(it["to_seat"], "life")
+		var a := fc + Vector2(0, fr.size.y * (-0.42 if b.y < fc.y else 0.42))
+		return [a, b]
 
 	func _arrow(a: Vector2, b: Vector2, col: Color) -> void:
 		var d := b - a
