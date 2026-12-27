@@ -1,0 +1,100 @@
+{
+ "gameId": "eb687014-f295-4b52-aa6d-f7a89904fdea",
+ "phase": "UNKNOWN",
+ "step": "UNKNOWN",
+ "priorityPlayerId": "1",
+ "turnNumber": "0",
+ "players": [
+  {
+   "id": "0",
+   "name": "Player A",
+   "life": 20,
+   "poisonCounters": 0,
+   "librarySize": 60,
+   "handSize": 0,
+   "manaPool": {},
+   "hand": [],
+   "battlefield": [],
+   "graveyard": [],
+   "exile": [],
+   "hasLostGame": false,
+   "hasConceded": false,
+   "energyCounters": 0,
+   "experienceCounters": 0,
+   "radCounters": 0,
+   "ringTempts": 0,
+   "hasCitysBlessing": false,
+   "hasInitiative": false,
+   "hasMonarch": false,
+   "hasEnduringStory": false
+  },
+  {
+   "id": "1",
+   "name": "Player B",
+   "life": 20,
+   "poisonCounters": 0,
+   "librarySize": 60,
+   "handSize": 0,
+   "manaPool": {},
+   "hand": [],
+   "battlefield": [],
+   "graveyard": [],
+   "exile": [],
+   "hasLostGame": false,
+   "hasConceded": false,
+   "energyCounters": 0,
+   "experienceCounters": 0,
+   "radCounters": 0,
+   "ringTempts": 0,
+   "hasCitysBlessing": false,
+   "hasInitiative": false,
+   "hasMonarch": false,
+   "hasEnduringStory": false
+  }
+ ],
+ "stack": [],
+ "status": "ACTIVE",
+ "sequenceNumber": 5676131,
+ "pendingAction": {
+  "type": "YES_NO",
+  "message": "You have won the coin toss, Player B. Would you like to play or draw?",
+  "min": 0,
+  "max": 0,
+  "stringOptions": [
+   "Play first",
+   "Draw first"
+  ],
+  "promptVersion": 1
+ },
+ "isDay": false,
+ "isNight": false,
+ "matchScore": {
+  "winsBySeat": [
+   0,
+   0
+  ],
+  "player0Wins": 0,
+  "player1Wins": 0,
+  "gameNumber": 1,
+  "gamesPlayed": 0,
+  "gamesPerMatch": 3,
+  "isMatchOver": false
+ },
+ "gameType": "Constructed",
+ "clock": {
+  "timeBankMs": 1500000,
+  "remainingMs": [
+   1500000,
+   1499993
+  ],
+  "player0RemainingMs": 1500000,
+  "player1RemainingMs": 1499993,
+  "runningSide": "1",
+  "runningSideDeadlineMs": 1798380713349,
+  "serverNowMs": 1798379213356
+ },
+ "priorityPromptVersion": 1,
+ "sideboarding": false,
+ "commanderDamageToLose": 0,
+ "stormCount": 0
+}
