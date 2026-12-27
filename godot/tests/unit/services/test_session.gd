@@ -131,3 +131,42 @@ func test_logout_clears_jar() -> void:
 	assert_true(session.api.jar.is_empty())
 	assert_true(session.user.is_empty())
 	assert_signal_emitted(session, "signed_out")
+
+
+func test_restore_keeps_jar_on_5xx() -> void:
+	_stored_jar().save(jar_path)
+	server.set_route("/api/auth/me", 503, "down")
+	assert_false(await session.restore())
+	assert_true(FileAccess.file_exists(jar_path))
+
+
+func test_restore_keeps_jar_on_bad_json() -> void:
+	_stored_jar().save(jar_path)
+	server.set_route("/api/auth/me", 200, "{oops", JSON_H)
+	assert_false(await session.restore())
+	assert_true(FileAccess.file_exists(jar_path))
+
+
+func test_restore_false_when_network_down() -> void:
+	_stored_jar().save(jar_path)
+	session.api.base_url = "http://127.0.0.1:1"
+	assert_false(await session.restore())
+	assert_true(FileAccess.file_exists(jar_path))
+
+
+func test_login_403_generic_is_not_ban() -> void:
+	server.set_route("/api/auth/login", 403, '{"message":"Forbidden"}', JSON_H)
+	var r: LoginResult = await session.login("gab", "x", true)
+	assert_eq(r.message, "Accesso non riuscito. Riprova tra poco.")
+
+
+func test_login_banned_false_is_not_ban() -> void:
+	server.set_route("/api/auth/login", 403, '{"banned":false,"reason":"x"}', JSON_H)
+	var r: LoginResult = await session.login("gab", "x", true)
+	assert_eq(r.message, "Accesso non riuscito. Riprova tra poco.")
+
+
+func test_login_ban_notice_nested() -> void:
+	server.set_route("/api/auth/login", 403, '{"error":{"redirect":"/auth/ban-notice?x=1"}}', JSON_H)
+	var r: LoginResult = await session.login("gab", "x", true)
+	assert_eq(r.message, "Questo account è sospeso.")

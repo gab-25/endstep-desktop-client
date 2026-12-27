@@ -19,6 +19,8 @@ var jar_path: String = JAR_PATH
 ## Nei test si disattiva per non aprire il WebSocket reale.
 var open_socket: bool = true
 
+var _logging_out := false
+
 
 func _ready() -> void:
 	_ensure_api()
@@ -36,15 +38,18 @@ func restore() -> bool:
 	if jar.is_empty():
 		return false
 	api.jar = jar
+	var before := jar.header_for(api.base_url + "/")
 	var r: ApiResult = await api.request(HTTPClient.METHOD_GET, "/api/auth/me")
 	if r.ok and r.data is Dictionary and r.data.get("user") is Dictionary:
+		if api.jar.header_for(api.base_url + "/") != before:
+			api.jar.save(jar_path) # il server ha rinnovato i cookie
 		_enter(r.data["user"])
 		return true
-	if r.error == "network":
-		# Offline: il jar resta su disco per il prossimo avvio.
+	if r.status == 401 or r.status == 403:
+		_forget_jar() # cookie scaduti o revocati
+	else:
+		# Rete assente, 5xx o JSON non valido: il jar resta su disco per il prossimo avvio.
 		api.jar = CookieJar.new()
-		return false
-	_forget_jar()
 	return false
 
 
@@ -64,9 +69,13 @@ func login_guest() -> LoginResult:
 
 
 func logout() -> void:
+	if _logging_out:
+		return
+	_logging_out = true
 	if api != null and not api.jar.is_empty():
 		await api.request(HTTPClient.METHOD_POST, "/api/auth/logout", {})
 	_leave()
+	_logging_out = false
 
 
 func _finish_login(r: ApiResult, remember: bool) -> LoginResult:
@@ -93,24 +102,28 @@ static func _error_message(r: ApiResult) -> String:
 
 
 static func _looks_banned(data: Variant) -> bool:
-	if data is Dictionary:
-		for k in ["reason", "banned", "ban", "message", "suspended", "suspension"]:
-			if data.has(k):
+	if data is Dictionary and data.get("banned") == true:
+		return true
+	return _contains_ban_notice(data)
+
+
+static func _contains_ban_notice(v: Variant) -> bool:
+	if v is String:
+		return v.contains("ban-notice")
+	if v is Dictionary:
+		for k in v:
+			if _contains_ban_notice(v[k]):
 				return true
-	return data is String and data.contains("ban-notice")
+	elif v is Array:
+		for x in v:
+			if _contains_ban_notice(x):
+				return true
+	return false
 
 
 static func _ban_reason(data: Variant) -> String:
-	if not data is Dictionary:
-		return ""
-	for k in ["reason", "message", "ban", "suspension"]:
-		var v: Variant = data.get(k)
-		if v is Dictionary:
-			var nested := _ban_reason(v)
-			if nested != "":
-				return nested
-		elif v is String and v.strip_edges() != "":
-			return v.strip_edges()
+	if data is Dictionary and data.get("reason") is String:
+		return data["reason"].strip_edges()
 	return ""
 
 

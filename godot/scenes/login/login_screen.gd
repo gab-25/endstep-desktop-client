@@ -13,6 +13,7 @@ var _login_btn: Button
 var _guest_btn: Button
 var _error: Label
 var _busy := false
+var _status: Label
 
 
 func _ready() -> void:
@@ -128,6 +129,12 @@ func _build_form() -> Control:
 	_remember.button_pressed = true
 	box.add_child(_remember)
 
+	_status = Label.new()
+	_status.text = "Connessione in corso…"
+	_status.theme_type_variation = &"DimLabel"
+	_status.visible = false
+	box.add_child(_status)
+
 	_error = Label.new()
 	_error.theme_type_variation = &"ErrorLabel"
 	_error.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -191,6 +198,12 @@ func _open_site() -> void:
 	OS.shell_open(SITE_URL)
 
 
+## Usato da main mentre `Session.restore()` lavora.
+func set_checking(b: bool) -> void:
+	_status.visible = b
+	_set_busy(b)
+
+
 func _set_busy(b: bool) -> void:
 	_busy = b
 	for c in [_login_btn, _guest_btn, _user, _pass, _remember]:
@@ -227,6 +240,7 @@ func _finish(r: LoginResult) -> void:
 	_set_busy(false)
 	if not r.ok:
 		_show_error(r.message)
+		_pass.grab_focus()
 
 
 func _show_error(msg: String) -> void:

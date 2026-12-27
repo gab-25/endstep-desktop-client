@@ -12,10 +12,12 @@ func _ready() -> void:
 	RenderingServer.set_default_clear_color(BG)
 	Session.signed_in.connect(func(_u): _show_home())
 	Session.signed_out.connect(_show_login)
-	if await Session.restore():
-		_show_home()
-	else:
-		_show_login()
+	_show_login()
+	_current.set_checking(true)
+	var login := _current
+	# Se restore() riesce, signed_in ha già mostrato la home (unico punto: _show_home).
+	if not await Session.restore() and _current == login:
+		login.set_checking(false)
 
 
 func _swap(node: Control) -> void:
