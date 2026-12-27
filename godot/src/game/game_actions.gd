@@ -14,7 +14,7 @@ static func _ints(values: Array) -> Array:
 static func _int_map(values: Dictionary) -> Dictionary:
 	var out: Dictionary = {}
 	for k in values:
-		out[str(k)] = int(values[k])
+		out[str(int(k))] = int(values[k])
 	return out
 
 
@@ -86,13 +86,14 @@ static func declare_attackers(ids: Array) -> Dictionary:
 	return {"type": "DECLARE_ATTACKERS", "attackers": _ints(ids)}
 
 
-## blocks: {idBloccante: idAttaccante}. assignments: {idBloccante: [idAttaccante, ...]}.
-static func declare_blockers(blocks: Dictionary, assignments: Dictionary = {}) -> Dictionary:
+## blocks: {idBloccante: idAttaccante}. assignments: null (campo assente) oppure
+## {idBloccante: [idAttaccante, ...]}. Un Dictionary anche vuoto produce il campo, come nel sito.
+static func declare_blockers(blocks: Dictionary, assignments: Variant = null) -> Dictionary:
 	var payload := {"type": "DECLARE_BLOCKERS", "blockers": _int_map(blocks)}
-	if not assignments.is_empty():
+	if assignments != null:
 		var converted: Dictionary = {}
 		for k in assignments:
-			converted[str(k)] = _ints(assignments[k])
+			converted[str(int(k))] = _ints(assignments[k])
 		payload["blockerAssignments"] = converted
 	return payload
 

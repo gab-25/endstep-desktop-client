@@ -89,6 +89,26 @@ func test_blockers_keys_are_strings() -> void:
 	)
 
 
+func test_blockers_float_keys_become_int_strings() -> void:
+	assert_eq_deep(
+		GameActions.declare_blockers({98.0: 4.0}),
+		{"type": "DECLARE_BLOCKERS", "blockers": {"98": 4}}
+	)
+
+
+func test_blockers_null_assignments_omits_field() -> void:
+	var payload := GameActions.declare_blockers({98: 4}, null)
+	assert_false(payload.has("blockerAssignments"))
+	assert_eq_deep(payload, {"type": "DECLARE_BLOCKERS", "blockers": {"98": 4}})
+
+
+func test_blockers_empty_assignments_keeps_empty_field() -> void:
+	assert_eq_deep(
+		GameActions.declare_blockers({98: 4}, {}),
+		{"type": "DECLARE_BLOCKERS", "blockers": {"98": 4}, "blockerAssignments": {}}
+	)
+
+
 func test_blockers_with_assignments() -> void:
 	assert_eq_deep(
 		GameActions.declare_blockers({98: 4, 99: 5}, {98: [4, 5]}),
