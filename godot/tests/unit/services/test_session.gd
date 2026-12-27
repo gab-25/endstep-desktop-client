@@ -143,6 +143,33 @@ func test_logout_clears_jar() -> void:
 	assert_eq(server.requests[before]["headers"]["cookie"], "sid=zzz")
 
 
+func test_logout_response_does_not_touch_new_jar() -> void:
+	server.set_route("/api/auth/login", 200, USER, JSON_H + ["Set-Cookie: sid=old; Path=/"])
+	server.set_route("/api/auth/logout", 200, "{}",
+			JSON_H + ["Set-Cookie: sid=; Path=/; Expires=Thu, 01 Jan 1970 00:00:00 GMT"])
+	server.held["/api/auth/logout"] = true
+	await session.login("gab", "pw", true)
+	await session.logout()
+	server.set_route("/api/auth/login", 200, USER, JSON_H + ["Set-Cookie: sid=new; Path=/"])
+	await session.login("gab", "pw", true)
+	var t := 0.0
+	while not _requested("/api/auth/logout") and t < 3.0:
+		await get_tree().create_timer(0.05).timeout
+		t += 0.05
+	assert_true(_requested("/api/auth/logout"))
+	server.release("/api/auth/logout")
+	await get_tree().create_timer(0.5).timeout
+	assert_eq(session.api.jar.header_for(session.api.base_url + "/"), "sid=new")
+	assert_true(FileAccess.file_exists(jar_path))
+
+
+func _requested(path: String) -> bool:
+	for r in server.requests:
+		if r["path"] == path:
+			return true
+	return false
+
+
 func test_restore_keeps_jar_on_5xx() -> void:
 	_stored_jar().save(jar_path)
 	server.set_route("/api/auth/me", 503, "down")

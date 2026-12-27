@@ -7,6 +7,8 @@ extends Node
 var port: int = 0
 var routes: Dictionary = {}
 var requests: Array = []
+## Path trattenuti: la richiesta viene registrata ma la risposta parte solo dopo `release(path)`.
+var held: Dictionary = {}
 var _server := TCPServer.new()
 var _conns: Array = [] # {peer: StreamPeerTCP, buf: PackedByteArray}
 
@@ -28,6 +30,10 @@ func set_route(path: String, status: int, body: String, headers: Array = []) -> 
 ## Risposte successive per lo stesso path: l'ultima resta valida. `seq` = Array di {status, body, headers}.
 func set_route_seq(path: String, seq: Array) -> void:
 	routes[path] = {"seq": seq.duplicate()}
+
+
+func release(path: String) -> void:
+	held.erase(path)
 
 
 func _exit_tree() -> void:
@@ -72,7 +78,11 @@ func _try_handle(c: Dictionary) -> bool:
 		return false
 	var body := buf.slice(head_bytes, head_bytes + clen).get_string_from_utf8()
 	var path := rl[1] if rl.size() > 1 else "/"
-	requests.append({"method": rl[0], "path": path, "headers": headers, "body": body})
+	if not c.get("logged", false):
+		c["logged"] = true
+		requests.append({"method": rl[0], "path": path, "headers": headers, "body": body})
+	if held.has(path.split("?")[0]):
+		return false
 	var route: Dictionary = routes.get(path.split("?")[0], {"status": 404, "headers": [], "body": ""})
 	if route.has("seq"):
 		var q: Array = route["seq"]

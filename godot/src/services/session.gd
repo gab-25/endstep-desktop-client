@@ -10,6 +10,9 @@ signal _refresh_done()
 
 const JAR_PATH := "user://session.jar"
 
+## Tentativi di recupero (refresh + riconnessione) di fila prima di uscire.
+const MAX_UNAUTH_STREAK := 3
+
 const MSG_WRONG := "Username o password non corretti."
 const MSG_BANNED := "Questo account è sospeso."
 const MSG_NETWORK := "Non riesco a raggiungere Endstep. Controlla la connessione."
@@ -29,7 +32,9 @@ var socket_backoff: Array = []
 var reauth_backoff: Array = [2.0, 5.0, 15.0, 30.0, 60.0]
 
 var _logging_out := false
-var _recovering := false
+var _recovering: EndstepSocket = null ## socket per cui è in corso un recupero
+## 4401 consecutivi senza essere arrivati a `ready`: oltre il limite si esce.
+var _unauth_streak := 0
 var _refreshing := false
 var _refresh_ok := false
 var _refresh_status := 0
@@ -112,10 +117,21 @@ func logout() -> void:
 		return
 	_logging_out = true
 	if api != null and not api.jar.is_empty():
-		# Non atteso: il cookie viene letto prima del primo await, poi _leave() svuota il jar.
-		api.request(HTTPClient.METHOD_POST, "/api/auth/logout", {})
+		# Non atteso. Client dedicato con una copia del jar: la risposta (Set-Cookie di
+		# cancellazione) non deve finire nel jar di un eventuale nuovo accesso.
+		var c := ApiClient.new()
+		c.base_url = api.base_url
+		c.user_agent = api.user_agent
+		c.jar = api.jar.copy()
+		add_child(c)
+		_fire_logout(c)
 	_leave()
 	_logging_out = false
+
+
+func _fire_logout(c: ApiClient) -> void:
+	await c.request(HTTPClient.METHOD_POST, "/api/auth/logout", {})
+	c.queue_free()
 
 
 func _finish_login(r: ApiResult, remember: bool) -> LoginResult:
@@ -174,6 +190,8 @@ func _enter(u: Dictionary) -> void:
 		socket = EndstepSocket.new()
 		socket.unauthorized.connect(_on_unauthorized)
 		socket.fatal_close.connect(_on_fatal_close)
+		socket.ready_changed.connect(_on_socket_ready)
+		_unauth_streak = 0
 		if socket_base_url != "":
 			socket.base_url = socket_base_url
 			socket.ws_params = socket_params
@@ -184,15 +202,29 @@ func _enter(u: Dictionary) -> void:
 	signed_in.emit(user)
 
 
+func _on_socket_ready(is_ready: bool) -> void:
+	if is_ready:
+		_unauth_streak = 0
+
+
 ## L'access_token dura un'ora: la chiusura 4401 di solito significa solo "scaduto".
-## Si rinnova e si riconnette; si esce solo se il server rifiuta il refresh (401/403).
+## Si rinnova e si riconnette; si esce se il server rifiuta il refresh (401/403) o se i 4401
+## continuano per MAX_UNAUTH_STREAK tentativi di fila senza arrivare a `ready`.
 func _on_unauthorized() -> void:
-	if _recovering:
+	var sock := socket
+	if sock == null or _recovering == sock:
 		return
-	_recovering = true
+	_recovering = sock
+	_unauth_streak += 1
+	if _unauth_streak > MAX_UNAUTH_STREAK:
+		_leave()
+		_recovering = null
+		return
 	var attempt := 0
-	while not user.is_empty() and socket != null:
-		var sock := socket
+	if _unauth_streak > 1:
+		# Refresh riuscito ma di nuovo 4401: si aspetta prima di riprovare.
+		await get_tree().create_timer(float(reauth_backoff[mini(_unauth_streak - 2, reauth_backoff.size() - 1)])).timeout
+	while not user.is_empty() and sock != null and socket == sock:
 		var ok := await refresh()
 		if user.is_empty() or socket != sock:
 			break # nel frattempo logout o nuovo accesso
@@ -206,7 +238,8 @@ func _on_unauthorized() -> void:
 		var wait := float(reauth_backoff[mini(attempt, reauth_backoff.size() - 1)])
 		attempt += 1
 		await get_tree().create_timer(wait).timeout
-	_recovering = false
+	if _recovering == sock:
+		_recovering = null
 
 
 func _on_fatal_close(code: int, reason: String) -> void:

@@ -114,6 +114,12 @@ func header_for(url: String) -> String:
 	return "; ".join(pairs)
 
 
+func copy() -> CookieJar:
+	var j := CookieJar.new()
+	j._cookies = _cookies.duplicate(true)
+	return j
+
+
 func clear() -> void:
 	_cookies.clear()
 

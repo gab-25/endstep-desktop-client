@@ -114,3 +114,79 @@ func test_4401_refresh_5xx_keeps_jar() -> void:
 	assert_signal_not_emitted(session, "signed_out")
 	assert_true(FileAccess.file_exists(jar_path))
 	assert_false(session.api.jar.is_empty())
+
+
+func _count_http(path: String) -> int:
+	var n := 0
+	for r in http.requests:
+		if r["path"] == path:
+			n += 1
+	return n
+
+
+func _wait_http(path: String, n: int, secs: float = 5.0) -> bool:
+	var t := 0.0
+	while _count_http(path) < n and t < secs:
+		await get_tree().create_timer(0.05).timeout
+		t += 0.05
+	return _count_http(path) >= n
+
+
+func test_4401_refresh_ok_calls_refresh() -> void:
+	http.set_route("/api/auth/refresh", 200, "{}", JSON_H + ["Set-Cookie: sid=new; Path=/"])
+	await _login_ready()
+	assert_eq(_count_http("/api/auth/refresh"), 0)
+	cell.drop_all(4401)
+	assert_true(await _wait_http("/api/auth/refresh", 1))
+	assert_true(await _wait_ready())
+	assert_eq(_count_http("/api/auth/refresh"), 1)
+
+
+func test_repeated_4401_after_successful_refresh_signs_out() -> void:
+	http.set_route("/api/auth/refresh", 200, "{}", JSON_H + ["Set-Cookie: sid=new; Path=/"])
+	await _login_ready()
+	watch_signals(session)
+	cell.close_on["HELLO"] = 4401
+	cell.drop_all(4401)
+	var t := 0.0
+	while get_signal_emit_count(session, "signed_out") == 0 and t < 8.0:
+		await get_tree().create_timer(0.05).timeout
+		t += 0.05
+	assert_signal_emitted(session, "signed_out")
+	assert_true(session.user.is_empty())
+	assert_eq(_count_http("/api/auth/refresh"), 3)
+	await get_tree().create_timer(0.5).timeout
+	assert_eq(_count_http("/api/auth/refresh"), 3)
+
+
+func test_recovery_waits_backoff_between_attempts() -> void:
+	session.reauth_backoff = [0.6]
+	http.set_route("/api/auth/refresh", 200, "{}", JSON_H + ["Set-Cookie: sid=new; Path=/"])
+	await _login_ready()
+	cell.close_on["HELLO"] = 4401
+	cell.drop_all(4401)
+	assert_true(await _wait_http("/api/auth/refresh", 1))
+	await get_tree().create_timer(0.4).timeout
+	assert_eq(_count_http("/api/auth/refresh"), 1, "il secondo refresh deve aspettare il backoff")
+	assert_true(await _wait_http("/api/auth/refresh", 2))
+
+
+func test_recovery_stops_if_socket_replaced() -> void:
+	session.reauth_backoff = [0.8]
+	http.set_route("/api/auth/refresh", 200, "{}", JSON_H + ["Set-Cookie: sid=new; Path=/"])
+	await _login_ready()
+	cell.close_on["HELLO"] = 4401
+	cell.drop_all(4401)
+	assert_true(await _wait_http("/api/auth/refresh", 1))
+	assert_true(await _wait_hello(2)) # riconnessione: arriverà un secondo 4401 e il recupero attenderà il backoff
+	await get_tree().create_timer(0.3).timeout
+	cell.close_on.erase("HELLO")
+	session.logout()
+	var r: LoginResult = await session.login("gab", "pw", true)
+	assert_true(r.ok)
+	assert_true(await _wait_ready())
+	var hellos := gateway.count_of("HELLO")
+	await get_tree().create_timer(1.2).timeout
+	assert_eq(_count_http("/api/auth/refresh"), 1, "il vecchio ciclo non deve fare altri refresh")
+	assert_eq(gateway.count_of("HELLO"), hellos, "il vecchio ciclo non deve riconnettere il nuovo socket")
+	assert_eq(session.socket.state, "ready")
