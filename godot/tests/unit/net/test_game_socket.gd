@@ -39,6 +39,7 @@ func test_attach_then_state() -> void:
 	assert_eq(server.received[0]["type"], "ATTACH")
 	assert_eq(server.received[0]["payload"]["ticket"], "tkt-1")
 	assert_false(sock.last_url.contains("?"))
+	assert_true(sock.last_url.ends_with("/play/forge-a-k-2/ws"))
 
 
 func test_bad_state_emits_protocol_error() -> void:
@@ -66,3 +67,9 @@ func test_action_not_resent_after_reconnect() -> void:
 	await get_tree().create_timer(0.5).timeout
 	assert_eq(server.count_of("GAME_ACTION"), 1)
 	assert_eq(server.connection_count, 1)
+
+
+func test_send_action_returns_false_when_not_open() -> void:
+	watch_signals(sock)
+	assert_false(sock.send_action(Messages.game_action("m1", {"type": "PASS_PRIORITY"})))
+	assert_signal_emitted(sock, "action_error")

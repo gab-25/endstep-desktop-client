@@ -36,9 +36,9 @@ func send_all(text: String) -> void:
 			(c["peer"] as WebSocketPeer).send_text(text)
 
 
-func drop_all() -> void:
+func drop_all(code: int = 1001) -> void:
 	for c in _conns:
-		(c["peer"] as WebSocketPeer).close(1001, "drop")
+		(c["peer"] as WebSocketPeer).close(code, "drop")
 
 
 func count_of(type: String) -> int:

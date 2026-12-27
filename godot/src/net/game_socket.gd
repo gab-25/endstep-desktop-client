@@ -39,7 +39,7 @@ func open(cell_origin: String, path: String, ticket: String, since_seq: int = -1
 	var hostport := rest if slash < 0 else rest.substr(0, slash)
 	var scheme := "ws" if u["scheme"] == "http" else "wss"
 	var url := "%s://%s%s" % [scheme, hostport, path if path.begins_with("/") else "/" + path]
-	last_url = url
+	last_url = Redact.url(url)
 	_ticket = ticket
 	_since_seq = since_seq
 	_attach_sent = false
@@ -52,7 +52,7 @@ func open(cell_origin: String, path: String, ticket: String, since_seq: int = -1
 		if cookie != "":
 			headers.append("Cookie: " + cookie)
 	_peer.handshake_headers = headers
-	Log.info("game ws connect " + Redact.url(url))
+	Log.info("game ws connect " + last_url)
 	if _peer.connect_to_url(url) != OK:
 		_peer = null
 		closed.emit("connect_failed")
@@ -65,12 +65,15 @@ func close() -> void:
 
 
 ## `action` è l'involucro prodotto da Messages.game_action. Invio unico, nessun ritentativo.
-func send_action(action: Dictionary) -> void:
-	if _peer == null or _peer.get_ready_state() != WebSocketPeer.STATE_OPEN:
+## false (con action_error) se il socket non è aperto.
+func send_action(action: Dictionary) -> bool:
+	if _peer == null or _peer.get_ready_state() != WebSocketPeer.STATE_OPEN \
+			or _peer.send_text(Messages.to_wire(action)) != OK:
+		Log.warn("game ws: non inviato " + str(action.get("type", "")))
 		action_error.emit({"error": "not_connected"})
-		return
-	_peer.send_text(Messages.to_wire(action))
+		return false
 	Log.info("game ws >> " + str(action.get("type", "")), action.get("payload", {}))
+	return true
 
 
 func _process(delta: float) -> void:
@@ -114,7 +117,10 @@ func _handle_text(text: String) -> void:
 		return
 	var type: String = m["type"]
 	var payload: Dictionary = m["payload"]
-	Log.info("game ws << " + type, payload)
+	if type == "GAME_STATE":
+		Log.info("game ws << GAME_STATE", {"gameId": payload.get("gameId"), "sequenceNumber": payload.get("sequenceNumber")})
+	else:
+		Log.info("game ws << " + type, payload)
 	match type:
 		"PONG":
 			_pong_wait = -1.0

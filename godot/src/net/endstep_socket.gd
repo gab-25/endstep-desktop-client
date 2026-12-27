@@ -14,11 +14,12 @@ var user_agent: String = ""
 var ping_interval: float = 25.0
 var pong_timeout: float = 10.0
 var backoff: Array = [1.0, 2.0, 4.0, 8.0, 15.0]
+var handshake_timeout: float = 15.0
 
 var cell_origin: String = ""
 var cell_bearer: String = ""
 var state: String = "idle" # idle, gateway, cell, ready, reconnecting, closed
-var last_url: String = "" # ultimo URL aperto (può contenere il ticket: mai loggato in chiaro)
+var last_url: String = "" # ultimo URL aperto, già oscurato con Redact.url
 
 var _jar: CookieJar
 var _peer: WebSocketPeer
@@ -28,6 +29,8 @@ var _pong_wait := -1.0
 var _retry_wait := -1.0
 var _attempt := 0
 var _was_ready := false
+var _raw_url := "" # URL reale (con ticket): mai esposto né loggato
+var _hs_elapsed := 0.0
 
 
 func _ready() -> void:
@@ -52,9 +55,13 @@ func close() -> void:
 	_set_ready(false)
 
 
-func send(type: String, payload: Dictionary) -> void:
-	_send_text(Messages.encode(type, payload))
+## false (e nessun invio) se il socket non è aperto.
+func send(type: String, payload: Dictionary) -> bool:
+	if not _send_text(Messages.encode(type, payload)):
+		Log.warn("ws: non inviato " + type)
+		return false
 	Log.info("ws >> " + type, payload)
+	return true
 
 
 func _scheme() -> String:
@@ -95,7 +102,9 @@ func _open_cell(host: String, ticket: String) -> void:
 
 func _open(url: String) -> void:
 	_drop_peer()
-	last_url = url
+	_raw_url = url
+	last_url = Redact.url(url)
+	_hs_elapsed = 0.0
 	_hello_sent = false
 	_pong_wait = -1.0
 	_ping_elapsed = 0.0
@@ -119,9 +128,10 @@ func _drop_peer() -> void:
 		_peer = null
 
 
-func _send_text(text: String) -> void:
+func _send_text(text: String) -> bool:
 	if _peer != null and _peer.get_ready_state() == WebSocketPeer.STATE_OPEN:
-		_peer.send_text(text)
+		return _peer.send_text(text) == OK
+	return false
 
 
 func _set_ready(v: bool) -> void:
@@ -135,6 +145,8 @@ func _schedule_retry() -> void:
 	if state == "closed":
 		return
 	state = "reconnecting"
+	cell_origin = ""
+	cell_bearer = ""
 	_set_ready(false)
 	_retry_wait = float(backoff[mini(_attempt, backoff.size() - 1)])
 	_attempt += 1
@@ -149,6 +161,12 @@ func _process(delta: float) -> void:
 		return
 	if _peer == null:
 		return
+	if state == "gateway" or state == "cell":
+		_hs_elapsed += delta
+		if _hs_elapsed >= handshake_timeout:
+			Log.warn("ws: timeout dell'handshake")
+			_schedule_retry()
+			return
 	_peer.poll()
 	match _peer.get_ready_state():
 		WebSocketPeer.STATE_OPEN:
@@ -202,6 +220,9 @@ func _handle_text(text: String) -> void:
 			if host == "" or ticket == "":
 				protocol_error.emit("MOVE", "host o ticket mancante")
 			else:
+				cell_origin = ""
+				cell_bearer = ""
+				_set_ready(false)
 				_open_cell(host, ticket)
 		"REAUTH_OK":
 			var cred = payload.get("cellCredential")
