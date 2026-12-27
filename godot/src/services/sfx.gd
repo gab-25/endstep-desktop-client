@@ -39,6 +39,7 @@ func _ensure_buses() -> void:
 func _load_map() -> void:
 	var f := FileAccess.open(SOUNDS_DIR + "sounds.json", FileAccess.READ)
 	if f == null:
+		Log.warn("Sfx: sounds.json mancante")
 		return
 	var map: Variant = JSON.parse_string(f.get_as_text())
 	if typeof(map) != TYPE_DICTIONARY:
@@ -47,6 +48,8 @@ func _load_map() -> void:
 		var stream := load(SOUNDS_DIR + String(map[id])) as AudioStream
 		if stream:
 			_streams[id] = stream
+		else:
+			Log.warn("Sfx: file mancante", {"id": id, "file": map[id]})
 
 
 func apply_volumes() -> void:

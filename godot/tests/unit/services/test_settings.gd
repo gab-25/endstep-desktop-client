@@ -60,3 +60,40 @@ func test_wrong_type_falls_back_to_default() -> void:
 	cfg.set_value("sound", "master", "alto")
 	cfg.save(PATH)
 	assert_eq(_make().get_value("sound", "master"), 50)
+
+
+func test_set_float_on_int_key_is_stored_as_int() -> void:
+	s.set_value("sound", "master", 80.0)
+	var v: Variant = s.get_value("sound", "master")
+	assert_eq(v, 80)
+	assert_eq(typeof(v), TYPE_INT)
+
+
+func test_set_nonsense_is_rejected() -> void:
+	watch_signals(s)
+	s.set_value("sound", "master", "alto")
+	assert_signal_not_emitted(s, "changed")
+	assert_eq(s.get_value("sound", "master"), 50)
+
+
+func test_ranges_are_restricted() -> void:
+	s.set_value("sound", "master", 150)
+	assert_eq(s.get_value("sound", "master"), 50)
+	s.set_value("sound", "master", -1)
+	assert_eq(s.get_value("sound", "master"), 50)
+	s.set_value("visuals", "animation_speed", 3.0)
+	assert_eq(s.get_value("visuals", "animation_speed"), 1.0)
+	s.set_value("visuals", "animation_speed", 0.5)
+	assert_eq(s.get_value("visuals", "animation_speed"), 0.5)
+	s.set_value("visuals", "effects", "boh")
+	assert_eq(s.get_value("visuals", "effects"), "full")
+
+
+func test_corrupted_file_falls_back_to_defaults() -> void:
+	var f := FileAccess.open(PATH, FileAccess.WRITE)
+	f.store_string("[sound\nmaster = = =\n\"")
+	f.close()
+	var s2 := _make()
+	assert_eq(s2.get_value("sound", "master"), 50)
+	for e in get_errors():
+		e.handled = true

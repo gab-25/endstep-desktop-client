@@ -19,6 +19,11 @@ func before_each() -> void:
 
 
 func after_each() -> void:
+	for b in ["Master", "UI", "Game", "Music"]:
+		var i := AudioServer.get_bus_index(b)
+		if i != -1:
+			AudioServer.set_bus_mute(i, false)
+			AudioServer.set_bus_volume_db(i, 0.0)
 	DirAccess.remove_absolute(PATH)
 
 
@@ -29,7 +34,8 @@ func test_all_ids_have_a_stream() -> void:
 
 func test_known_id_plays() -> void:
 	sfx.play("click")
-	assert_true(sfx._players[0].playing or sfx._players[0].stream != null)
+	assert_eq(sfx._players[0].stream, sfx._streams["click"])
+	assert_eq(sfx._players[0].bus, &"UI")
 
 
 func test_unknown_sfx_is_ignored() -> void:
@@ -42,6 +48,8 @@ func test_bus_volume_follows_settings() -> void:
 	var idx := AudioServer.get_bus_index("Master")
 	settings.set_value("sound", "master", 0)
 	assert_true(AudioServer.is_bus_mute(idx) or AudioServer.get_bus_volume_db(idx) <= -80.0)
+	settings.set_value("sound", "master", 50)
+	assert_almost_eq(AudioServer.get_bus_volume_db(idx), -6.02, 0.1)
 	settings.set_value("sound", "master", 100)
 	assert_false(AudioServer.is_bus_mute(idx))
 	assert_almost_eq(AudioServer.get_bus_volume_db(idx), 0.0, 0.01)

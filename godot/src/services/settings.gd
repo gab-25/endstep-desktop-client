@@ -26,21 +26,62 @@ func _ready() -> void:
 func load_file() -> void:
 	_cfg = ConfigFile.new()
 	if FileAccess.file_exists(path):
-		_cfg.load(path)
+		var err := _cfg.load(path)
+		if err != OK:
+			Log.warn("Settings: file illeggibile, uso i default", {"error": err})
+			_cfg = ConfigFile.new()
 
 
 func get_value(section: String, key: String) -> Variant:
 	var def: Variant = DEFAULTS.get(section, {}).get(key)
 	var v: Variant = _cfg.get_value(section, key, def)
-	# Un valore di tipo sbagliato (file modificato a mano) torna al default.
-	if def != null and typeof(v) != typeof(def) and not (typeof(def) == TYPE_FLOAT and typeof(v) == TYPE_INT):
+	if def == null:
+		return v
+	v = _coerce(v, def)
+	if v == null:
 		return def
+	match [section, key]:
+		["sound", "master"], ["sound", "ui"], ["sound", "game"], ["sound", "music"]:
+			if v < 0 or v > 100:
+				return def
+		["visuals", "animation_speed"]:
+			if v < 0.5 or v > 2.0:
+				return def
+		["visuals", "effects"]:
+			if not v in ["full", "subtle", "off"]:
+				return def
 	return v
 
 
+## Converte `v` al tipo di `def`; null se non ha senso.
+func _coerce(v: Variant, def: Variant) -> Variant:
+	if typeof(v) == typeof(def):
+		return v
+	match typeof(def):
+		TYPE_INT:
+			if typeof(v) == TYPE_FLOAT and v == floorf(v):
+				return int(v)
+		TYPE_FLOAT:
+			if typeof(v) == TYPE_INT:
+				return float(v)
+		TYPE_STRING:
+			if typeof(v) == TYPE_STRING_NAME:
+				return String(v)
+	return null
+
+
 func set_value(section: String, key: String, value: Variant) -> void:
+	var def: Variant = DEFAULTS.get(section, {}).get(key)
+	if def != null:
+		var c: Variant = _coerce(value, def)
+		if c == null:
+			Log.warn("Settings: valore rifiutato", {"section": section, "key": key})
+			return
+		value = c
 	if get_value(section, key) == value and _cfg.has_section_key(section, key):
 		return
 	_cfg.set_value(section, key, value)
-	_cfg.save(path)
+	var err := _cfg.save(path)
+	if err != OK:
+		Log.error("Settings: salvataggio fallito", {"error": err})
 	changed.emit(section, key)
