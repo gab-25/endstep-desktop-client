@@ -2,9 +2,13 @@ extends Control
 ## Schermata di accesso (mockup "Accesso"): hero a sinistra, modulo a destra.
 
 const SITE_URL := "https://endstep.cc"
+const SETTINGS_URL := "https://endstep.cc/settings"
 const GOLD := Color("#e0a84a")
 const GOLD_LIGHT := Color("#ffd88a")
 const DIM := Color("#a99a82")
+
+## Apertura di un URL nel browser; sostituibile nei test.
+var open_url: Callable = OS.shell_open
 
 var _user: LineEdit
 var _pass: LineEdit
@@ -157,12 +161,17 @@ func _build_form() -> Control:
 	or_row.add_child(_rule())
 	box.add_child(or_row)
 
-	var discord := Button.new()
-	discord.text = "Accedi con Discord"
-	discord.theme_type_variation = &"DiscordButton"
-	discord.disabled = true
-	discord.tooltip_text = "In arrivo"
-	box.add_child(discord)
+	var help := Label.new()
+	help.text = "Usi Discord? Imposta una password su endstep.cc e accedi qui."
+	help.add_theme_color_override("font_color", DIM)
+	help.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	box.add_child(help)
+	var settings := LinkButton.new()
+	settings.text = "Apri le impostazioni dell'account"
+	settings.add_theme_color_override("font_color", GOLD)
+	settings.add_theme_color_override("font_hover_color", GOLD_LIGHT)
+	settings.pressed.connect(func(): open_url.call(SETTINGS_URL))
+	box.add_child(settings)
 
 	_guest_btn = Button.new()
 	_guest_btn.text = "Gioca come ospite"
@@ -195,7 +204,7 @@ func _rule() -> Control:
 
 
 func _open_site() -> void:
-	OS.shell_open(SITE_URL)
+	open_url.call(SITE_URL)
 
 
 ## Usato da main mentre `Session.restore()` lavora.
