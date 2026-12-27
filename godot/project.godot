@@ -5,7 +5,11 @@ config_version=5
 
 config/name="Endstep"
 config/version="2.0.0-dev"
-run/main_scene=""
+run/main_scene="res://scenes/main.tscn"
+
+[autoload]
+
+Session="*res://src/services/session.gd"
 
 [display]
 

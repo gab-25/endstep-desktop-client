@@ -1,0 +1,133 @@
+extends GutTest
+
+const JSON_H := ["Content-Type: application/json"]
+const USER := '{"access":{},"user":{"id":"1","role":"player","username":"gab"}}'
+
+var server: FakeHttpServer
+var session: Node
+var jar_path := "user://test_session.jar"
+
+
+func before_each() -> void:
+	server = FakeHttpServer.new()
+	add_child_autofree(server)
+	server.start()
+	var api := ApiClient.new()
+	api.base_url = "http://127.0.0.1:%d" % server.port
+	api.user_agent = "EndstepDesktop/9.9"
+	session = load("res://src/services/session.gd").new()
+	session.api = api
+	session.jar_path = jar_path
+	session.open_socket = false
+	add_child_autofree(session)
+	session.add_child(api)
+	_rm()
+
+
+func after_each() -> void:
+	_rm()
+
+
+func _rm() -> void:
+	if FileAccess.file_exists(jar_path):
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(jar_path))
+
+
+func _stored_jar(value := "abc") -> CookieJar:
+	var j := CookieJar.new()
+	j.store_from_headers(session.api.base_url + "/", PackedStringArray(["Set-Cookie: sid=%s; Path=/; Max-Age=3600" % value]))
+	return j
+
+
+func test_restore_false_without_jar() -> void:
+	var ok: bool = await session.restore()
+	assert_false(ok)
+	assert_eq(server.requests.size(), 0)
+
+
+func test_restore_true_when_me_ok() -> void:
+	_stored_jar().save(jar_path)
+	server.set_route("/api/auth/me", 200, USER, JSON_H)
+	var ok: bool = await session.restore()
+	assert_true(ok)
+	assert_eq(session.user["username"], "gab")
+	assert_eq(server.requests[0]["headers"]["cookie"], "sid=abc")
+
+
+func test_restore_false_when_me_returns_401() -> void:
+	_stored_jar().save(jar_path)
+	server.set_route("/api/auth/me", 401, '{"error":"unauthorized"}', JSON_H)
+	var ok: bool = await session.restore()
+	assert_false(ok)
+	assert_false(FileAccess.file_exists(jar_path))
+	assert_true(session.api.jar.is_empty())
+
+
+func test_login_wrong_password_message() -> void:
+	server.set_route("/api/auth/login", 401, '{"error":"invalid"}', JSON_H)
+	var r: LoginResult = await session.login("gab", "x", true)
+	assert_false(r.ok)
+	assert_eq(r.message, "Username o password non corretti.")
+
+
+func test_login_banned_message() -> void:
+	server.set_route("/api/auth/login", 403, '{"banned":true,"reason":"Spam"}', JSON_H)
+	var r: LoginResult = await session.login("gab", "x", true)
+	assert_false(r.ok)
+	assert_eq(r.message, "Questo account è sospeso. Spam")
+
+
+func test_login_banned_without_reason() -> void:
+	server.set_route("/api/auth/login", 403, '{"banned":true}', JSON_H)
+	var r: LoginResult = await session.login("gab", "x", true)
+	assert_eq(r.message, "Questo account è sospeso.")
+
+
+func test_login_network_message() -> void:
+	session.api.base_url = "http://127.0.0.1:1"
+	var r: LoginResult = await session.login("gab", "x", true)
+	assert_false(r.ok)
+	assert_eq(r.message, "Non riesco a raggiungere Endstep. Controlla la connessione.")
+
+
+func test_login_other_error_message() -> void:
+	server.set_route("/api/auth/login", 500, "boom")
+	var r: LoginResult = await session.login("gab", "x", true)
+	assert_eq(r.message, "Accesso non riuscito. Riprova tra poco.")
+
+
+func test_login_success_saves_jar_when_remember() -> void:
+	server.set_route("/api/auth/login", 200, USER, JSON_H + ["Set-Cookie: sid=zzz; Path=/"])
+	var r: LoginResult = await session.login("gab", "pw", true)
+	assert_true(r.ok)
+	assert_eq(session.user["username"], "gab")
+	assert_true(FileAccess.file_exists(jar_path))
+	assert_eq(server.requests[0]["body"], '{"password":"pw","username":"gab"}')
+
+
+func test_login_success_does_not_save_jar_without_remember() -> void:
+	_stored_jar().save(jar_path)
+	server.set_route("/api/auth/login", 200, USER, JSON_H + ["Set-Cookie: sid=zzz; Path=/"])
+	var r: LoginResult = await session.login("gab", "pw", false)
+	assert_true(r.ok)
+	assert_false(FileAccess.file_exists(jar_path))
+	assert_false(session.api.jar.is_empty())
+
+
+func test_login_guest_saves_jar() -> void:
+	server.set_route("/api/auth/guest", 200, USER, JSON_H + ["Set-Cookie: sid=g; Path=/"])
+	var r: LoginResult = await session.login_guest()
+	assert_true(r.ok)
+	assert_true(FileAccess.file_exists(jar_path))
+
+
+func test_logout_clears_jar() -> void:
+	server.set_route("/api/auth/login", 200, USER, JSON_H + ["Set-Cookie: sid=zzz; Path=/"])
+	server.set_route("/api/auth/logout", 200, "{}", JSON_H)
+	await session.login("gab", "pw", true)
+	watch_signals(session)
+	await session.logout()
+	assert_false(FileAccess.file_exists(jar_path))
+	assert_true(session.api.jar.is_empty())
+	assert_true(session.user.is_empty())
+	assert_signal_emitted(session, "signed_out")

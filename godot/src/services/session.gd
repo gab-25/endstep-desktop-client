@@ -1,0 +1,157 @@
+extends Node
+## Autoload `Session`: stato di accesso, jar dei cookie su disco e socket principale.
+## Senza `class_name` (il nome è quello dell'autoload); i test istanziano lo script direttamente.
+
+signal signed_in(user: Dictionary)
+signal signed_out()
+
+const JAR_PATH := "user://session.jar"
+
+const MSG_WRONG := "Username o password non corretti."
+const MSG_BANNED := "Questo account è sospeso."
+const MSG_NETWORK := "Non riesco a raggiungere Endstep. Controlla la connessione."
+const MSG_OTHER := "Accesso non riuscito. Riprova tra poco."
+
+var api: ApiClient
+var socket: EndstepSocket
+var user: Dictionary = {}
+var jar_path: String = JAR_PATH
+## Nei test si disattiva per non aprire il WebSocket reale.
+var open_socket: bool = true
+
+
+func _ready() -> void:
+	_ensure_api()
+
+
+func _ensure_api() -> void:
+	if api == null:
+		api = ApiClient.from_config(ClientConfig.load_config())
+		add_child(api)
+
+
+func restore() -> bool:
+	_ensure_api()
+	var jar := CookieJar.load(jar_path)
+	if jar.is_empty():
+		return false
+	api.jar = jar
+	var r: ApiResult = await api.request(HTTPClient.METHOD_GET, "/api/auth/me")
+	if r.ok and r.data is Dictionary and r.data.get("user") is Dictionary:
+		_enter(r.data["user"])
+		return true
+	if r.error == "network":
+		# Offline: il jar resta su disco per il prossimo avvio.
+		api.jar = CookieJar.new()
+		return false
+	_forget_jar()
+	return false
+
+
+func login(username: String, password: String, remember: bool) -> LoginResult:
+	_ensure_api()
+	api.jar = CookieJar.new()
+	var r: ApiResult = await api.request(HTTPClient.METHOD_POST, "/api/auth/login",
+			{"username": username, "password": password})
+	return _finish_login(r, remember)
+
+
+func login_guest() -> LoginResult:
+	_ensure_api()
+	api.jar = CookieJar.new()
+	var r: ApiResult = await api.request(HTTPClient.METHOD_POST, "/api/auth/guest", {})
+	return _finish_login(r, true)
+
+
+func logout() -> void:
+	if api != null and not api.jar.is_empty():
+		await api.request(HTTPClient.METHOD_POST, "/api/auth/logout", {})
+	_leave()
+
+
+func _finish_login(r: ApiResult, remember: bool) -> LoginResult:
+	if r.ok and r.data is Dictionary and r.data.get("user") is Dictionary:
+		if remember:
+			api.jar.save(jar_path)
+		else:
+			_delete_jar_file()
+		_enter(r.data["user"])
+		return LoginResult.success()
+	api.jar = CookieJar.new()
+	return LoginResult.failure(_error_message(r))
+
+
+static func _error_message(r: ApiResult) -> String:
+	if r.error == "network":
+		return MSG_NETWORK
+	if r.status == 401:
+		return MSG_WRONG
+	if r.status == 403 and _looks_banned(r.data):
+		var reason := _ban_reason(r.data)
+		return MSG_BANNED if reason == "" else MSG_BANNED + " " + reason
+	return MSG_OTHER
+
+
+static func _looks_banned(data: Variant) -> bool:
+	if data is Dictionary:
+		for k in ["reason", "banned", "ban", "message", "suspended", "suspension"]:
+			if data.has(k):
+				return true
+	return data is String and data.contains("ban-notice")
+
+
+static func _ban_reason(data: Variant) -> String:
+	if not data is Dictionary:
+		return ""
+	for k in ["reason", "message", "ban", "suspension"]:
+		var v: Variant = data.get(k)
+		if v is Dictionary:
+			var nested := _ban_reason(v)
+			if nested != "":
+				return nested
+		elif v is String and v.strip_edges() != "":
+			return v.strip_edges()
+	return ""
+
+
+func _enter(u: Dictionary) -> void:
+	user = u
+	if open_socket:
+		_close_socket()
+		socket = EndstepSocket.new()
+		socket.unauthorized.connect(_on_unauthorized)
+		add_child(socket)
+		socket.connect_gateway(api.jar)
+	signed_in.emit(user)
+
+
+func _on_unauthorized() -> void:
+	_leave()
+
+
+func _leave() -> void:
+	_close_socket()
+	if api != null:
+		api.jar = CookieJar.new()
+	_delete_jar_file()
+	var was_in := not user.is_empty()
+	user = {}
+	if was_in:
+		signed_out.emit()
+
+
+func _forget_jar() -> void:
+	api.jar = CookieJar.new()
+	_delete_jar_file()
+
+
+func _close_socket() -> void:
+	if socket != null:
+		socket.close()
+		socket.queue_free()
+		socket = null
+
+
+func _delete_jar_file() -> void:
+	if FileAccess.file_exists(jar_path):
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(jar_path))
