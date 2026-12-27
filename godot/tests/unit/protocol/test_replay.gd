@@ -61,5 +61,5 @@ func test_hidden_cards_stay_hidden() -> void:
 		for c in p.hand:
 			checked += 1
 			assert_eq(c.name, "Hidden card")
-	assert_gt(checked, -1)
+	assert_gt(checked, 0)
 

@@ -11,6 +11,7 @@ const MARK := "<redacted>"
 const SECRET_KEYS := [
 	"ticket", "bearer", "socketticket", "password", "turnstiletoken",
 	"cookie", "set-cookie", "authorization",
+	"access_token", "refresh_token", "token", "accesstoken", "refreshtoken",
 ]
 const HEADER_NAMES := ["cookie", "set-cookie", "authorization"]
 

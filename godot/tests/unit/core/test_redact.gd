@@ -24,6 +24,14 @@ func test_redacts_url_ticket() -> void:
 	assert_eq(out, "wss://c1.endstep.cc/ws?mv=1&ticket=…&gw=c1")
 
 
+func test_redacts_session_tokens() -> void:
+	var out: Dictionary = Redact.value({"access_token": "a", "refresh_token": "b", "token": "c",
+			"accessToken": "d", "refreshToken": "e", "ok": "f"})
+	for k in ["access_token", "refresh_token", "token", "accessToken", "refreshToken"]:
+		assert_eq(out[k], Redact.MARK)
+	assert_eq(out["ok"], "f")
+
+
 func test_keeps_normal_values() -> void:
 	var data := {"name": "Mario", "count": 3, "tags": ["a", "b"]}
 	var out = Redact.value(data)

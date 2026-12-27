@@ -243,6 +243,11 @@ func _finish(r: LoginResult) -> void:
 		_pass.grab_focus()
 
 
+## Messaggio dall'esterno (es. sessione revocata).
+func show_message(msg: String) -> void:
+	_show_error(msg)
+
+
 func _show_error(msg: String) -> void:
 	_error.text = msg
 	_error.visible = true

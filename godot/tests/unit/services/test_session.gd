@@ -127,11 +127,20 @@ func test_logout_clears_jar() -> void:
 	server.set_route("/api/auth/logout", 200, "{}", JSON_H)
 	await session.login("gab", "pw", true)
 	watch_signals(session)
+	var before := server.requests.size()
 	await session.logout()
+	# _leave() subito: la richiesta di logout non viene attesa
+	assert_eq(server.requests.size(), before)
 	assert_false(FileAccess.file_exists(jar_path))
 	assert_true(session.api.jar.is_empty())
 	assert_true(session.user.is_empty())
 	assert_signal_emitted(session, "signed_out")
+	var t := 0.0
+	while server.requests.size() == before and t < 3.0:
+		await get_tree().create_timer(0.05).timeout
+		t += 0.05
+	assert_eq(server.requests[before]["path"], "/api/auth/logout")
+	assert_eq(server.requests[before]["headers"]["cookie"], "sid=zzz")
 
 
 func test_restore_keeps_jar_on_5xx() -> void:

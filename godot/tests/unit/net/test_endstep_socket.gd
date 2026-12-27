@@ -108,6 +108,41 @@ func test_close_4401_emits_unauthorized_without_reconnect() -> void:
 	assert_eq(gateway.count_of("HELLO"), 1)
 
 
+func test_close_4426_is_fatal() -> void:
+	sock.connect_gateway(CookieJar.new())
+	assert_true(await _wait_state("ready"))
+	watch_signals(sock)
+	cell.drop_all(4426)
+	assert_true(await _wait_emits("fatal_close", 1))
+	assert_signal_emitted_with_parameters(sock, "fatal_close", [4426, "drop"])
+	await get_tree().create_timer(0.5).timeout
+	assert_eq(sock.state, "closed")
+	assert_eq(gateway.count_of("HELLO"), 1)
+
+
+func test_close_4403_is_fatal() -> void:
+	sock.connect_gateway(CookieJar.new())
+	assert_true(await _wait_state("ready"))
+	watch_signals(sock)
+	cell.drop_all(4403)
+	assert_true(await _wait_emits("fatal_close", 1))
+	assert_signal_emitted_with_parameters(sock, "fatal_close", [4403, "drop"])
+	await get_tree().create_timer(0.5).timeout
+	assert_eq(sock.state, "closed")
+	assert_eq(gateway.count_of("HELLO"), 1)
+
+
+func test_close_4429_long_backoff() -> void:
+	sock.connect_gateway(CookieJar.new())
+	assert_true(await _wait_state("ready"))
+	cell.drop_all(4429)
+	assert_true(await _wait_state("reconnecting"))
+	assert_gt(sock._retry_wait, 50.0)
+	await get_tree().create_timer(0.5).timeout
+	assert_eq(sock.state, "reconnecting")
+	assert_eq(gateway.count_of("HELLO"), 1)
+
+
 func test_handshake_timeout_retries() -> void:
 	gateway.replies.erase("HELLO")
 	sock.handshake_timeout = 0.3

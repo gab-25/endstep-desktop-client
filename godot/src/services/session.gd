@@ -4,6 +4,8 @@ extends Node
 
 signal signed_in(user: Dictionary)
 signal signed_out()
+## Chiusura definitiva del socket (4426 build obsoleta, 4403 sessione revocata).
+signal fatal_close(code: int, reason: String)
 signal _refresh_done()
 
 const JAR_PATH := "user://session.jar"
@@ -19,8 +21,15 @@ var user: Dictionary = {}
 var jar_path: String = JAR_PATH
 ## Nei test si disattiva per non aprire il WebSocket reale.
 var open_socket: bool = true
+## Iniettabili (test): se non vuoti sostituiscono la configurazione del socket.
+var socket_base_url: String = ""
+var socket_params: Dictionary = {}
+var socket_backoff: Array = []
+## Attese tra i tentativi di refresh dopo 4401 con rete/5xx.
+var reauth_backoff: Array = [2.0, 5.0, 15.0, 30.0, 60.0]
 
 var _logging_out := false
+var _recovering := false
 var _refreshing := false
 var _refresh_ok := false
 var _refresh_status := 0
@@ -103,7 +112,8 @@ func logout() -> void:
 		return
 	_logging_out = true
 	if api != null and not api.jar.is_empty():
-		await api.request(HTTPClient.METHOD_POST, "/api/auth/logout", {})
+		# Non atteso: il cookie viene letto prima del primo await, poi _leave() svuota il jar.
+		api.request(HTTPClient.METHOD_POST, "/api/auth/logout", {})
 	_leave()
 	_logging_out = false
 
@@ -163,13 +173,46 @@ func _enter(u: Dictionary) -> void:
 		_close_socket()
 		socket = EndstepSocket.new()
 		socket.unauthorized.connect(_on_unauthorized)
+		socket.fatal_close.connect(_on_fatal_close)
+		if socket_base_url != "":
+			socket.base_url = socket_base_url
+			socket.ws_params = socket_params
+		if not socket_backoff.is_empty():
+			socket.backoff = socket_backoff
 		add_child(socket)
 		socket.connect_gateway(api.jar)
 	signed_in.emit(user)
 
 
+## L'access_token dura un'ora: la chiusura 4401 di solito significa solo "scaduto".
+## Si rinnova e si riconnette; si esce solo se il server rifiuta il refresh (401/403).
 func _on_unauthorized() -> void:
-	_leave()
+	if _recovering:
+		return
+	_recovering = true
+	var attempt := 0
+	while not user.is_empty() and socket != null:
+		var sock := socket
+		var ok := await refresh()
+		if user.is_empty() or socket != sock:
+			break # nel frattempo logout o nuovo accesso
+		if ok:
+			sock.connect_gateway(api.jar)
+			break
+		if _refresh_status == 401 or _refresh_status == 403:
+			_leave()
+			break
+		# Rete o 5xx: il jar resta, si riprova più tardi.
+		var wait := float(reauth_backoff[mini(attempt, reauth_backoff.size() - 1)])
+		attempt += 1
+		await get_tree().create_timer(wait).timeout
+	_recovering = false
+
+
+func _on_fatal_close(code: int, reason: String) -> void:
+	if code == 4403:
+		_leave() # prima di emettere: la UI mostra il login e poi il messaggio
+	fatal_close.emit(code, reason)
 
 
 func _leave() -> void:

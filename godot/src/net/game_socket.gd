@@ -51,6 +51,7 @@ func open(cell_origin: String, path: String, ticket: String, since_seq: int = -1
 	_ping_elapsed = 0.0
 	_pong_wait = -1.0
 	_peer = WebSocketPeer.new()
+	_peer.inbound_buffer_size = 16 * 1024 * 1024 # gli snapshot superano il default (64 KiB)
 	var headers: PackedStringArray = ["User-Agent: " + user_agent]
 	if origin != "":
 		headers.append("Origin: " + origin)

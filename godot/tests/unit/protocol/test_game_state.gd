@@ -16,6 +16,8 @@ func test_game_state_parses_fixture() -> void:
 	assert_eq(gs.pending_action.type, "YES_NO")
 	assert_eq(gs.pending_action.string_options, ["Play first", "Draw first"])
 	assert_eq(gs.pending_action.prompt_version, 1)
+	assert_eq(gs.pending_action.min_count, int(_load()["pendingAction"].get("min", 0)))
+	assert_eq(gs.pending_action.max_count, int(_load()["pendingAction"].get("max", 0)))
 
 
 func test_hidden_card_detected() -> void:

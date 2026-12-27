@@ -140,8 +140,13 @@ static func load(path: String) -> CookieJar:
 	var jar := CookieJar.new()
 	if not FileAccess.file_exists(path):
 		return jar
-	var f := FileAccess.open_encrypted_with_pass(path, FileAccess.READ, _pass())
+	var f: FileAccess = null
+	if _has_encryption_magic(path): # evita l'errore del motore su file non cifrati
+		f = FileAccess.open_encrypted_with_pass(path, FileAccess.READ, _pass())
 	if f == null:
+		# File illeggibile (altra macchina, corrotto): non serve più, si riparte da zero.
+		Log.warn("cookie jar: file non decifrabile, eliminato")
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
 		return jar
 	var data = JsonUtil.parse(f.get_as_text())
 	f.close()
@@ -152,6 +157,13 @@ static func load(path: String) -> CookieJar:
 	return jar
 
 
+static func _has_encryption_magic(path: String) -> bool:
+	var raw := FileAccess.open(path, FileAccess.READ)
+	return raw != null and raw.get_buffer(4) == PackedByteArray([0x47, 0x44, 0x45, 0x43])
+
+
+## La chiave deriva da OS.get_unique_id(), che non è un segreto: la cifratura è solo
+## offuscamento del file, non una protezione contro chi ha accesso alla macchina.
 static func _pass() -> String:
 	return ("endstep-cookies:" + OS.get_unique_id()).sha256_text()
 

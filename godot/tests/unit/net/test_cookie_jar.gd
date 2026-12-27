@@ -68,3 +68,13 @@ func test_expires_dashed_format() -> void:
 	jar.store_from_headers("https://endstep.cc/", PackedStringArray(["Set-Cookie: sid=abc; Path=/"]))
 	jar.store_from_headers("https://endstep.cc/", PackedStringArray(["Set-Cookie: sid=; Path=/; Expires=Thu, 01-Jan-1970 00:00:00 GMT"]))
 	assert_eq(jar.header_for("https://endstep.cc/"), "")
+
+
+func test_load_undecryptable_file_is_deleted() -> void:
+	var path := "user://test_garbage.jar"
+	var f := FileAccess.open(path, FileAccess.WRITE)
+	f.store_string("questo non e un file cifrato")
+	f.close()
+	var jar := CookieJar.load(path)
+	assert_true(jar.is_empty())
+	assert_false(FileAccess.file_exists(path))

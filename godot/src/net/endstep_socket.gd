@@ -8,6 +8,8 @@ signal ready_changed(ready: bool)
 signal message(type: String, payload: Dictionary)
 signal protocol_error(where: String, detail: String)
 signal unauthorized()
+## Chiusura definitiva (4426 build obsoleta, 4403 sessione revocata): nessuna riconnessione.
+signal fatal_close(code: int, reason: String)
 
 var base_url: String = ""
 var ws_params: Dictionary = {}
@@ -16,6 +18,8 @@ var ping_interval: float = 25.0
 var pong_timeout: float = 10.0
 var backoff: Array = [1.0, 2.0, 4.0, 8.0, 15.0]
 var handshake_timeout: float = 15.0
+## Attesa dopo 4429 (troppe connessioni).
+var long_backoff: float = 60.0
 
 const MAX_MOVES := 5
 static var _INSTANCE_RE: RegEx = RegEx.create_from_string("^[A-Za-z0-9_.-]{1,64}$")
@@ -33,7 +37,6 @@ var _pong_wait := -1.0
 var _retry_wait := -1.0
 var _attempt := 0
 var _was_ready := false
-var _raw_url := "" # URL reale (con ticket): mai esposto né loggato
 var _hs_elapsed := 0.0
 var _gw := "" # istanza corrente (`gw`): dalla configurazione, poi da MOVE.to o da 4307
 var _moves := 0 # chiusure 4307 consecutive senza arrivare a ready
@@ -120,7 +123,6 @@ func _open_cell(host: String, ticket: String) -> void:
 
 func _open(url: String) -> void:
 	_drop_peer()
-	_raw_url = url
 	last_url = Redact.url(url)
 	_hs_elapsed = 0.0
 	_hello_sent = false
@@ -159,7 +161,7 @@ func _set_ready(v: bool) -> void:
 		ready_changed.emit(v)
 
 
-func _schedule_retry() -> void:
+func _schedule_retry(wait: float = -1.0) -> void:
 	_drop_peer()
 	if state == "closed":
 		return
@@ -167,7 +169,7 @@ func _schedule_retry() -> void:
 	cell_origin = ""
 	cell_bearer = ""
 	_set_ready(false)
-	_retry_wait = float(backoff[mini(_attempt, backoff.size() - 1)])
+	_retry_wait = wait if wait >= 0.0 else float(backoff[mini(_attempt, backoff.size() - 1)])
 	_attempt += 1
 	Log.warn("ws: riconnessione tra %.1fs" % _retry_wait)
 
@@ -214,6 +216,15 @@ func _process(delta: float) -> void:
 				_drop_peer()
 				_set_ready(false)
 				unauthorized.emit()
+			elif code == 4426 or code == 4403:
+				state = "closed"
+				_drop_peer()
+				_set_ready(false)
+				Log.warn("ws chiuso in modo definitivo (codice %d)" % code)
+				fatal_close.emit(code, Redact.text(reason))
+			elif code == 4429:
+				Log.warn("ws chiuso 4429: troppe connessioni, attesa lunga")
+				_schedule_retry(long_backoff)
 			else:
 				Log.warn("ws chiuso (codice %d, motivo %s)" % [code, Redact.text(reason)])
 				_schedule_retry()
