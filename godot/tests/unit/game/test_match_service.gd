@@ -1,0 +1,244 @@
+extends GutTest
+
+class StubMain extends RefCounted:
+	signal message(type: String, payload: Dictionary)
+	var cell_origin := ""
+	var sent: Array = []
+	var ticket_replies: Array = [] # una per GAME_ATTACH; vuota = nessuna risposta
+	var open := true
+
+	func send(type: String, payload: Dictionary) -> bool:
+		if not open:
+			return false
+		sent.append({"type": type, "payload": payload})
+		if type == "GAME_ATTACH" and not ticket_replies.is_empty():
+			var r: Dictionary = ticket_replies.pop_front()
+			r["matchId"] = payload["matchId"]
+			message.emit.call_deferred("GAME_ATTACH_TICKET", r)
+		return true
+
+	func count_of(type: String) -> int:
+		var n := 0
+		for s in sent:
+			if s["type"] == type:
+				n += 1
+		return n
+
+var server: FakeWsServer
+var main: StubMain
+var svc: MatchService
+
+
+func before_each() -> void:
+	server = FakeWsServer.new()
+	add_child_autofree(server)
+	server.start()
+	main = StubMain.new()
+	main.cell_origin = server.origin()
+	svc = MatchService.new()
+	add_child_autofree(svc)
+	svc.configure(main, func() -> GameSocket:
+		var g := GameSocket.new()
+		g.user_agent = "EndstepDesktop/9.9"
+		return g)
+	svc.retry_delay = 0.05
+	svc.ticket_timeout = 0.0
+
+
+func _fixture() -> String:
+	return FileAccess.get_file_as_string("res://tests/fixtures/game_state_initial.json")
+
+
+func _ticket() -> Dictionary:
+	return {"path": "/play/x/ws", "ticket": "tkt", "expiresAt": 1}
+
+
+func _go_live(acts := true) -> void:
+	server.replies["ATTACH"] = [
+		'{"type":"ATTACHED","payload":{"matchId":"m1","audience":"0","engine":"forge","acts":%s}}' % str(acts).to_lower(),
+		'{"type":"GAME_STATE","payload":%s}' % _fixture(),
+	]
+	main.ticket_replies = [_ticket()]
+	svc.attach("m1")
+	assert_true(await _wait_for(func(): return svc.state != null))
+
+
+func _wait_for(cond: Callable, secs: float = 5.0) -> bool:
+	var t := 0.0
+	while not cond.call() and t < secs:
+		await get_tree().create_timer(0.05).timeout
+		t += 0.05
+	return cond.call()
+
+
+func test_attach_flow_emits_state_and_prompt() -> void:
+	watch_signals(svc)
+	await _go_live()
+	assert_eq(main.sent[0]["type"], "GAME_ATTACH")
+	assert_eq(main.sent[0]["payload"]["matchId"], "m1")
+	assert_eq(server.received[0]["type"], "ATTACH")
+	assert_eq(server.received[0]["payload"]["ticket"], "tkt")
+	assert_signal_emitted(svc, "state_changed")
+	assert_signal_emitted(svc, "prompt_changed")
+	assert_eq(svc.prompt.type, "YES_NO")
+	assert_eq(svc.local_seat, 0)
+	assert_true(svc.can_act)
+	assert_eq(svc.status, "live")
+	assert_false(svc.is_replay)
+
+
+func test_main_socket_game_stream_is_ignored() -> void:
+	await _go_live()
+	watch_signals(svc)
+	main.message.emit("GAME_STATE", JSON.parse_string(_fixture()))
+	main.message.emit("GAME_EVENT", {"type": "X"})
+	assert_signal_not_emitted(svc, "state_changed")
+	assert_signal_not_emitted(svc, "event_received")
+
+
+func test_send_action_wraps_prompt_version() -> void:
+	await _go_live()
+	assert_true(svc.send_action({"type": "PASS_PRIORITY"}))
+	assert_true(await _wait_for(func(): return server.count_of("GAME_ACTION") > 0))
+	var p: Dictionary = server.received[server.received.size() - 1]["payload"]
+	assert_eq(p["type"], "PASS_PRIORITY")
+	assert_eq(p["matchId"], "m1")
+	assert_eq(int(p["promptVersion"]), svc.prompt.prompt_version)
+	assert_true(p.has("actionId"))
+	assert_false(svc.can_act)
+
+
+func test_send_action_goes_to_main_when_not_acts() -> void:
+	await _go_live(false)
+	assert_true(svc.send_action({"type": "PASS_PRIORITY"}))
+	assert_eq(main.count_of("GAME_ACTION"), 1)
+	assert_eq(server.count_of("GAME_ACTION"), 0)
+
+
+func test_exempt_actions_have_no_prompt_version() -> void:
+	await _go_live()
+	svc.set_phase_stops(["UPKEEP"], [])
+	assert_true(await _wait_for(func(): return server.count_of("GAME_ACTION") > 0))
+	var p: Dictionary = server.received[server.received.size() - 1]["payload"]
+	assert_eq(p["type"], "SET_PHASE_STOPS")
+	assert_false(p.has("promptVersion"))
+	assert_true(svc.can_act) # le azioni esenti non toccano can_act
+
+
+func test_action_error_reenables_prompt() -> void:
+	await _go_live()
+	watch_signals(svc)
+	svc.send_action({"type": "PASS_PRIORITY"})
+	assert_false(svc.can_act)
+	server.send_all('{"type":"ACTION_ERROR","payload":{"message":"Non valida"}}')
+	assert_true(await _wait_for(func(): return get_signal_emit_count(svc, "action_rejected") > 0))
+	assert_eq(get_signal_parameters(svc, "action_rejected")[0], "Non valida")
+	assert_true(svc.can_act)
+	await get_tree().create_timer(0.3).timeout
+	assert_eq(server.count_of("GAME_ACTION"), 1) # nessun reinvio
+
+
+func test_new_state_reenables_and_updates_prompt() -> void:
+	await _go_live()
+	svc.send_action({"type": "PASS_PRIORITY"})
+	var d: Dictionary = JSON.parse_string(_fixture())
+	d["sequenceNumber"] = 5676132
+	d["pendingAction"]["promptVersion"] = 2
+	d["pendingAction"]["type"] = "PRIORITY"
+	watch_signals(svc)
+	server.send_all('{"type":"GAME_STATE","payload":%s}' % JSON.stringify(d))
+	assert_true(await _wait_for(func(): return get_signal_emit_count(svc, "prompt_changed") > 0))
+	assert_eq(svc.prompt.prompt_version, 2)
+	assert_true(svc.can_act)
+
+
+func test_reconnect_uses_since_seq_and_no_resend() -> void:
+	await _go_live()
+	svc.send_action({"type": "PASS_PRIORITY"})
+	assert_true(await _wait_for(func(): return server.count_of("GAME_ACTION") > 0))
+	watch_signals(svc)
+	main.ticket_replies = [_ticket()]
+	server.drop_all()
+	assert_true(await _wait_for(func(): return main.count_of("GAME_ATTACH") == 2))
+	assert_has(get_signal_parameters(svc, "connection_changed", 0), "reconnecting")
+	assert_true(await _wait_for(func(): return server.count_of("ATTACH") == 2))
+	var att: Dictionary = server.received.filter(func(r): return r["type"] == "ATTACH")[1]
+	assert_eq(int(att["payload"]["sinceSeq"]), 5676131)
+	assert_true(await _wait_for(func(): return svc.status == "live"))
+	await get_tree().create_timer(0.3).timeout
+	assert_eq(server.count_of("GAME_ACTION"), 1)
+	assert_eq(main.count_of("GAME_ACTION"), 0)
+
+
+func test_game_over_match_end() -> void:
+	await _go_live()
+	watch_signals(svc)
+	server.send_all('{"type":"GAME_OVER","payload":{"winner":"0","matchScore":{"isMatchOver":true}}}')
+	assert_true(await _wait_for(func(): return get_signal_emit_count(svc, "game_over") > 0))
+	assert_eq(svc.status, "ended")
+	assert_false(svc.can_act)
+	assert_eq(get_signal_emit_count(svc, "game_over"), 1)
+
+
+func test_game_over_not_match_end_continues() -> void:
+	await _go_live()
+	watch_signals(svc)
+	server.send_all('{"type":"GAME_OVER","payload":{"matchScore":{"isMatchOver":false}}}')
+	await get_tree().create_timer(0.4).timeout
+	assert_signal_not_emitted(svc, "game_over")
+	assert_eq(svc.status, "live")
+
+
+func test_match_over_on_main_socket_after_concede_match() -> void:
+	await _go_live()
+	watch_signals(svc)
+	svc.concede_match()
+	assert_eq(main.count_of("GAME_ACTION"), 1)
+	var p: Dictionary = main.sent[main.sent.size() - 1]["payload"]
+	assert_eq(p["type"], "CONCEDE_MATCH")
+	assert_false(p.has("promptVersion"))
+	main.message.emit("GAME_OVER", {"matchScore": {"isMatchOver": true}})
+	assert_eq(get_signal_emit_count(svc, "game_over"), 1)
+	assert_eq(svc.status, "ended")
+
+
+func test_refused_retries_then_ends() -> void:
+	watch_signals(svc)
+	main.ticket_replies = [{"refused": "not_here"}, {"refused": "not_here"},
+		{"refused": "act_expired"}, {"refused": "not_here"}]
+	svc.attach("m1")
+	assert_true(await _wait_for(func(): return svc.status == "ended"))
+	assert_eq(main.count_of("GAME_ATTACH"), 4) # primo tentativo + 3 ripetizioni
+	assert_signal_emitted(svc, "action_rejected")
+	assert_eq(server.connection_count, 0)
+
+
+func test_refused_then_success() -> void:
+	server.replies["ATTACH"] = [
+		'{"type":"ATTACHED","payload":{"audience":"0","acts":true}}',
+		'{"type":"GAME_STATE","payload":%s}' % _fixture()]
+	main.ticket_replies = [{"refused": "not_here"}, _ticket()]
+	svc.attach("m1")
+	assert_true(await _wait_for(func(): return svc.status == "live"))
+	assert_eq(main.count_of("GAME_ATTACH"), 2)
+
+
+func test_concede_game_uses_game_number_and_is_not_resent_after_reconnect() -> void:
+	await _go_live()
+	var d: Dictionary = JSON.parse_string(_fixture())
+	d["sequenceNumber"] = 5676140
+	d["matchScore"]["gameNumber"] = 2
+	server.send_all('{"type":"GAME_STATE","payload":%s}' % JSON.stringify(d))
+	assert_true(await _wait_for(func(): return svc.state.sequence_number == 5676140))
+	svc.concede_game()
+	assert_true(await _wait_for(func(): return server.count_of("GAME_ACTION") > 0))
+	var p: Dictionary = server.received[server.received.size() - 1]["payload"]
+	assert_eq(p["type"], "CONCEDE")
+	assert_eq(int(p["numberValue"]), 2)
+	assert_false(p.has("promptVersion"))
+	main.ticket_replies = [_ticket()]
+	server.drop_all()
+	assert_true(await _wait_for(func(): return server.count_of("ATTACH") == 2))
+	await get_tree().create_timer(0.4).timeout
+	assert_eq(server.count_of("GAME_ACTION"), 1)
+	assert_eq(main.count_of("GAME_ACTION"), 0)
