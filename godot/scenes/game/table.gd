@@ -6,6 +6,10 @@ extends Control
 ## successivo: si ricollegano ai dati nuovi, si creano solo le nuove e si liberano le sparite.
 
 signal card_clicked(card_id: int, button: int)
+## Inizio del trascinamento di una carta (per i bloccanti).
+signal card_drag_started(card_id: int)
+## Clic sul ritratto di un giocatore (bersagli giocatore).
+signal player_clicked(seat: int, button: int)
 
 const CARD_VIEW := preload("res://scenes/game/card_view.tscn")
 const CARD_PREVIEW := preload("res://scenes/game/card_preview.tscn")
@@ -47,6 +51,8 @@ var _opp_count: Label
 var _stack_scroll: ScrollContainer
 var _clock_text: Dictionary = {} # Label -> [testo, colore] mostrati
 var _animator: EventAnimator
+var _decision_hl: Dictionary = {} # id carta -> evidenziazione decisa dal DecisionController
+var _player_hl: Dictionary = {} # posto -> evidenziazione del ritratto
 
 
 func _ready() -> void:
@@ -92,6 +98,45 @@ func decision_anchor() -> Control:
 ## Livello sopra tutto il tavolo (frecce, finestre, avvisi).
 func overlay_layer() -> CanvasLayer:
 	return _overlay
+
+
+## Evidenziazioni imposte dalla decisione in corso (id carta -> "playable", "target", …). Hanno
+## la precedenza su quelle di base; valgono anche per gli oggetti della pila.
+func set_decision_highlights(d: Dictionary) -> void:
+	_decision_hl = d.duplicate()
+	_update_highlights()
+	_stack.set_highlights(_decision_hl)
+
+
+## Evidenziazione dei ritratti dei giocatori (posto -> nome come in CardView.COLORS).
+func set_player_highlights(d: Dictionary) -> void:
+	_player_hl = d.duplicate()
+	for pos in _huds:
+		var seat := _bottom if pos == "bottom" else _top
+		var sb: StyleBoxFlat = _huds[pos]["avatar_sb"]
+		var hl: String = _player_hl.get(seat, "")
+		var col: Color = CardView.COLORS.get(hl, GOLD)
+		sb.border_color = col
+		sb.shadow_color = Color(col, 0.45 if hl == "" else 0.8)
+		sb.set_border_width_all(2 if hl == "" else 3)
+
+
+func player_highlight(seat: int) -> String:
+	return _player_hl.get(seat, "")
+
+
+## Id della carta visibile sotto un punto globale, -1 se nessuna (per il rilascio di un trascinamento).
+func card_at(global_pos: Vector2) -> int:
+	var best := -1
+	var best_z := -1
+	for id in _views:
+		var v: CardView = _views[id]
+		if not is_instance_valid(v) or not v.is_visible_in_tree() or v.card == null:
+			continue
+		if v.get_global_rect().has_point(global_pos) and v.get_index() > best_z:
+			best = id
+			best_z = v.get_index()
+	return best
 
 
 # --- accesso per test e scene successive ------------------------------------------------------
@@ -308,6 +353,7 @@ func _build() -> void:
 	_stack.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_stack.minimum_size_changed.connect(_fit_stack)
 	_stack.visibility_changed.connect(_fit_stack)
+	_stack.item_clicked.connect(func(id: int, button: int) -> void: card_clicked.emit(id, button))
 	_stack_scroll.add_child(_stack)
 	right.resized.connect(_fit_stack)
 
@@ -404,6 +450,10 @@ func _make_hud(pos: String) -> Dictionary:
 	asb.shadow_color = Color(GOLD, 0.45)
 	asb.shadow_size = 8
 	avatar.add_theme_stylebox_override("panel", asb)
+	avatar.mouse_filter = Control.MOUSE_FILTER_STOP
+	avatar.gui_input.connect(func(ev: InputEvent) -> void:
+		if ev is InputEventMouseButton and ev.pressed:
+			player_clicked.emit(_bottom if pos == "bottom" else _top, ev.button_index))
 	var initial := Label.new()
 	initial.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	initial.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
@@ -441,7 +491,7 @@ func _make_hud(pos: String) -> Dictionary:
 	var zones := HBoxContainer.new()
 	zones.add_theme_constant_override("separation", 6)
 	col.add_child(zones)
-	var hud := {"root": box, "initial": initial, "name": name_l, "clock": clock, "life": life}
+	var hud := {"root": box, "avatar": avatar, "avatar_sb": asb, "initial": initial, "name": name_l, "clock": clock, "life": life}
 	for z in [["library", "Grimorio"], ["graveyard", "Cimitero"], ["exile", "Esilio"]]:
 		var b := _zone_button()
 		b.set_meta("label", z[1])
@@ -531,6 +581,8 @@ func _apply_state(st: GameState) -> void:
 	_place_opp_count()
 	_update_highlights()
 	_update_huds(st)
+	if not _player_hl.is_empty():
+		set_player_highlights(_player_hl)
 	_phases.set_step(st.phase, st.step)
 	_stack.set_stack(st.raw.get("stack") if st.raw.get("stack") is Array else [], _player_names(st))
 	_prefetch(st)
@@ -566,6 +618,7 @@ func _collect(c: Card, seen: Dictionary, into: Array) -> void:
 		v = CARD_VIEW.instantiate()
 		v.catalog = catalog
 		v.clicked.connect(func(id: int, button: int) -> void: card_clicked.emit(id, button))
+		v.drag_started.connect(func(id: int) -> void: card_drag_started.emit(id))
 		v.hovered.connect(_on_card_hovered)
 		_views[c.id] = v
 		v.bind(c)
@@ -602,6 +655,8 @@ func _update_highlights() -> void:
 
 
 func _highlight_for(v: CardView, in_my_hand: bool, playable: Dictionary) -> String:
+	if _decision_hl.has(v.card.id):
+		return _decision_hl[v.card.id]
 	if in_my_hand:
 		return "playable" if playable.has(v.card.id) else ""
 	if v.card.raw.get("isAttacking") == true:

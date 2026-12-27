@@ -1,0 +1,990 @@
+class_name DecisionController
+extends Node
+## Decisioni del giocatore locale. Sceglie per ogni richiesta la famiglia:
+## - "board": PRIORITY, PAY_MANA, DECLARE_ATTACKERS, DECLARE_BLOCKERS e CHOOSE_TARGETS con tutte
+##   le opzioni sul campo, sulla pila o giocatori. Si sceglie sul tavolo (carte evidenziate, frecce)
+##   e la DecisionBar mostra messaggio e bottoni;
+## - "bar": i tipi che DecisionBar.show_prompt accetta (Task 13);
+## - "overlay": il resto, a DecisionOverlays.show_prompt (Task 14).
+##
+## Tasti (sezione `keys` di Settings, es. "Space", "C", "Ctrl+Z", "F3"):
+## - pass (Spazio): preme il bottone principale (passa, conferma, attacca…);
+## - undo (Ctrl+Z): UNDO, solo se la richiesta ha `canUndo`;
+## - A (fisso): durante la dichiarazione degli attaccanti seleziona tutte le creature;
+## - passaggi automatici locali, `auto_pass_until` (lo stesso tasto li spegne). Finché valgono,
+##   ogni PRIORITY riceve subito PASS_PRIORITY; le altre richieste si mostrano normalmente:
+##   - pass_until_combat (C) "combat": fino al combattimento del tuo turno;
+##   - pass_until_end_turn (E) "end_turn": fino alla sottofase finale (o al turno successivo);
+##   - pass_until_my_turn (T) "my_turn": fino all'inizio del tuo prossimo turno;
+##   - pass_until_before_my_turn (B) "before_my_turn": fino alla sottofase finale del turno
+##     dell'avversario, prima del tuo;
+##   - pass_until_action (R) "action": finché l'avversario non mette qualcosa in pila, o fino alla
+##     sottofase finale;
+## - cessioni locali (il formato di SET_AUTO_YIELDS non è noto, quindi niente invio al server):
+##   - yield_to_stack (F3): passa finché la pila non è vuota e in cima non c'è un tuo oggetto;
+##     vale per una sola pila, si spegne quando la pila si svuota;
+##   - yield_turn (F4): passa ogni priorità fino alla fine del turno in corso;
+##   - yield_always (F6): come F3 ma resta attivo finché non lo si spegne.
+##
+## Stop di fase: al primo stato di ogni gara dal vivo invia MatchService.set_phase_stops con
+## `gameplay.stops_my_turn` e `gameplay.stops_opp_turn` di Settings.
+
+const DECISION_BAR := preload("res://scenes/game/decision_bar.tscn")
+const BOARD_TYPES := ["PRIORITY", "PAY_MANA", "DECLARE_ATTACKERS", "DECLARE_BLOCKERS", "CHOOSE_TARGETS"]
+const END_STEPS := ["END_OF_TURN", "END_STEP"]
+const COMBAT_STEPS := ["COMBAT_BEGIN", "BEGIN_COMBAT", "COMBAT_DECLARE_ATTACKERS", "DECLARE_ATTACKERS"]
+const DEFAULT_STOPS_MY := ["MAIN1", "DECLARE_ATTACKERS", "DECLARE_BLOCKERS", "MAIN2", "END_STEP"]
+const DEFAULT_STOPS_OPP := ["DECLARE_ATTACKERS", "DECLARE_BLOCKERS", "END_STEP"]
+const AUTO_KEYS := {
+	"pass_until_combat": "combat", "pass_until_end_turn": "end_turn",
+	"pass_until_my_turn": "my_turn", "pass_until_before_my_turn": "before_my_turn",
+	"pass_until_action": "action",
+}
+const AUTO_LABELS := {
+	"combat": "fino al combattimento", "end_turn": "fino alla fine del turno",
+	"my_turn": "fino al tuo prossimo turno", "before_my_turn": "fino alla fine del turno avversario",
+	"action": "fino a una mossa dell'avversario",
+}
+const RED := Color("#ff6a5a")
+const BLUE := Color("#5fb4ff")
+
+## Iniettabile (test); di default l'autoload Settings.
+var settings: Node = null
+## DecisionOverlays (Task 14). Se null le richieste "overlay" mostrano solo il messaggio.
+var overlays: Node = null
+var feed: GameFeed = null
+var table: Table = null
+## Passaggio automatico locale in corso: "" oppure una chiave di AUTO_LABELS.
+var auto_pass_until := ""
+var yield_stack := false
+var yield_turn := false
+var yield_always := false
+
+var _bar: DecisionBar
+var _menu: AbilityMenu
+var _arrows: Arrows
+var _prompt: PendingAction = null
+var _family := ""
+var _sent := false
+var _note := ""
+var _attackers: Array = []
+var _confirm_empty := false
+var _blocks: Dictionary = {} # id bloccante -> [id attaccante, …]
+var _pending_blocker := -1
+var _dragging := -1
+var _targets: Array = []
+var _auto_start := {}
+var _yield_turn_number := -1
+var _stops_sent_for := ""
+
+
+func _ready() -> void:
+	if settings == null:
+		settings = get_node_or_null("/root/Settings")
+
+
+func bind(f: GameFeed, t: Table) -> void:
+	if feed != null:
+		for pair in [[feed.prompt_changed, _on_prompt], [feed.state_changed, _on_state],
+				[feed.action_rejected, _on_rejected]]:
+			if (pair[0] as Signal).is_connected(pair[1]):
+				(pair[0] as Signal).disconnect(pair[1])
+	if table != null and table != t:
+		for pair in [[table.card_clicked, _on_card_clicked], [table.card_drag_started, _on_drag_started],
+				[table.player_clicked, _on_player_clicked]]:
+			if (pair[0] as Signal).is_connected(pair[1]):
+				(pair[0] as Signal).disconnect(pair[1])
+		_free_ui()
+	feed = f
+	_stops_sent_for = ""
+	if table != t:
+		table = t
+		table.card_clicked.connect(_on_card_clicked)
+		table.card_drag_started.connect(_on_drag_started)
+		table.player_clicked.connect(_on_player_clicked)
+		_bar = DECISION_BAR.instantiate()
+		table.decision_anchor().add_child(_bar)
+		_menu = AbilityMenu.new()
+		_menu.chosen.connect(_on_ability_chosen)
+		table.overlay_layer().add_child(_menu)
+		_arrows = Arrows.new()
+		_arrows.table = table
+		table.overlay_layer().add_child(_arrows)
+	feed.prompt_changed.connect(_on_prompt)
+	feed.state_changed.connect(_on_state)
+	feed.action_rejected.connect(_on_rejected)
+	if feed.state != null:
+		_on_state(feed.state)
+	_on_prompt(feed.prompt)
+
+
+func _free_ui() -> void:
+	for n in [_bar, _menu, _arrows]:
+		if n != null and is_instance_valid(n):
+			n.queue_free()
+	_bar = null
+	_menu = null
+	_arrows = null
+
+
+# --- accesso per test e altre scene -------------------------------------------------------------
+
+func decision_bar() -> DecisionBar:
+	return _bar
+
+
+func ability_menu() -> AbilityMenu:
+	return _menu
+
+
+func attack_selection() -> Array:
+	return _attackers.duplicate()
+
+
+## id bloccante -> [id attaccante, …]
+func block_map() -> Dictionary:
+	return _blocks.duplicate(true)
+
+
+func target_selection() -> Array:
+	return _targets.duplicate()
+
+
+## Frecce mostrate: [{from, to_id, to_seat, color}]
+func arrows() -> Array:
+	return _arrows.items.duplicate() if _arrows != null else []
+
+
+## "board", "bar" o "overlay".
+func family(p: PendingAction) -> String:
+	if p == null:
+		return ""
+	if BOARD_TYPES.has(p.type) and (p.type != "CHOOSE_TARGETS" or _targets_on_board(p)):
+		return "board"
+	if _bar != null and _bar.accepts(p):
+		return "bar"
+	return "overlay"
+
+
+# --- flusso -------------------------------------------------------------------------------------
+
+func _active() -> bool:
+	return feed != null and _prompt != null and feed.local_seat >= 0 and not feed.is_replay
+
+
+func _on_state(st: GameState) -> void:
+	if st == null:
+		return
+	_send_phase_stops(st)
+	# Stato nuovo con la stessa richiesta (stesso tipo e promptVersion, nessun prompt_changed):
+	# si tengono le scelte in corso e si aggiornano solo i dati della richiesta.
+	var p := feed.prompt
+	if p != null and _prompt != null and p != _prompt and p.type == _prompt.type \
+			and p.prompt_version == _prompt.prompt_version:
+		_prompt = p
+	if _active() and _family == "board" and _prompt == feed.prompt:
+		_render()
+
+
+func _on_prompt(p: PendingAction) -> void:
+	_prompt = p
+	_sent = false
+	_note = ""
+	_attackers = []
+	_blocks = {}
+	_targets = []
+	_pending_blocker = -1
+	_dragging = -1
+	_confirm_empty = false
+	if _menu != null:
+		_menu.visible = false
+	if not _active():
+		_family = ""
+		_clear_board()
+		if _bar != null:
+			_bar.clear()
+		return
+	if p.type == "PRIORITY" and feed.can_act and _should_auto_pass():
+		_family = "board"
+		_clear_board()
+		_send(GameActions.pass_priority())
+		return
+	_family = family(p)
+	match _family:
+		"board":
+			_render()
+		"bar":
+			_clear_board()
+			_bar.show_prompt(p)
+		_:
+			_clear_board()
+			if overlays != null and is_instance_valid(overlays) and overlays.has_method("show_prompt"):
+				_bar.clear()
+				overlays.show_prompt(p, feed.state)
+			else:
+				# TODO(Task 14): senza DecisionOverlays si mostra solo il messaggio del server.
+				_bar.show_message(p.message, "Decisione non ancora gestita in questo client")
+				_bar.set_buttons([])
+
+
+func _on_rejected(msg: String) -> void:
+	if not _active():
+		return
+	_sent = false
+	_note = msg
+	auto_pass_until = "" # niente passaggi a raffica dopo un rifiuto
+	if _family == "board":
+		_render()
+	elif _bar != null:
+		_bar.set_enabled(true)
+		_bar.show_note(msg)
+
+
+func _send(action: Dictionary) -> bool:
+	if _sent or feed == null:
+		return false
+	var ok := feed.send_action(action)
+	if ok:
+		_sent = true
+		_note = ""
+		_pending_blocker = -1
+		if _menu != null:
+			_menu.visible = false
+		if _family == "board":
+			_render()
+		elif _bar != null:
+			_bar.set_enabled(false)
+	return ok
+
+
+func _clear_board() -> void:
+	if table != null:
+		table.set_decision_highlights({})
+		table.set_player_highlights({})
+	if _arrows != null:
+		_arrows.set_items([])
+		_arrows.drag_from = -1
+
+
+# --- opzioni ------------------------------------------------------------------------------------
+
+func _options(p: PendingAction = _prompt) -> Array:
+	var out: Array = []
+	if p != null and p.raw.get("cardOptions") is Array:
+		for o in p.raw["cardOptions"]:
+			if o is Dictionary:
+				out.append(o)
+	return out
+
+
+func _option(id: int) -> Dictionary:
+	for o in _options():
+		if not _is_player_option(o) and Card.to_int(o.get("id"), -1) == id:
+			return o
+	return {}
+
+
+func _option_ids() -> Array:
+	var out: Array = []
+	for o in _options():
+		if not _is_player_option(o):
+			out.append(Card.to_int(o.get("id"), -1))
+	return out
+
+
+static func _is_player_option(o: Dictionary) -> bool:
+	var types: Variant = o.get("types")
+	return o.has("playerIndex") or str(o.get("zone", "")) in ["Player", "Defender"] \
+		or (types is Array and (types as Array).has("Player"))
+
+
+## Posto del giocatore indicato da un'opzione, -1 se non si capisce.
+func _player_seat(o: Dictionary) -> int:
+	var st := feed.state if feed != null else null
+	if o.has("playerIndex"):
+		return Card.to_int(o["playerIndex"], -1)
+	if st == null:
+		return -1
+	var nm := Card.to_str(o.get("name")).trim_suffix(" (defender)")
+	for i in st.players.size():
+		var p: PlayerState = st.players[i]
+		if p.name != "" and p.name == nm:
+			return i
+		if o.has("playerId") and Card.to_str(o["playerId"]) == p.id:
+			return i
+	return -1
+
+
+## Id delle carte sul campo (anche attaccate) e degli oggetti in pila.
+func _board_ids() -> Dictionary:
+	var ids := {}
+	var st := feed.state if feed != null else null
+	if st == null:
+		return ids
+	for p in st.players:
+		for c in p.battlefield:
+			ids[c.id] = true
+			var a: Variant = c.raw.get("attachedCards")
+			if a is Array:
+				for e in a:
+					if e is Dictionary and e.has("id"):
+						ids[Card.to_int(e["id"])] = true
+	var stack: Variant = st.raw.get("stack")
+	if stack is Array:
+		for e in stack:
+			if e is Dictionary:
+				var src: Variant = e.get("sourceCard")
+				if src is Dictionary and src.has("id"):
+					ids[Card.to_int(src["id"])] = true
+				elif e.has("id"):
+					ids[Card.to_int(e["id"])] = true
+	return ids
+
+
+func _targets_on_board(p: PendingAction) -> bool:
+	var opts := _options(p)
+	if opts.is_empty():
+		return false
+	var ids := _board_ids()
+	for o in opts:
+		if _is_player_option(o):
+			if _player_seat(o) < 0:
+				return false
+		elif not ids.has(Card.to_int(o.get("id"), -1)):
+			return false
+	return true
+
+
+func _attacking_ids() -> Array:
+	var out: Array = []
+	var st := feed.state if feed != null else null
+	if st == null:
+		return out
+	for i in st.players.size():
+		if i == feed.local_seat:
+			continue
+		for c in st.players[i].battlefield:
+			if c.raw.get("isAttacking") == true:
+				out.append(c.id)
+	return out
+
+
+func _local_player_id() -> String:
+	var st := feed.state if feed != null else null
+	if st == null or feed.local_seat < 0 or feed.local_seat >= st.players.size():
+		return ""
+	return st.players[feed.local_seat].id
+
+
+func _defender_seat() -> int:
+	# TODO(Task 15): con più avversari il difensore si sceglie cliccandone il riquadro; l'azione
+	# DECLARE_ATTACKERS della mappa API però non ha un campo per il difensore.
+	return table.top_seat() if table != null else -1
+
+
+# --- disegno della decisione --------------------------------------------------------------------
+
+func _render() -> void:
+	if not _active() or _bar == null:
+		return
+	var hl := {}
+	var players := {}
+	var arrows: Array = []
+	var msg := ""
+	var sub := ""
+	var buttons: Array = []
+	match _prompt.type:
+		"PRIORITY":
+			for id in _option_ids():
+				hl[id] = "playable"
+			var has_stack: bool = feed.state != null and not feed.state.stack.is_empty()
+			msg = "Rispondi alla pila" if has_stack else "Hai la priorità"
+			sub = "Clic su una carta evidenziata per giocarla, Spazio per passare."
+			if _prompt.raw.get("canUndo") == true:
+				buttons.append({"label": "Annulla (Ctrl+Z)", "action": func() -> void: _send(GameActions.undo())})
+			for o in _options():
+				var id := Card.to_int(o.get("id"), -1)
+				if table.view_for(id) == null and not _is_player_option(o):
+					var zone := Card.to_str(o.get("zone"))
+					buttons.append({"label": "Gioca %s%s" % [Card.to_str(o.get("name")),
+							" (%s)" % _zone_name(zone) if zone != "" else ""],
+						"action": func() -> void: _play(id)})
+			buttons.append({"label": "PASSA", "primary": true,
+				"action": func() -> void: _send(GameActions.pass_priority())})
+		"PAY_MANA":
+			for id in _option_ids():
+				hl[id] = "playable"
+			msg = _prompt.message if _prompt.message != "" else "Paga il costo"
+			sub = "Clic sulle terre evidenziate, oppure paga in automatico."
+			if _prompt.raw.get("cancellable") != false:
+				buttons.append({"label": "Annulla", "action": _cancel_payment})
+			buttons.append({"label": "Paga in automatico", "primary": true,
+				"action": func() -> void: _send(GameActions.auto_pay())})
+		"DECLARE_ATTACKERS":
+			for id in _option_ids():
+				hl[id] = "attacking" if _attackers.has(id) else "playable"
+			for id in _attackers:
+				arrows.append({"from": id, "to_id": -1, "to_seat": _defender_seat(), "color": RED})
+			if _confirm_empty:
+				msg = "Non attacchi con nessuna creatura?"
+				buttons.append({"label": "Indietro", "action": _back_from_confirm})
+				buttons.append({"label": "Conferma", "primary": true,
+					"action": func() -> void: _send(GameActions.declare_attackers([]))})
+			else:
+				msg = "Scegli gli attaccanti · %d selezionat%s" % [_attackers.size(),
+					"o" if _attackers.size() == 1 else "i"]
+				sub = "Clic su una creatura per farla attaccare. A: tutte."
+				buttons.append({"label": "Nessun attacco", "action": _no_attack})
+				buttons.append({"label": "ATTACCA", "primary": true, "disabled": _attackers.is_empty(),
+					"action": func() -> void: _send(GameActions.declare_attackers(_attackers))})
+		"DECLARE_BLOCKERS":
+			var n := 0
+			for id in _option_ids():
+				if id == _pending_blocker:
+					hl[id] = "selected"
+				elif not _blocks.get(id, []).is_empty():
+					hl[id] = "blocking"
+				else:
+					hl[id] = "playable"
+			for b in _blocks:
+				n += 1
+				for a in _blocks[b]:
+					arrows.append({"from": b, "to_id": a, "to_seat": -1, "color": BLUE})
+			msg = "Dichiara i bloccanti" + (" · %d blocc%s" % [n, "a" if n == 1 else "ano"] if n > 0 else "")
+			sub = "Trascina una tua creatura su un attaccante. Clic destro per annullare."
+			if _prompt.raw.get("maxAssignments") != null:
+				sub += " Ogni bloccante può fermare fino a %d attaccanti." % Card.to_int(_prompt.raw["maxAssignments"], 1)
+			buttons.append({"label": "Nessun blocco", "action": _no_block})
+			buttons.append({"label": "CONFERMA", "primary": true, "action": _confirm_blocks})
+		"CHOOSE_TARGETS":
+			for o in _options():
+				if _is_player_option(o):
+					var seat := _player_seat(o)
+					players[seat] = "selected" if _targets.has(_target_key(o)) else "target"
+				else:
+					var id := Card.to_int(o.get("id"), -1)
+					hl[id] = "selected" if _targets.has(id) else "target"
+			msg = _prompt.message if _prompt.message != "" else "Scegli i bersagli"
+			var mx := _max_targets()
+			var mn := _prompt.min_count
+			var src := Card.to_str(_prompt.raw.get("sourceCardName"))
+			var range_text := ("scegli %d" % mn) if mn == mx else ("da %d a %d" % [mn, mx])
+			sub = (src + " · " if src != "" else "") + range_text + " · %d selezionat%s" % [_targets.size(),
+				"o" if _targets.size() == 1 else "i"]
+			if mn == 0:
+				buttons.append({"label": "Rinuncia", "action": func() -> void: _send(GameActions.decline())})
+			var n := _targets.size()
+			buttons.append({"label": "CONFERMA", "primary": true, "disabled": n < maxi(mn, 1) or n > mx,
+				"action": func() -> void: _send(GameActions.choose_targets(_targets))})
+	table.set_decision_highlights(hl)
+	table.set_player_highlights(players)
+	_arrows.set_items(arrows)
+	_arrows.drag_from = _dragging
+	_bar.show_message(msg, sub)
+	_bar.show_note(_note)
+	_bar.set_enabled(not _sent)
+	_bar.set_buttons(buttons)
+	if _sent and _prompt.type == "PRIORITY":
+		_show_auto_status()
+
+
+static func _zone_name(zone: String) -> String:
+	match zone:
+		"Hand":
+			return "mano"
+		"Graveyard":
+			return "cimitero"
+		"Exile":
+			return "esilio"
+		"Library":
+			return "grimorio"
+		"Command":
+			return "comando"
+		"Battlefield":
+			return "campo"
+	return zone
+
+
+# --- PRIORITY e PAY_MANA ------------------------------------------------------------------------
+
+func _cancel_payment() -> void:
+	_send(GameActions.decline() if _prompt.raw.get("cancelIsDecline") == true else GameActions.cancel())
+
+
+func _play(id: int) -> void:
+	var o := _option(id)
+	if o.is_empty() or _sent:
+		return
+	var abilities: Variant = o.get("playableAbilities")
+	if abilities is Array and (abilities as Array).size() > 1:
+		var v := table.view_for(id)
+		var r := v.get_global_rect() if v != null else Rect2(_bar.get_global_rect().position, Vector2.ZERO)
+		_menu.set_meta("card_id", id)
+		_menu.open(Card.to_str(o.get("name")), abilities, r)
+		return
+	_send(GameActions.play_card(id))
+
+
+func _on_ability_chosen(index: int) -> void:
+	var id: int = _menu.get_meta("card_id", -1)
+	if id >= 0 and _active() and _prompt.type == "PRIORITY":
+		_send(GameActions.play_card(id, index))
+
+
+# --- attaccanti ---------------------------------------------------------------------------------
+
+func _toggle_attacker(id: int) -> void:
+	if _attackers.has(id):
+		_attackers.erase(id)
+	elif _option_ids().has(id):
+		_attackers.append(id)
+	_confirm_empty = false
+	_render()
+
+
+func _alpha_strike() -> void:
+	_attackers = _option_ids()
+	_confirm_empty = false
+	_render()
+
+
+func _back_from_confirm() -> void:
+	_confirm_empty = false
+	_render()
+
+
+func _no_attack() -> void:
+	if _setting("gameplay", "confirm_empty_attack", false) == true and not _confirm_empty:
+		_confirm_empty = true
+		_render()
+		return
+	_send(GameActions.declare_attackers([]))
+
+
+# --- bloccanti ----------------------------------------------------------------------------------
+
+func _max_assign() -> Variant:
+	var m: Variant = _prompt.raw.get("maxAssignments") if _prompt != null else null
+	return null if m == null else Card.to_int(m, 1)
+
+
+func _assign(blocker: int, attacker: int) -> void:
+	var list: Array = _blocks.get(blocker, []).duplicate()
+	var mx: Variant = _max_assign()
+	if list.has(attacker):
+		list.erase(attacker)
+	elif mx == null or int(mx) <= 1:
+		list = [attacker]
+	elif list.size() < int(mx):
+		list.append(attacker)
+	if list.is_empty():
+		_blocks.erase(blocker)
+	else:
+		_blocks[blocker] = list
+
+
+func _assignments_or_null(blocks: Dictionary) -> Variant:
+	if _max_assign() == null:
+		return null
+	return blocks
+
+
+func _no_block() -> void:
+	_send(GameActions.declare_blockers({}, _assignments_or_null({})))
+
+
+func _confirm_blocks() -> void:
+	var first := {}
+	for b in _blocks:
+		if not _blocks[b].is_empty():
+			first[b] = _blocks[b][0]
+	var all := {}
+	for b in _blocks:
+		all[b] = _blocks[b].duplicate()
+	_send(GameActions.declare_blockers(first, _assignments_or_null(all)))
+
+
+func _block_click(id: int, button: int) -> void:
+	var blockers := _option_ids()
+	if button == MOUSE_BUTTON_RIGHT:
+		if blockers.has(id):
+			_blocks.erase(id)
+		_pending_blocker = -1
+	elif blockers.has(id):
+		_pending_blocker = -1 if _pending_blocker == id else id
+	elif _pending_blocker >= 0 and _attacking_ids().has(id):
+		_assign(_pending_blocker, id)
+		_pending_blocker = -1
+	_render()
+
+
+func _on_drag_started(id: int) -> void:
+	if not _active() or _sent or _prompt.type != "DECLARE_BLOCKERS" or not _option_ids().has(id):
+		return
+	_dragging = id
+	_pending_blocker = id
+	_render()
+
+
+## Rilascio di un trascinamento nel punto globale `pos`. true se ha assegnato un blocco.
+func drop_at(pos: Vector2) -> bool:
+	var blocker := _dragging if _dragging >= 0 else _pending_blocker
+	_dragging = -1
+	if _arrows != null:
+		_arrows.drag_from = -1
+	if not _active() or blocker < 0 or _prompt.type != "DECLARE_BLOCKERS":
+		return false
+	var target := table.card_at(pos)
+	if target < 0 or not _attacking_ids().has(target):
+		_render() # resta selezionato: si può completare col clic
+		return false
+	_assign(blocker, target)
+	_pending_blocker = -1
+	_render()
+	return true
+
+
+func _input(ev: InputEvent) -> void:
+	if _dragging >= 0 and ev is InputEventMouseButton and ev.button_index == MOUSE_BUTTON_LEFT \
+			and not ev.pressed:
+		drop_at(ev.global_position)
+
+
+# --- bersagli -----------------------------------------------------------------------------------
+
+func _max_targets() -> int:
+	var mx := _prompt.max_count
+	return mx if mx > 0 else _options().size()
+
+
+## Chiave di selezione di un'opzione: id della carta, o per i giocatori l'id dell'opzione.
+func _target_key(o: Dictionary) -> int:
+	return Card.to_int(o.get("id"), -1)
+
+
+func _toggle_target(key: int) -> void:
+	if _targets.has(key):
+		_targets.erase(key)
+	else:
+		var mx := _max_targets()
+		if _targets.size() < mx:
+			_targets.append(key)
+		elif mx == 1:
+			_targets = [key]
+	_render()
+
+
+func _on_player_clicked(seat: int, button: int) -> void:
+	if not _active() or _sent or _family != "board" or button != MOUSE_BUTTON_LEFT:
+		return
+	if _prompt.type == "CHOOSE_TARGETS":
+		for o in _options():
+			if _is_player_option(o) and _player_seat(o) == seat:
+				_toggle_target(_target_key(o))
+				return
+
+
+# --- clic sulle carte ---------------------------------------------------------------------------
+
+func _on_card_clicked(id: int, button: int) -> void:
+	if not _active() or _sent or _family != "board":
+		return
+	match _prompt.type:
+		"PRIORITY":
+			if button == MOUSE_BUTTON_LEFT and _option_ids().has(id):
+				_play(id)
+		"PAY_MANA":
+			if button == MOUSE_BUTTON_LEFT and _option_ids().has(id):
+				_send(GameActions.tap_mana(id))
+		"DECLARE_ATTACKERS":
+			if button == MOUSE_BUTTON_LEFT:
+				_toggle_attacker(id)
+			elif button == MOUSE_BUTTON_RIGHT and _attackers.has(id):
+				_toggle_attacker(id)
+		"DECLARE_BLOCKERS":
+			_block_click(id, button)
+		"CHOOSE_TARGETS":
+			if button == MOUSE_BUTTON_LEFT and _option_ids().has(id):
+				_toggle_target(id)
+
+
+# --- tastiera -----------------------------------------------------------------------------------
+
+func _unhandled_input(ev: InputEvent) -> void:
+	if ev is InputEventKey and handle_key(ev):
+		get_viewport().set_input_as_handled()
+	elif ev is InputEventMouseButton and ev.pressed and ev.button_index == MOUSE_BUTTON_RIGHT \
+			and _pending_blocker >= 0:
+		_pending_blocker = -1
+		_render()
+
+
+## Gestisce un tasto. true se è servito.
+func handle_key(ev: InputEventKey) -> bool:
+	if not ev.pressed or ev.echo:
+		return false
+	if _matches(ev, _key_spec("pass")):
+		return _active() and _bar.press_primary()
+	if _matches(ev, _key_spec("undo")):
+		if _active() and _prompt.raw.get("canUndo") == true:
+			_send(GameActions.undo())
+			return true
+		return false
+	for k in AUTO_KEYS:
+		if _matches(ev, _key_spec(k)):
+			_set_auto_pass(AUTO_KEYS[k])
+			return true
+	if _matches(ev, _key_spec("yield_to_stack")):
+		yield_stack = not yield_stack
+		_retry_auto_pass()
+		return true
+	if _matches(ev, _key_spec("yield_turn")):
+		yield_turn = not yield_turn
+		_yield_turn_number = feed.state.turn_number if feed != null and feed.state != null else -1
+		_retry_auto_pass()
+		return true
+	if _matches(ev, _key_spec("yield_always")):
+		yield_always = not yield_always
+		_retry_auto_pass()
+		return true
+	if _active() and _family == "board" and not _sent:
+		if _prompt.type == "DECLARE_ATTACKERS" and _matches(ev, "A"):
+			_alpha_strike()
+			return true
+		if ev.keycode == KEY_ESCAPE and (_pending_blocker >= 0 or _confirm_empty):
+			_pending_blocker = -1
+			_confirm_empty = false
+			_render()
+			return true
+	return false
+
+
+func _key_spec(name: String) -> String:
+	return str(_setting("keys", name, ""))
+
+
+## `spec` come "Space", "C", "Ctrl+Z", "Shift+F3". I modificatori devono coincidere.
+static func _matches(ev: InputEventKey, spec: String) -> bool:
+	if spec == "":
+		return false
+	var parts := spec.split("+")
+	var code := OS.find_keycode_from_string(parts[parts.size() - 1].strip_edges())
+	if code == KEY_NONE:
+		return false
+	var mods: Array = []
+	for i in parts.size() - 1:
+		mods.append(parts[i].strip_edges().to_lower())
+	var kc := ev.keycode if ev.keycode != KEY_NONE else ev.physical_keycode
+	return kc == code and ev.ctrl_pressed == (mods.has("ctrl") or mods.has("control")) \
+		and ev.shift_pressed == mods.has("shift") and ev.alt_pressed == mods.has("alt")
+
+
+# --- passaggi automatici ------------------------------------------------------------------------
+
+func _set_auto_pass(mode: String) -> void:
+	if auto_pass_until == mode:
+		auto_pass_until = ""
+		_show_auto_status()
+		return
+	auto_pass_until = mode
+	var st := feed.state if feed != null else null
+	_auto_start = {
+		"turn": st.turn_number if st != null else -1,
+		"step": st.step if st != null else "",
+		"stack": st.stack.size() if st != null else 0,
+	}
+	# Il tasto passa subito la priorità in corso: la condizione si guarda dalle prossime.
+	if _active() and _prompt.type == "PRIORITY" and feed.can_act and not _sent:
+		_send(GameActions.pass_priority())
+	_show_auto_status()
+
+
+func _retry_auto_pass() -> void:
+	if _active() and _prompt.type == "PRIORITY" and feed.can_act and not _sent and _should_auto_pass():
+		_send(GameActions.pass_priority())
+	_show_auto_status()
+
+
+## Dopo un invio automatico la barra dice cosa sta succedendo e permette di fermarlo.
+func _show_auto_status() -> void:
+	if _bar == null or not _sent or not _active() or _prompt.type != "PRIORITY":
+		return
+	var what := ""
+	if auto_pass_until != "":
+		what = AUTO_LABELS.get(auto_pass_until, auto_pass_until)
+	elif yield_turn:
+		what = "per il resto del turno"
+	elif yield_stack or yield_always:
+		what = "finché la pila è dell'avversario"
+	if what == "":
+		return
+	_bar.show_message("Passaggio automatico", what)
+	_bar.set_enabled(true)
+	_bar.set_buttons([{"label": "Interrompi", "primary": true, "action": _stop_auto}])
+
+
+func _stop_auto() -> void:
+	auto_pass_until = ""
+	yield_stack = false
+	yield_turn = false
+	yield_always = false
+	if _bar != null:
+		_bar.set_buttons([])
+		_bar.show_message("Passaggio automatico interrotto", "")
+
+
+func _top_of_stack_is_opponent(st: GameState) -> bool:
+	var stack: Variant = st.raw.get("stack")
+	if not (stack is Array) or (stack as Array).is_empty() or not (stack[0] is Dictionary):
+		return false
+	var e: Dictionary = stack[0]
+	var src: Dictionary = e.get("sourceCard") if e.get("sourceCard") is Dictionary else {}
+	var ctrl := Card.to_str(e.get("controllerId", src.get("controllerId", "")))
+	return ctrl != "" and ctrl != _local_player_id()
+
+
+func _should_auto_pass() -> bool:
+	var st := feed.state if feed != null else null
+	if st == null:
+		return false
+	var stack_empty := not (st.raw.get("stack") is Array and not (st.raw["stack"] as Array).is_empty())
+	var opp_top := _top_of_stack_is_opponent(st)
+	var do_pass := false
+	if yield_stack:
+		if stack_empty:
+			yield_stack = false
+		elif opp_top:
+			do_pass = true
+	if yield_always and opp_top:
+		do_pass = true
+	if yield_turn:
+		if st.turn_number != _yield_turn_number:
+			yield_turn = false
+		else:
+			do_pass = true
+	if auto_pass_until != "":
+		if _auto_reached(st, opp_top):
+			auto_pass_until = ""
+		else:
+			do_pass = true
+	return do_pass
+
+
+func _auto_reached(st: GameState, opp_top: bool) -> bool:
+	var turn: int = _auto_start.get("turn", -1)
+	var moved: bool = st.turn_number != turn or st.step != str(_auto_start.get("step", ""))
+	var new_turn := st.turn_number != turn
+	var mine := st.active_player_id != "" and st.active_player_id == _local_player_id()
+	var at_end := END_STEPS.has(st.step) or END_STEPS.has(st.phase)
+	var at_combat := COMBAT_STEPS.has(st.step) or COMBAT_STEPS.has(st.phase)
+	match auto_pass_until:
+		"combat":
+			return moved and mine and at_combat
+		"end_turn":
+			return new_turn or (moved and at_end)
+		"my_turn":
+			return new_turn and (mine or st.turn_number >= turn + 2)
+		"before_my_turn":
+			return (moved and at_end and not mine) or (new_turn and mine)
+		"action":
+			var grew: bool = st.stack.size() > int(_auto_start.get("stack", 0))
+			return (grew and opp_top) or (moved and at_end) or new_turn
+	return true
+
+
+# --- stop di fase -------------------------------------------------------------------------------
+
+func _send_phase_stops(st: GameState) -> void:
+	if feed == null or feed.is_replay or feed.local_seat < 0 or not feed.has_method("set_phase_stops"):
+		return
+	if st.game_id == "" or st.game_id == _stops_sent_for:
+		return
+	_stops_sent_for = st.game_id
+	var my: Variant = _setting("gameplay", "stops_my_turn", DEFAULT_STOPS_MY)
+	var opp: Variant = _setting("gameplay", "stops_opp_turn", DEFAULT_STOPS_OPP)
+	feed.set_phase_stops((my if my is Array else DEFAULT_STOPS_MY).duplicate(),
+		(opp if opp is Array else DEFAULT_STOPS_OPP).duplicate())
+
+
+func _setting(section: String, key: String, def: Variant) -> Variant:
+	if settings == null or not is_instance_valid(settings) or not settings.has_method("get_value"):
+		return def
+	var v: Variant = settings.get_value(section, key)
+	return def if v == null else v
+
+
+## Frecce delle scelte (attacchi e blocchi) sopra il tavolo; seguono le carte a ogni frame.
+class Arrows:
+	extends Control
+
+	var table: Table
+	## [{from: id carta, to_id: id carta o -1, to_seat: posto o -1, color}]
+	var items: Array = []
+	## Bloccante trascinato: freccia fino al mouse.
+	var drag_from := -1
+
+	func _init() -> void:
+		name = "DecisionArrows"
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+		set_anchors_preset(Control.PRESET_FULL_RECT)
+
+	func set_items(a: Array) -> void:
+		items = a
+		queue_redraw()
+
+	func _process(_delta: float) -> void:
+		if not items.is_empty() or drag_from >= 0:
+			queue_redraw()
+
+	func _draw() -> void:
+		if table == null or not is_instance_valid(table):
+			return
+		for it: Dictionary in items:
+			var from := table.view_for(it["from"])
+			if from == null:
+				continue
+			var fr := _visible_rect(from)
+			var b: Vector2
+			if it["to_id"] >= 0:
+				var to := table.view_for(it["to_id"])
+				if to == null:
+					continue
+				var r := _visible_rect(to)
+				# Dal bordo della carta di partenza al bordo di quella d'arrivo, verso l'altra.
+				var up := fr.get_center().y > r.get_center().y
+				b = r.get_center() + Vector2(0, r.size.y * (0.42 if up else -0.42))
+			else:
+				b = table.fx_point(it["to_seat"], "life")
+			var a := fr.get_center() + Vector2(0, fr.size.y * (-0.42 if b.y < fr.get_center().y else 0.42))
+			_arrow(a, b, it["color"])
+		if drag_from >= 0:
+			var v := table.view_for(drag_from)
+			if v != null:
+				_arrow(v.get_global_rect().get_center(), get_global_mouse_position(), Color("#5fb4ff"))
+
+	## Rettangolo visibile: una carta tappata è ruotata di 90°, quindi larghezza e altezza si scambiano.
+	static func _visible_rect(v: CardView) -> Rect2:
+		var r := v.get_global_rect()
+		if not v.tapped:
+			return r
+		var s := Vector2(r.size.y, r.size.x)
+		return Rect2(r.get_center() - s / 2.0, s)
+
+	func _arrow(a: Vector2, b: Vector2, col: Color) -> void:
+		var d := b - a
+		if d.length() < 20.0:
+			return
+		var n := Vector2(-d.y, d.x).normalized()
+		var ctrl := (a + b) / 2.0 + n * d.length() * 0.12
+		var pts := PackedVector2Array()
+		for i in 21:
+			var t := i / 20.0
+			pts.append(a.lerp(ctrl, t).lerp(ctrl.lerp(b, t), t))
+		var dir := (pts[20] - pts[18]).normalized()
+		var tip := b
+		var base := tip - dir * 18.0
+		pts[20] = base
+		draw_polyline(pts, Color(0, 0, 0, 0.45), 9.0, true)
+		draw_polyline(pts, col, 5.0, true)
+		var side := Vector2(-dir.y, dir.x) * 11.0
+		draw_colored_polygon(PackedVector2Array([tip, base + side, base - side]), col)

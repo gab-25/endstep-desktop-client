@@ -1,0 +1,120 @@
+extends SceneTree
+## Uso: bash scripts/godot.sh -s tools/decision_snapshot.gd -- [--kind=blockers|attackers|targets|priority] [--wait=ms]
+## Tavolo con uno stato sintetico e una decisione sul tavolo (come il mockup "Sul tavolo:
+## bloccanti" di `mockup-decisioni-9c34.html`), guidata dal DecisionController. Salva
+## user://screenshots/decision_<kind>.png. Serve un display, non --headless.
+
+
+class SnapFeed:
+	extends GameFeed
+	func push(d: Dictionary) -> void:
+		state = GameState.from_dict(d)
+		prompt = state.pending_action
+		can_act = true
+		state_changed.emit(state)
+		prompt_changed.emit(prompt)
+	func send_action(_a: Dictionary) -> bool:
+		return false
+
+
+static func _card(id: int, name: String, extra := {}) -> Dictionary:
+	var d := {"id": id, "name": name, "types": ["Creature"], "tapped": false, "zone": "Battlefield"}
+	d.merge(extra, true)
+	return d
+
+
+static func _land(id: int, name: String, tapped := false) -> Dictionary:
+	return _card(id, name, {"types": ["Land"], "tapped": tapped})
+
+
+static func _state(kind: String) -> Dictionary:
+	var opp_bf: Array = [_land(40, "Swamp", true), _land(41, "Swamp", true), _land(42, "Swamp", true),
+		_land(43, "Swamp"), _card(44, "Baleful Strix", {"types": ["Artifact", "Creature"], "power": 1, "toughness": 1})]
+	var my_bf: Array = [_land(1, "Forest"), _land(2, "Forest"), _land(3, "Forest"), _land(4, "Forest"),
+		_card(10, "Generous Ent", {"power": 5, "toughness": 7}),
+		_card(12, "Llanowar Elves", {"power": 1, "toughness": 1}),
+		_card(11, "Avenging Hunter", {"power": 5, "toughness": 5})]
+	var hand: Array = [_card(60, "Elvish Visionary", {"zone": "Hand"}), _card(61, "Forest", {"zone": "Hand", "types": ["Land"]})]
+	var pending := {}
+	var extra := {}
+	match kind:
+		"blockers":
+			opp_bf.append(_card(20, "Chittering Rats", {"isAttacking": true, "tapped": true, "power": 2, "toughness": 2}))
+			opp_bf.append(_card(21, "Troll of Khazad-dûm", {"isAttacking": true, "tapped": true, "power": 6, "toughness": 5}))
+			pending = {"type": "DECLARE_BLOCKERS", "message": "Declare blockers", "cardOptions": [
+				{"id": 10, "name": "Generous Ent", "zone": "Battlefield"},
+				{"id": 11, "name": "Avenging Hunter", "zone": "Battlefield"},
+				{"id": 12, "name": "Llanowar Elves", "zone": "Battlefield"}],
+				"min": 0, "max": 3, "contextType": "combat", "promptVersion": 50}
+			extra = {"activePlayerId": "0", "phase": "DECLARE_BLOCKERS", "step": "COMBAT_DECLARE_BLOCKERS"}
+		"attackers":
+			pending = {"type": "DECLARE_ATTACKERS", "message": "Declare attackers", "cardOptions": [
+				{"id": 10, "name": "Generous Ent", "zone": "Battlefield"},
+				{"id": 11, "name": "Avenging Hunter", "zone": "Battlefield"},
+				{"id": 12, "name": "Llanowar Elves", "zone": "Battlefield"}],
+				"min": 0, "max": 3, "contextType": "combat", "promptVersion": 50}
+			extra = {"phase": "DECLARE_ATTACKERS", "step": "COMBAT_DECLARE_ATTACKERS"}
+		"targets":
+			pending = {"type": "CHOOSE_TARGETS",
+				"message": "Choose target artifact or enchantment an opponent controls.",
+				"cardOptions": [{"id": 44, "name": "Baleful Strix", "zone": "Battlefield"}],
+				"min": 1, "max": 1, "sourceCardName": "Masked Vandal", "promptVersion": 373}
+		_:
+			pending = {"type": "PRIORITY", "message": "Choose a spell or ability to play, or pass priority",
+				"cardOptions": [{"id": 60, "name": "Elvish Visionary", "zone": "Hand"},
+					{"id": 61, "name": "Forest", "zone": "Hand"}],
+				"min": 0, "max": 0, "canUndo": true, "promptVersion": 60}
+	var d := {
+		"gameId": "snap", "phase": "MAIN1", "step": "MAIN1", "turnNumber": 7, "sequenceNumber": 1,
+		"activePlayerId": "1", "priorityPlayerId": "1",
+		"players": [
+			{"id": "0", "name": "Avversario", "life": 14, "librarySize": 38, "handSize": 3,
+				"battlefield": opp_bf, "graveyard": [], "exile": []},
+			{"id": "1", "name": "Tu", "life": 17, "librarySize": 40, "handSize": hand.size(),
+				"hand": hand, "battlefield": my_bf, "graveyard": [], "exile": []},
+		],
+		"stack": [], "pendingAction": pending,
+	}
+	d.merge(extra, true)
+	return d
+
+
+func _init() -> void:
+	var kind := "blockers"
+	var wait_ms := 4000
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--kind="):
+			kind = a.substr(7)
+		elif a.begins_with("--wait="):
+			wait_ms = a.substr(7).to_int()
+	await process_frame # gli autoload sono pronti solo dopo il primo frame
+	var feed := SnapFeed.new()
+	feed.local_seat = 1
+	root.add_child(feed)
+	var table: Table = load("res://scenes/game/table.tscn").instantiate()
+	root.add_child(table)
+	table.set_feed(feed)
+	var ctl := DecisionController.new()
+	root.add_child(ctl)
+	ctl.bind(feed, table)
+	feed.push(_state(kind))
+	await process_frame
+	await process_frame
+	match kind:
+		"blockers": # come il mockup: Ent su Rats, Hunter su Troll, Elves non blocca
+			table.card_clicked.emit(10, MOUSE_BUTTON_LEFT)
+			table.card_clicked.emit(20, MOUSE_BUTTON_LEFT)
+			table.card_clicked.emit(11, MOUSE_BUTTON_LEFT)
+			table.card_clicked.emit(21, MOUSE_BUTTON_LEFT)
+		"attackers":
+			table.card_clicked.emit(10, MOUSE_BUTTON_LEFT)
+			table.card_clicked.emit(11, MOUSE_BUTTON_LEFT)
+	var deadline := Time.get_ticks_msec() + wait_ms
+	while Time.get_ticks_msec() < deadline:
+		await process_frame
+	var img := root.get_texture().get_image()
+	DirAccess.make_dir_recursive_absolute("user://screenshots")
+	var path := "user://screenshots/decision_%s.png" % kind
+	var err := img.save_png(path)
+	print("screenshot: ", ProjectSettings.globalize_path(path), " (", err, ")")
+	quit(0 if err == OK else 1)

@@ -7,7 +7,12 @@ signal changed(section: String, key: String)
 const DEFAULTS := {
 	"sound": {"enabled": true, "master": 50, "ui": 40, "game": 60, "music": 15},
 	"visuals": {"animation_speed": 1.0, "effects": "full"},
-	"gameplay": {"confirm_empty_attack": false},
+	"gameplay": {
+		"confirm_empty_attack": false,
+		# Stop di fase inviati con SET_PHASE_STOPS all'inizio di ogni gara (valori del sito).
+		"stops_my_turn": ["MAIN1", "DECLARE_ATTACKERS", "DECLARE_BLOCKERS", "MAIN2", "END_STEP"],
+		"stops_opp_turn": ["DECLARE_ATTACKERS", "DECLARE_BLOCKERS", "END_STEP"],
+	},
 	"keys": {
 		"pass": "Space", "pass_until_combat": "C", "pass_until_end_turn": "E",
 		"pass_until_my_turn": "T", "pass_until_before_my_turn": "B", "pass_until_action": "R",

@@ -2,9 +2,13 @@ class_name StackPanel
 extends VBoxContainer
 ## La pila: un riquadro per oggetto, in cima ciò che risolve per primo (indice 0 di `stack`).
 
+## Clic su un oggetto della pila (id della carta sorgente), per i bersagli sulla pila.
+signal item_clicked(card_id: int, button: int)
+
 var _title: Label
 var _list: VBoxContainer
 var _items: Array = []
+var _highlights: Dictionary = {} # id carta -> nome evidenziazione (colori di CardView)
 
 
 func _init() -> void:
@@ -35,6 +39,7 @@ func set_stack(stack: Array, names: Dictionary) -> void:
 		var nm := Card.to_str(src.get("name", e.get("name", "")))
 		var ctrl := Card.to_str(e.get("controllerId", src.get("controllerId", "")))
 		_items.append({
+			"id": Card.to_int(src.get("id", e.get("id")), -1),
 			"name": nm,
 			"detail": Card.to_str(e.get("abilityDescription", "")),
 			"controller": str(names.get(ctrl, ctrl)),
@@ -42,6 +47,14 @@ func set_stack(stack: Array, names: Dictionary) -> void:
 		})
 	if _items != old or row_count() != _items.size():
 		_rebuild()
+
+
+## id carta -> evidenziazione ("target", "selected", …), come le CardView.
+func set_highlights(d: Dictionary) -> void:
+	if d == _highlights:
+		return
+	_highlights = d.duplicate()
+	_rebuild()
 
 
 func items() -> Array:
@@ -67,11 +80,20 @@ func _rebuild() -> void:
 
 func _row(it: Dictionary, top: bool) -> Control:
 	var p := PanelContainer.new()
-	p.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var id: int = it.get("id", -1)
+	var hl: String = _highlights.get(id, "")
+	p.mouse_filter = Control.MOUSE_FILTER_STOP if hl != "" else Control.MOUSE_FILTER_IGNORE
+	if id >= 0:
+		p.gui_input.connect(func(ev: InputEvent) -> void:
+			if ev is InputEventMouseButton and ev.pressed:
+				item_clicked.emit(id, ev.button_index))
 	var sb := StyleBoxFlat.new()
 	sb.bg_color = Color(0.2, 0.18, 0.25, 0.92)
 	sb.border_color = Color("#e0a84a") if top else Color(1, 1, 1, 0.12)
 	sb.set_border_width_all(1)
+	if CardView.COLORS.has(hl):
+		sb.border_color = CardView.COLORS[hl]
+		sb.set_border_width_all(2)
 	sb.set_corner_radius_all(6)
 	sb.set_content_margin_all(6)
 	if top:
