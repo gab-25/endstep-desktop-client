@@ -20,7 +20,7 @@ static func error(msg: String, data: Variant = null) -> void:
 
 
 static func _write(level: String, msg: String, data: Variant) -> void:
-	var line := "%s %s [%s] %s" % [Time.get_date_string_from_system(), Time.get_time_string_from_system(), level, msg]
+	var line := "%s %s [%s] %s" % [Time.get_date_string_from_system(), Time.get_time_string_from_system(), level, Redact.text(msg)]
 	if data != null:
 		line += " " + JSON.stringify(Redact.value(data))
 	DirAccess.make_dir_recursive_absolute(DIR)

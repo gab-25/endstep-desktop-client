@@ -43,3 +43,40 @@ func test_does_not_mutate_input() -> void:
 	assert_eq(data["ticket"], "est1.abc.def")
 	assert_eq(data["nested"]["bearer"], "ecb1.x.y")
 	assert_eq(data["list"][0], "ecb1.a.b")
+
+
+func test_redacts_keys_case_insensitive() -> void:
+	var data := {"Ticket": "x", "BEARER": "y", "Set-Cookie": "z", "authorization": "w"}
+	var out = Redact.value(data)
+	assert_eq(out["Ticket"], "<redacted>")
+	assert_eq(out["BEARER"], "<redacted>")
+	assert_eq(out["Set-Cookie"], "<redacted>")
+	assert_eq(out["authorization"], "<redacted>")
+
+
+func test_redacts_token_inside_string() -> void:
+	assert_eq(Redact.value("Bearer ecb1.x.y"), "Bearer <redacted>")
+
+
+func test_redacts_header_lines() -> void:
+	var out = Redact.value(PackedStringArray(["Cookie: sid=abc", "User-Agent: X"]))
+	assert_true(out is PackedStringArray)
+	assert_eq(out, PackedStringArray(["Cookie: <redacted>", "User-Agent: X"]))
+
+
+func test_redacts_reauth_ok_payload() -> void:
+	var payload := {"type": "REAUTH_OK", "cellCredential": {"bearer": "ecb1.x.y", "expiresAt": 123}}
+	var out = Redact.value(payload)
+	assert_eq(out["type"], "REAUTH_OK")
+	assert_eq(out["cellCredential"]["bearer"], "<redacted>")
+	assert_eq(out["cellCredential"]["expiresAt"], 123)
+
+
+func test_log_writes_redacted_line() -> void:
+	var path := "user://logs/endstep-%s.log" % Time.get_date_string_from_system()
+	var before := FileAccess.get_file_as_string(path)
+	Log.info("move ecb1.a.b", {"ticket": "est1.abc.def"})
+	var content := FileAccess.get_file_as_string(path).substr(before.length())
+	assert_false(content.contains("est1.abc.def"))
+	assert_false(content.contains("ecb1.a.b"))
+	assert_true(content.contains("<redacted>"))
