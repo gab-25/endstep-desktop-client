@@ -1,13 +1,17 @@
 extends Control
 ## Spike usa e getta (Task 10): accesso da webview godot-wry e recupero dei cookie di sessione.
 ##
+## Installazione (godot-wry è opzionale e non installato di default; nel container endstep-dev):
+##   bash scripts/get-godot.sh --with-wry && bash scripts/godot.sh --headless --import
 ## Uso (serve un display X11, anche XWayland):
-##   bash scripts/godot.sh --display-driver x11 --audio-driver Dummy res://spikes/wry_login/wry_login.tscn
+##   GDK_BACKEND=x11 bash scripts/godot.sh --display-driver x11 --audio-driver Dummy res://spikes/wry_login/wry_login.tscn
 ## (--audio-driver Dummy evita che WirePlumber registri il volume dello stream in ~/.local/state)
 ## Nella webview fa "Gioca come ospite" (mai account reali), poi prova a ottenere i cookie:
 ## (a) API di godot-wry, (b) profilo WebKitGTK su disco, (c) document.cookie. Con i cookie
 ## ottenuti riempie un CookieJar e chiama GET /api/auth/me con ApiClient. Stampa solo nomi e
-## attributi dei cookie, mai i valori. Non è collegato al resto dell'app.
+## attributi dei cookie, mai i valori. A fine prova cancella il profilo della webview (contiene i
+## cookie in chiaro). Non è collegato al resto dell'app. Per togliere l'estensione dopo la prova:
+## rm -rf godot/addons/godot_wry.
 
 const SITE := "https://endstep.cc/"
 const DATA_DIR := "user://spikes/wry_login/webview"
@@ -200,6 +204,27 @@ func _read_text(path: String) -> Array:
 
 
 func _finish(code: int, msg: String) -> void:
+	if _phase == "done":
+		return
 	_phase = "done"
 	print(msg)
+	# Il profilo della webview contiene i cookie in chiaro: chiude la webview e lo cancella.
+	if _wv != null:
+		_wv.queue_free()
+		await get_tree().process_frame
+		await get_tree().create_timer(0.5).timeout
+	var root := ProjectSettings.globalize_path(DATA_DIR)
+	_remove_tree(root)
+	print("INFO profilo della webview cancellato: ", not DirAccess.dir_exists_absolute(root))
 	get_tree().quit(code)
+
+
+func _remove_tree(path: String) -> void:
+	var d := DirAccess.open(path)
+	if d == null:
+		return
+	for f in d.get_files():
+		DirAccess.remove_absolute(path.path_join(f))
+	for sub in d.get_directories():
+		_remove_tree(path.path_join(sub))
+	DirAccess.remove_absolute(path)

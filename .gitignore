@@ -31,5 +31,5 @@ src-tauri/target/
 src-tauri/gen/
 /tools/
 godot/.godot/
-# godot-wry (binari, scaricato da scripts/get-godot.sh)
+# godot-wry (opzionale, compilato da scripts/get-godot.sh --with-wry)
 godot/addons/godot_wry/
