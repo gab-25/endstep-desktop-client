@@ -265,3 +265,18 @@ func test_move_with_invalid_target_keeps_gw() -> void:
 	assert_true(await _wait_state("ready"))
 	assert_true(sock.last_url.contains("gw=c1&"), sock.last_url)
 	assert_false(sock.last_url.contains("%26ticket"), sock.last_url)
+
+
+func test_envelope_received_carries_match_id() -> void:
+	cell.replies["HELLO"].append('{"type":"GAME_EVENT","matchId":"m9","payload":{"type":"E"}}')
+	watch_signals(sock)
+	sock.connect_gateway(CookieJar.new())
+	assert_true(await _wait_state("ready"))
+	var found := false
+	for i in get_signal_emit_count(sock, "envelope_received"):
+		var m: Dictionary = get_signal_parameters(sock, "envelope_received", i)[0]
+		if m["type"] == "GAME_EVENT":
+			found = true
+			assert_eq(m["matchId"], "m9")
+			assert_eq(m["payload"]["type"], "E")
+	assert_true(found)

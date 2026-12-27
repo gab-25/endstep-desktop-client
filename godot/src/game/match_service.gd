@@ -32,6 +32,8 @@ var _awaiting_ticket := false
 var _waiting_main := false
 var _main_wait_id := 0
 var _main_only := false
+var _main_state_seen := false
+var _last_action_pv := -1 # promptVersion dell'ultima azione inviata, -1 se esente o nessuna
 var _attach_gen := 0
 var _session := 0
 var _refusals := 0
@@ -45,7 +47,10 @@ var _seen_seq: Dictionary = {}
 func configure(main_socket: Object, factory: Callable = Callable()) -> void:
 	_disconnect_main()
 	_main = main_socket
-	_main.message.connect(_on_main_message)
+	if _main.has_signal("envelope_received"):
+		_main.envelope_received.connect(_on_main_envelope)
+	else:
+		_main.message.connect(_on_main_message)
 	if _main.has_signal("ready_changed"):
 		_main.ready_changed.connect(_on_main_ready)
 	if factory.is_valid():
@@ -57,6 +62,8 @@ func _disconnect_main() -> void:
 		return
 	if _main.message.is_connected(_on_main_message):
 		_main.message.disconnect(_on_main_message)
+	if _main.has_signal("envelope_received") and _main.envelope_received.is_connected(_on_main_envelope):
+		_main.envelope_received.disconnect(_on_main_envelope)
 	if _main.has_signal("ready_changed") and _main.ready_changed.is_connected(_on_main_ready):
 		_main.ready_changed.disconnect(_on_main_ready)
 
@@ -92,11 +99,11 @@ func attach(id: String) -> void:
 	_request_ticket()
 
 
-func concede_game() -> void:
+func concede_game() -> bool:
 	var n := 1
 	if state != null and state.raw.get("matchScore") is Dictionary:
 		n = Card.to_int(state.raw["matchScore"].get("gameNumber"))
-	_dispatch({"type": "CONCEDE", "numberValue": n}, false)
+	return _dispatch({"type": "CONCEDE", "numberValue": n}, false)
 
 
 ## Sul socket principale, come il sito. false se non inviato o partita già finita.
@@ -131,7 +138,14 @@ func send_action(action: Dictionary) -> bool:
 
 func _dispatch(action: Dictionary, with_version: bool) -> bool:
 	var pv := prompt.prompt_version if (with_version and prompt != null) else -1
-	var env := Messages.game_action(match_id, action, pv)
+	_last_action_pv = pv
+	var ok := _route(Messages.game_action(match_id, action, pv))
+	if not ok:
+		_last_action_pv = -1
+	return ok
+
+
+func _route(env: Dictionary) -> bool:
 	if _main_only:
 		return _main.send(env["type"], env["payload"])
 	# Come il sito: sul socket di partita solo se ATTACHED dice acts true, altrimenti sul principale.
@@ -182,17 +196,31 @@ func _poll_main(session: int) -> void:
 		_request_ticket() # se il principale è ancora giù, rientra in _wait_for_main
 
 
-func _on_main_ready(ready: bool) -> void:
-	if ready and _waiting_main and not _ended:
+func _on_main_ready(is_ready: bool) -> void:
+	if is_ready and _waiting_main and not _ended:
 		_request_ticket()
 
 
+func _on_main_envelope(msg: Dictionary) -> void:
+	var payload: Dictionary = msg.get("payload") if msg.get("payload") is Dictionary else {}
+	_handle_main(str(msg.get("type", "")), payload, str(msg.get("matchId", payload.get("matchId", ""))))
+
+
+## Senza il segnale dell'involucro: il matchId si cerca solo nel payload.
 func _on_main_message(type: String, payload: Dictionary) -> void:
-	if payload.has("matchId") and str(payload["matchId"]) != match_id and type != "GAME_ATTACH_TICKET":
+	_handle_main(type, payload, str(payload.get("matchId", "")))
+
+
+## `id`: matchId dell'involucro o del payload ("" se assente). Gli id diversi si scartano;
+## in modalità solo principale si scartano anche i messaggi senza id.
+func _handle_main(type: String, payload: Dictionary, id: String) -> void:
+	if id != "" and id != match_id:
+		return
+	if _main_only and id == "" and type in ["GAME_STATE", "GAME_EVENT", "ACTION_ERROR", "GAME_OVER"]:
 		return
 	match type:
 		"GAME_ATTACH_TICKET":
-			if _awaiting_ticket and str(payload.get("matchId", "")) == match_id:
+			if _awaiting_ticket and id == match_id:
 				_awaiting_ticket = false
 				_on_ticket(payload)
 		"GAME_OVER":
@@ -200,7 +228,8 @@ func _on_main_message(type: String, payload: Dictionary) -> void:
 			if not _ended and _is_match_over(payload):
 				_finish_match(payload)
 		"ACTION_ERROR":
-			_on_action_error(payload)
+			if _main_only or not acts:
+				_on_action_error(payload)
 		"GAME_STATE":
 			if _main_only:
 				var gs := GameState.from_dict(payload)
@@ -244,11 +273,12 @@ func _enter_main_only() -> void:
 	Log.warn("match: modalità solo socket principale")
 	_drop_game()
 	_main_only = true
+	_main_state_seen = false
 	acts = false
 	var session := _session
 	if is_inside_tree():
 		get_tree().create_timer(main_wait_timeout).timeout.connect(func() -> void:
-			if session == _session and _main_only and state == null and not _ended:
+			if session == _session and _main_only and not _main_state_seen and not _ended:
 				_end_with_error("Nessuno stato dal socket principale"))
 
 
@@ -303,11 +333,13 @@ func _apply_state(gs: GameState) -> void:
 		for i in gs.players.size():
 			if gs.players[i].name == user_name:
 				local_seat = i
+	if _main_only:
+		_main_state_seen = true
 	if _main_only and status != "live":
 		_set_status("live")
 	var old := prompt
 	prompt = gs.pending_action
-	can_act = prompt != null and (local_seat >= 0 or _main_only)
+	can_act = prompt != null and local_seat >= 0
 	state_changed.emit(gs)
 	if _prompt_differs(old, prompt):
 		prompt_changed.emit(prompt)
@@ -315,13 +347,15 @@ func _apply_state(gs: GameState) -> void:
 
 ## Dopo un riaggancio il server può ripetere eventi già visti: si scartano per sequenceNumber.
 func _on_event(e: Dictionary) -> void:
-	if e.get("type") == "GAME_STARTED":
-		_seen_seq.clear()
-	elif e.has("sequenceNumber"):
+	if e.has("sequenceNumber"):
 		var k := Card.to_int(e["sequenceNumber"])
 		if _seen_seq.has(k):
 			return
+		if e.get("type") == "GAME_STARTED":
+			_seen_seq.clear()
 		_seen_seq[k] = true
+	elif e.get("type") == "GAME_STARTED":
+		_seen_seq.clear()
 	event_received.emit(e)
 
 
@@ -333,7 +367,9 @@ static func _prompt_differs(a: PendingAction, b: PendingAction) -> bool:
 
 func _on_action_error(payload: Dictionary) -> void:
 	var msg := str(payload.get("message", payload.get("error", "Azione respinta")))
-	can_act = prompt != null and (local_seat >= 0 or _main_only)
+	# Riattiva solo se l'ultima azione rispondeva alla richiesta corrente.
+	if prompt != null and local_seat >= 0 and _last_action_pv >= 0 and _last_action_pv == prompt.prompt_version:
+		can_act = true
 	action_rejected.emit(msg)
 
 

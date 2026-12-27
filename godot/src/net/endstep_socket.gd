@@ -6,6 +6,8 @@ extends Node
 
 signal ready_changed(ready: bool)
 signal message(type: String, payload: Dictionary)
+## Come `message`, ma con l'involucro completo (type, payload e campi come matchId).
+signal envelope_received(msg: Dictionary)
 signal protocol_error(where: String, detail: String)
 signal unauthorized()
 ## Chiusura definitiva (4426 build obsoleta, 4403 sessione revocata): nessuna riconnessione.
@@ -285,3 +287,4 @@ func _handle_text(text: String) -> void:
 		_:
 			Log.info("ws: tipo non gestito " + type)
 	message.emit(type, payload)
+	envelope_received.emit(m)
