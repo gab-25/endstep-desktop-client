@@ -1,0 +1,139 @@
+class_name GameSocket
+extends Node
+## Socket di una partita sulla cell. Non ritenta mai un'azione e non si riconnette da solo:
+## dopo `closed` il servizio partita richiama `open` (con `since_seq`).
+
+signal attached(info: Dictionary)
+signal state_received(state: GameState)
+signal event_received(event: Dictionary)
+signal action_error(payload: Dictionary)
+signal game_over(payload: Dictionary)
+signal closed(reason: String)
+signal protocol_error(where: String, detail: String)
+
+var user_agent: String = ""
+var jar: CookieJar = null
+var ping_interval: float = 25.0
+var pong_timeout: float = 10.0
+var last_url: String = ""
+
+var _peer: WebSocketPeer
+var _ticket := ""
+var _since_seq := -1
+var _attach_sent := false
+var _ping_n := 0
+var _ping_elapsed := 0.0
+var _pong_wait := -1.0
+
+
+func _ready() -> void:
+	if user_agent == "":
+		user_agent = ClientConfig.load_config().user_agent
+
+
+func open(cell_origin: String, path: String, ticket: String, since_seq: int = -1) -> void:
+	close()
+	var u := CookieJar.parse_url(cell_origin)
+	var rest := cell_origin.substr(cell_origin.find("://") + 3)
+	var slash := rest.find("/")
+	var hostport := rest if slash < 0 else rest.substr(0, slash)
+	var scheme := "ws" if u["scheme"] == "http" else "wss"
+	var url := "%s://%s%s" % [scheme, hostport, path if path.begins_with("/") else "/" + path]
+	last_url = url
+	_ticket = ticket
+	_since_seq = since_seq
+	_attach_sent = false
+	_ping_elapsed = 0.0
+	_pong_wait = -1.0
+	_peer = WebSocketPeer.new()
+	var headers: PackedStringArray = ["User-Agent: " + user_agent]
+	if jar != null:
+		var cookie := jar.header_for(url.replace("wss://", "https://").replace("ws://", "http://"))
+		if cookie != "":
+			headers.append("Cookie: " + cookie)
+	_peer.handshake_headers = headers
+	Log.info("game ws connect " + Redact.url(url))
+	if _peer.connect_to_url(url) != OK:
+		_peer = null
+		closed.emit("connect_failed")
+
+
+func close() -> void:
+	if _peer != null:
+		_peer.close()
+		_peer = null
+
+
+## `action` è l'involucro prodotto da Messages.game_action. Invio unico, nessun ritentativo.
+func send_action(action: Dictionary) -> void:
+	if _peer == null or _peer.get_ready_state() != WebSocketPeer.STATE_OPEN:
+		action_error.emit({"error": "not_connected"})
+		return
+	_peer.send_text(Messages.to_wire(action))
+	Log.info("game ws >> " + str(action.get("type", "")), action.get("payload", {}))
+
+
+func _process(delta: float) -> void:
+	if _peer == null:
+		return
+	_peer.poll()
+	match _peer.get_ready_state():
+		WebSocketPeer.STATE_OPEN:
+			if not _attach_sent:
+				_attach_sent = true
+				_peer.send_text(Messages.to_wire(Messages.attach(_ticket, _since_seq)))
+			while _peer != null and _peer.get_available_packet_count() > 0:
+				_handle_text(_peer.get_packet().get_string_from_utf8())
+			if _peer != null:
+				_tick(delta)
+		WebSocketPeer.STATE_CLOSED:
+			var code := _peer.get_close_code()
+			_peer = null
+			closed.emit("closed:%d" % code)
+
+
+func _tick(delta: float) -> void:
+	if _pong_wait >= 0.0:
+		_pong_wait += delta
+		if _pong_wait >= pong_timeout:
+			close()
+			closed.emit("pong_timeout")
+		return
+	_ping_elapsed += delta
+	if _ping_elapsed >= ping_interval:
+		_ping_elapsed = 0.0
+		_pong_wait = 0.0
+		_ping_n += 1
+		_peer.send_text(Messages.encode("PING", {"n": _ping_n}))
+
+
+func _handle_text(text: String) -> void:
+	var m := Messages.decode(text)
+	if m.is_empty():
+		protocol_error.emit("decode", "JSON non valido o senza type")
+		return
+	var type: String = m["type"]
+	var payload: Dictionary = m["payload"]
+	Log.info("game ws << " + type, payload)
+	match type:
+		"PONG":
+			_pong_wait = -1.0
+		"ATTACHED":
+			attached.emit(payload)
+		"GAME_STATE":
+			var gs := GameState.from_dict(payload)
+			if gs == null:
+				protocol_error.emit("GAME_STATE", "stato non valido")
+			else:
+				state_received.emit(gs)
+		"GAME_EVENT":
+			event_received.emit(payload)
+		"ACTION_ERROR":
+			action_error.emit(payload)
+		"GAME_OVER":
+			game_over.emit(payload)
+		"GAME_DELTA":
+			Log.warn("game ws: GAME_DELTA inatteso, invio RESYNC")
+			_peer.send_text(Messages.encode("RESYNC", {}))
+		_:
+			Log.info("game ws: tipo non gestito " + type)
