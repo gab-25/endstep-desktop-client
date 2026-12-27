@@ -27,8 +27,12 @@ var highlight: String = "":
 		highlight = v
 		if _frame != null:
 			_frame.queue_redraw()
+## Ruota la carta solo quando il valore cambia: chi la dispone (ventaglio della mano) può
+## impostare una rotazione propria senza che un nuovo `bind` o un'immagine arrivata la azzerino.
 var tapped: bool = false:
 	set(v):
+		if v == tapped:
+			return
 		tapped = v
 		rotation_degrees = 90.0 if tapped else 0.0
 ## Override opzionale del mal di evocazione; si azzera a ogni `bind`. Di base vale `Card.summoning_sick`.
