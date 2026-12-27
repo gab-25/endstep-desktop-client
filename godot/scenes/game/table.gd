@@ -47,6 +47,7 @@ var _zone_popup: ZoneList
 var _opp_count: Label
 var _stack_scroll: ScrollContainer
 var _clock_text: Dictionary = {} # Label -> [testo, colore] mostrati
+var _animator: EventAnimator
 
 
 func _ready() -> void:
@@ -163,6 +164,30 @@ func open_zone(seat: int, zone: String) -> void:
 			_zone_popup.open("Cimitero di %s" % who, p.graveyard, "Vuoto" if p.graveyard.is_empty() else "")
 		"exile":
 			_zone_popup.open("Esilio di %s" % who, p.exile, "Vuoto" if p.exile.is_empty() else "")
+
+
+func event_animator() -> EventAnimator:
+	return _animator
+
+
+func life_label(seat: int) -> Label:
+	return _huds[_pos(seat)]["life"] as Label
+
+
+## Punto globale per gli effetti: "life", "library", "hand" o "stack".
+func fx_point(seat: int, kind: String) -> Vector2:
+	var pos := _pos(seat)
+	var c: Control = null
+	match kind:
+		"life":
+			c = _huds[pos]["life"]
+		"library":
+			c = _huds[pos]["library"]
+		"hand":
+			c = _hands[pos]
+		"stack":
+			c = _stack
+	return (c if c != null else self).get_global_rect().get_center()
 
 
 func _pos(seat: int) -> String:
@@ -323,6 +348,11 @@ func _build() -> void:
 	_zone_popup.closed.connect(func() -> void: _preview.show_card(null))
 	_overlay_root.add_child(_zone_popup)
 
+	_animator = EventAnimator.new()
+	_animator.name = "EventAnimator"
+	_animator.attach_table(self)
+	add_child(_animator)
+
 
 ## Il numero sta subito a destra dell'ultimo dorso.
 func _place_opp_count() -> void:
@@ -451,12 +481,14 @@ func _on_state(st: GameState) -> void:
 	_apply_state(st)
 
 
-func _on_prompt(_p: PendingAction) -> void:
+func _on_prompt(p: PendingAction) -> void:
 	_update_highlights()
+	_animator.on_prompt(p, feed != null and feed.can_act)
 
 
 func _on_event(ev: Dictionary) -> void:
 	_log.add_event(ev)
+	_animator.enqueue(ev)
 
 
 func _apply_state(st: GameState) -> void:
