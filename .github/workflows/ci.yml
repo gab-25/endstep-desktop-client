@@ -33,3 +33,17 @@ jobs:
       - run: npm test
       - run: cargo test --manifest-path src-tauri/Cargo.toml
       - run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
+
+  godot-tests:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Scarica Godot e GUT
+        run: bash scripts/get-godot.sh
+
+      - name: Importa il progetto
+        run: bash scripts/godot.sh --headless --import
+
+      - name: Test GUT
+        run: bash scripts/godot.sh --headless -s addons/gut/gut_cmdln.gd -gexit
