@@ -1,0 +1,324 @@
+class_name CardView
+extends Control
+## Carta di gioco: immagine (o segnaposto con nome e costo), forza/costituzione, segnalini,
+## evidenziazione, mal di evocazione, tappata e ingrandimento al passaggio del mouse.
+
+signal clicked(card_id: int, button: int)
+signal hovered(card_id: int, inside: bool)
+signal drag_started(card_id: int)
+
+const DEFAULT_SIZE := Vector2(126, 176)
+const COLORS := {
+	"playable": Color("#7ee06a"),
+	"attacking": Color("#ff6a5a"),
+	"blocking": Color("#5fb4ff"),
+	"target": Color("#5fb4ff"),
+	"selected": Color("#e0a84a"),
+}
+const DRAG_THRESHOLD := 8.0
+const HOVER_SCALE := 1.08
+const HOVER_RAISE := 0.10
+
+## Iniettabile (test); di default l'autoload CardCatalog.
+var catalog: Node = null
+var card: Card = null
+var highlight: String = "":
+	set(v):
+		highlight = v
+		if _frame != null:
+			_frame.queue_redraw()
+var tapped: bool = false:
+	set(v):
+		tapped = v
+		rotation_degrees = 90.0 if tapped else 0.0
+var summoning_sick: bool = false:
+	set(v):
+		summoning_sick = v
+		if _frame != null:
+			_frame.queue_redraw()
+
+var _art: TextureRect
+var _frame: Control
+var _name_label: Label
+var _cost_label: Label
+var _pt_panel: PanelContainer
+var _pt_label: Label
+var _counters: VBoxContainer
+var _is_placeholder := false
+var _hover_tween: Tween
+var _base_pos := Vector2.ZERO
+var _hovering := false
+var _press_pos := Vector2.ZERO
+var _pressing := false
+var _drag_sent := false
+
+
+func _ready() -> void:
+	if catalog == null:
+		catalog = get_node_or_null("/root/CardCatalog")
+	if custom_minimum_size == Vector2.ZERO:
+		custom_minimum_size = DEFAULT_SIZE
+	if size == Vector2.ZERO:
+		size = custom_minimum_size
+	pivot_offset = size / 2.0
+	resized.connect(func() -> void: pivot_offset = size / 2.0)
+	mouse_filter = Control.MOUSE_FILTER_STOP
+	_build()
+	if catalog != null and catalog.has_signal("texture_ready"):
+		catalog.texture_ready.connect(_on_texture_ready)
+	mouse_entered.connect(_on_mouse_entered)
+	mouse_exited.connect(_on_mouse_exited)
+	gui_input.connect(_on_gui_input)
+	if card != null:
+		_refresh()
+
+
+func _build() -> void:
+	_art = TextureRect.new()
+	_art.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_art.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_art.stretch_mode = TextureRect.STRETCH_SCALE
+	_art.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_art)
+
+	_name_label = Label.new()
+	_name_label.anchor_left = 0.07
+	_name_label.anchor_right = 0.93
+	_name_label.anchor_top = 0.04
+	_name_label.anchor_bottom = 0.04
+	_name_label.offset_bottom = 18
+	_name_label.add_theme_font_size_override("font_size", 11)
+	_name_label.add_theme_color_override("font_color", Color("#1b140c"))
+	var nb := StyleBoxFlat.new()
+	nb.bg_color = Color(1, 0.965, 0.88, 0.85)
+	nb.set_corner_radius_all(3)
+	nb.content_margin_left = 3
+	nb.content_margin_right = 3
+	nb.content_margin_top = 0
+	nb.content_margin_bottom = 0
+	_name_label.add_theme_stylebox_override("normal", nb)
+	_name_label.clip_text = true
+	_name_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	_name_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_name_label)
+
+	_cost_label = Label.new()
+	_cost_label.anchor_left = 0.07
+	_cost_label.anchor_right = 0.93
+	_cost_label.anchor_top = 0.04
+	_cost_label.anchor_bottom = 0.04
+	_cost_label.offset_top = 21
+	_cost_label.offset_bottom = 37
+	_cost_label.add_theme_font_size_override("font_size", 10)
+	_cost_label.add_theme_color_override("font_color", Color("#f3e9d6"))
+	_cost_label.add_theme_color_override("font_outline_color", Color.BLACK)
+	_cost_label.add_theme_constant_override("outline_size", 3)
+	_cost_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_cost_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_cost_label)
+
+	_counters = VBoxContainer.new()
+	_counters.position = Vector2(4, 42)
+	_counters.add_theme_constant_override("separation", 2)
+	_counters.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_counters)
+
+	_pt_panel = PanelContainer.new()
+	_pt_panel.anchor_left = 1.0
+	_pt_panel.anchor_right = 1.0
+	_pt_panel.anchor_top = 1.0
+	_pt_panel.anchor_bottom = 1.0
+	_pt_panel.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	_pt_panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	_pt_panel.offset_right = -6
+	_pt_panel.offset_bottom = -6
+	var pb := StyleBoxFlat.new()
+	pb.bg_color = Color("#f6ecd5")
+	pb.set_corner_radius_all(3)
+	pb.content_margin_left = 4
+	pb.content_margin_right = 4
+	pb.content_margin_top = 0
+	pb.content_margin_bottom = 0
+	_pt_panel.add_theme_stylebox_override("panel", pb)
+	_pt_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_pt_label = Label.new()
+	_pt_label.add_theme_font_size_override("font_size", 13)
+	_pt_label.add_theme_color_override("font_color", Color("#1b140c"))
+	_pt_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_pt_panel.add_child(_pt_label)
+	add_child(_pt_panel)
+
+	_frame = Control.new()
+	_frame.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_frame.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_frame.draw.connect(_draw_frame)
+	add_child(_frame)
+
+
+func bind(c: Card) -> void:
+	card = c
+	if _art != null:
+		_refresh()
+
+
+func _is_hidden() -> bool:
+	return card != null and card.is_hidden()
+
+
+func _refresh() -> void:
+	if card == null:
+		return
+	var hidden := _is_hidden()
+	tapped = card.tapped
+	_cat_texture(hidden)
+	_name_label.visible = _is_placeholder and not hidden
+	_cost_label.visible = _is_placeholder and not hidden and card.mana_cost != ""
+	_name_label.text = card.name
+	_cost_label.text = card.mana_cost
+	var is_creature := not hidden and card.types.has("Creature")
+	_pt_panel.visible = is_creature
+	if is_creature:
+		_pt_label.text = "%d/%d" % [card.power, card.toughness]
+		if card.damage > 0:
+			_pt_label.text += " -%d" % card.damage
+			_pt_label.add_theme_color_override("font_color", Color("#c0281a"))
+		else:
+			_pt_label.add_theme_color_override("font_color", Color("#1b140c"))
+	_rebuild_counters(hidden)
+	_frame.queue_redraw()
+
+
+func _cat_texture(hidden: bool) -> void:
+	if catalog == null:
+		_art.texture = null
+		_is_placeholder = true
+		return
+	if hidden:
+		_art.texture = catalog.card_back()
+		_is_placeholder = false
+		return
+	var t: Texture2D = catalog.texture(card.name, "normal")
+	_art.texture = t
+	_is_placeholder = t == catalog.placeholder()
+
+
+func _counter_texts() -> Array[String]:
+	var out: Array[String] = []
+	var cs: Variant = card.counters
+	if cs is Dictionary:
+		for k in cs:
+			var n := Card.to_int(cs[k])
+			if n > 0:
+				out.append("%s ×%d" % [str(k), n])
+	elif cs is Array:
+		for e in cs:
+			if e is Dictionary:
+				var kind := str(e.get("type", e.get("name", "")))
+				var n := Card.to_int(e.get("count", e.get("amount", 1)), 1)
+				if kind != "":
+					out.append("%s ×%d" % [kind, n])
+			elif e != null:
+				out.append(str(e))
+	return out
+
+
+func _rebuild_counters(hidden: bool) -> void:
+	for ch in _counters.get_children():
+		_counters.remove_child(ch)
+		ch.queue_free()
+	if hidden:
+		return
+	for t in _counter_texts():
+		var chip := PanelContainer.new()
+		var sb := StyleBoxFlat.new()
+		sb.bg_color = Color(0, 0, 0, 0.75)
+		sb.set_corner_radius_all(8)
+		sb.border_color = Color("#e0a84a")
+		sb.set_border_width_all(1)
+		sb.content_margin_left = 5
+		sb.content_margin_right = 5
+		sb.content_margin_top = 0
+		sb.content_margin_bottom = 0
+		chip.add_theme_stylebox_override("panel", sb)
+		chip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		var l := Label.new()
+		l.text = t
+		l.add_theme_font_size_override("font_size", 10)
+		l.add_theme_color_override("font_color", Color("#ffd88a"))
+		l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		chip.add_child(l)
+		_counters.add_child(chip)
+
+
+func highlight_color() -> Color:
+	return COLORS.get(highlight, Color(0, 0, 0, 0))
+
+
+func _draw_frame() -> void:
+	var r := Rect2(Vector2.ZERO, size)
+	if highlight != "" and COLORS.has(highlight):
+		var col: Color = COLORS[highlight]
+		for i in range(3, 0, -1):
+			_frame.draw_rect(r.grow(float(i) * 3.0), Color(col, 0.10), false, 3.0)
+		_frame.draw_rect(r.grow(1.0), col, false, 2.0)
+	if summoning_sick:
+		_dashed_rect(r.grow(2.0), Color(1, 1, 1, 0.6))
+
+
+func _dashed_rect(r: Rect2, col: Color) -> void:
+	var pts := [r.position, Vector2(r.end.x, r.position.y), r.end, Vector2(r.position.x, r.end.y), r.position]
+	for i in 4:
+		_frame.draw_dashed_line(pts[i], pts[i + 1], col, 1.5, 4.0)
+
+
+func _on_texture_ready(card_name: String, size_name: String) -> void:
+	if card != null and card.name == card_name and size_name == "normal" and not _is_hidden():
+		_refresh()
+
+
+# --- mouse --------------------------------------------------------------------------------------
+
+func _on_mouse_entered() -> void:
+	if card == null or _is_hidden():
+		return
+	_hovering = true
+	_base_pos = position
+	_tween_hover(true)
+	hovered.emit(card.id, true)
+
+
+func _on_mouse_exited() -> void:
+	if not _hovering:
+		return
+	_hovering = false
+	_tween_hover(false)
+	if card != null:
+		hovered.emit(card.id, false)
+
+
+func _tween_hover(on: bool) -> void:
+	if _hover_tween != null and _hover_tween.is_valid():
+		_hover_tween.kill()
+	_hover_tween = create_tween().set_parallel(true)
+	var target_scale := Vector2.ONE * (HOVER_SCALE if on else 1.0)
+	var target_pos := _base_pos + (Vector2(0, -size.y * HOVER_RAISE) if on else Vector2.ZERO)
+	_hover_tween.tween_property(self, "scale", target_scale, 0.12)
+	_hover_tween.tween_property(self, "position", target_pos, 0.12)
+
+
+func _on_gui_input(ev: InputEvent) -> void:
+	if card == null:
+		return
+	if ev is InputEventMouseButton:
+		if ev.pressed:
+			clicked.emit(card.id, ev.button_index)
+			if ev.button_index == MOUSE_BUTTON_LEFT:
+				_pressing = true
+				_drag_sent = false
+				_press_pos = ev.position
+		elif ev.button_index == MOUSE_BUTTON_LEFT:
+			_pressing = false
+	elif ev is InputEventMouseMotion and _pressing and not _drag_sent:
+		if ev.position.distance_to(_press_pos) > DRAG_THRESHOLD:
+			_drag_sent = true
+			drag_started.emit(card.id)
