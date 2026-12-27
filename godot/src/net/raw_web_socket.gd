@@ -24,6 +24,9 @@ var _target := ""
 var _secure := false
 var _phase := "idle" # idle, resolving, tcp, tls, handshake, open, closed
 var _dns_id := IP.RESOLVER_INVALID_ID
+## ID DNS cancellati mentre erano ancora in attesa: si liberano solo a risoluzione finita,
+## altrimenti lo slot si riusa e l'esito tardivo finisce su una richiesta nuova.
+static var _orphan_dns: Array[int] = []
 ## Motivo dell'ultima chiusura anomala ("" se nessuna): "resolve_failed", "connect_failed", ...
 var last_error := ""
 var _state := WebSocketPeer.STATE_CLOSED
@@ -39,6 +42,7 @@ var _sent: Array[PackedByteArray] = [] # frame in uscita quando non c'è uno str
 
 
 func connect_to_url(url: String) -> Error:
+	_reap_orphans()
 	var i := url.find("://")
 	if i < 0:
 		return ERR_INVALID_PARAMETER
@@ -159,7 +163,15 @@ func poll() -> void:
 				_finish(-1)
 
 
+static func _reap_orphans() -> void:
+	for id in _orphan_dns.duplicate():
+		if IP.get_resolve_item_status(id) != IP.RESOLVER_STATUS_WAITING:
+			IP.erase_resolve_item(id)
+			_orphan_dns.erase(id)
+
+
 func _poll_resolving() -> void:
+	_reap_orphans()
 	match IP.get_resolve_item_status(_dns_id):
 		IP.RESOLVER_STATUS_WAITING:
 			return
@@ -387,7 +399,10 @@ func _finish(code: int) -> void:
 	_state = WebSocketPeer.STATE_CLOSED
 	_close_code = code
 	if _dns_id != IP.RESOLVER_INVALID_ID:
-		IP.erase_resolve_item(_dns_id)
+		if IP.get_resolve_item_status(_dns_id) == IP.RESOLVER_STATUS_WAITING:
+			_orphan_dns.append(_dns_id)
+		else:
+			IP.erase_resolve_item(_dns_id)
 		_dns_id = IP.RESOLVER_INVALID_ID
 	if _tls != null:
 		_tls.disconnect_from_stream()

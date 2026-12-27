@@ -23,3 +23,17 @@ func test_old_logs_removed() -> void:
 	for n in DirAccess.get_files_at(TMP):
 		DirAccess.remove_absolute(TMP + "/" + n)
 	DirAccess.remove_absolute(TMP)
+
+
+func test_debug_writes_only_when_enabled() -> void:
+	var path := "%s/endstep-%s.log" % [Log.DIR, Time.get_date_string_from_system()]
+	var marker := "dbgmark-%d" % Time.get_ticks_usec()
+	Log.debug_enabled = false
+	Log.debug(marker + "-off")
+	Log.debug_enabled = true
+	Log.debug(marker + "-on", {"bearer": "ecb1.x.y"})
+	Log.debug_enabled = false
+	var text := FileAccess.get_file_as_string(path)
+	assert_false(text.contains(marker + "-off"))
+	assert_true(text.contains(marker + "-on"))
+	assert_false(text.contains("ecb1.x.y"))

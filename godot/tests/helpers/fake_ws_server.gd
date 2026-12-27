@@ -21,7 +21,7 @@ var _conns: Array = [] # {id, peer: WebSocketPeer, opened: bool}
 
 
 func start() -> int:
-	_server.listen(0, "127.0.0.1")
+	_server.listen(0, "*")
 	port = _server.get_local_port()
 	return port
 

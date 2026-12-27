@@ -246,9 +246,6 @@ func test_dns_resolution_is_non_blocking() -> void:
 	assert_lt(Time.get_ticks_msec() - t0, 500)
 	assert_true(["resolving", "tcp", "handshake", "open"].has(ws._phase))
 	assert_eq(ws.get_ready_state(), WebSocketPeer.STATE_CONNECTING)
-	# Si attende l'esito prima di chiudere: l'ID della coda DNS si riusa e un esito
-	# tardivo di una richiesta cancellata sporcherebbe il test successivo.
-	assert_true(await _pump(func(): return ws._phase != "resolving"))
 	ws.close()
 
 
@@ -258,3 +255,12 @@ func test_dns_failure_reports_error() -> void:
 		assert_true(await _pump(func(): return ws.get_ready_state() == WebSocketPeer.STATE_CLOSED, 15.0))
 	assert_eq(ws.get_ready_state(), WebSocketPeer.STATE_CLOSED)
 	assert_eq(ws.last_error, "resolve_failed")
+
+
+func test_close_while_resolving_does_not_leak_to_next() -> void:
+	var a := RawWebSocket.new()
+	a.connect_to_url("ws://example.invalid:%d/ws" % server.port)
+	a.close()
+	assert_eq(ws.connect_to_url("ws://localhost:%d/ws" % server.port), OK)
+	assert_true(await _pump(func(): return ws.get_ready_state() == WebSocketPeer.STATE_OPEN))
+	assert_eq(server.connection_count, 1)

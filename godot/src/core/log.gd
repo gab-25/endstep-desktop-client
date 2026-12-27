@@ -8,7 +8,7 @@ const DIR := "user://logs"
 const MAX_AGE_DAYS := 14
 
 ## I messaggi `debug` si scrivono solo se attivo (`--endstep-debug` sulla riga di comando).
-static var debug_enabled: bool = OS.get_cmdline_args().has("--endstep-debug")
+static var debug_enabled: bool = OS.get_cmdline_args().has("--endstep-debug") or OS.get_cmdline_user_args().has("--endstep-debug")
 static var _rotated := false
 
 

@@ -143,7 +143,7 @@ func _handle_text(text: String) -> void:
 	if type == "GAME_STATE":
 		Log.info("game ws << GAME_STATE", {"gameId": payload.get("gameId"), "sequenceNumber": payload.get("sequenceNumber")})
 	else:
-		Log.info("game ws << " + type, payload)
+		Log.debug("game ws << " + type, payload)
 	match type:
 		"PONG":
 			_pong_wait = -1.0
