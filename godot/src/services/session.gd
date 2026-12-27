@@ -40,6 +40,8 @@ func restore() -> bool:
 	api.jar = jar
 	var before := jar.header_for(api.base_url + "/")
 	var r: ApiResult = await api.request(HTTPClient.METHOD_GET, "/api/auth/me")
+	if (r.status == 401 or r.status == 403) and await refresh():
+		r = await api.request(HTTPClient.METHOD_GET, "/api/auth/me")
 	if r.ok and r.data is Dictionary and r.data.get("user") is Dictionary:
 		if api.jar.header_for(api.base_url + "/") != before:
 			api.jar.save(jar_path) # il server ha rinnovato i cookie
@@ -51,6 +53,18 @@ func restore() -> bool:
 		# Rete assente, 5xx o JSON non valido: il jar resta su disco per il prossimo avvio.
 		api.jar = CookieJar.new()
 	return false
+
+
+## Rinnova i cookie con il refresh_token (il jar lo manda solo al path di refresh).
+## La risposta può contenere `socketTicket`: non viene letto né loggato.
+func refresh() -> bool:
+	_ensure_api()
+	var r: ApiResult = await api.request(HTTPClient.METHOD_POST, "/api/auth/refresh", {})
+	if not r.ok:
+		return false
+	if FileAccess.file_exists(jar_path):
+		api.jar.save(jar_path) # solo se la sessione era "ricordata"
+	return true
 
 
 func login(username: String, password: String, remember: bool) -> LoginResult:

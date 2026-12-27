@@ -170,3 +170,44 @@ func test_login_ban_notice_nested() -> void:
 	server.set_route("/api/auth/login", 403, '{"error":{"redirect":"/auth/ban-notice?x=1"}}', JSON_H)
 	var r: LoginResult = await session.login("gab", "x", true)
 	assert_eq(r.message, "Questo account è sospeso.")
+
+
+func _two_cookie_jar() -> CookieJar:
+	var j := CookieJar.new()
+	var base: String = session.api.base_url + "/"
+	j.store_from_headers(base, PackedStringArray([
+		"Set-Cookie: access_token=old; Path=/; Max-Age=3600",
+		"Set-Cookie: refresh_token=r1; Path=/api/auth/refresh; Max-Age=600000"]))
+	return j
+
+
+func test_restore_refreshes_expired_access_token() -> void:
+	_two_cookie_jar().save(jar_path)
+	server.set_route_seq("/api/auth/me", [
+		{"status": 401, "headers": JSON_H, "body": "{}"},
+		{"status": 200, "headers": JSON_H, "body": USER}])
+	server.set_route("/api/auth/refresh", 200, '{"socketTicket":"t"}',
+		JSON_H + ["Set-Cookie: access_token=new; Path=/; Max-Age=3600"])
+	assert_true(await session.restore())
+	assert_eq(server.requests[2]["headers"]["cookie"], "access_token=new")
+	var saved := CookieJar.load(jar_path)
+	assert_eq(saved.header_for(session.api.base_url + "/api/auth/me"), "access_token=new")
+
+
+func test_restore_forgets_jar_when_refresh_fails() -> void:
+	_two_cookie_jar().save(jar_path)
+	server.set_route("/api/auth/me", 401, "{}", JSON_H)
+	server.set_route("/api/auth/refresh", 401, "{}", JSON_H)
+	assert_false(await session.restore())
+	assert_false(FileAccess.file_exists(jar_path))
+
+
+func test_refresh_sends_cookie_only_to_refresh_path() -> void:
+	session.api.jar = _two_cookie_jar()
+	server.set_route("/api/auth/me", 200, USER, JSON_H)
+	server.set_route("/api/auth/refresh", 200, "{}", JSON_H)
+	await session.api.request(HTTPClient.METHOD_GET, "/api/auth/me")
+	assert_true(await session.refresh())
+	assert_eq(server.requests[0]["headers"]["cookie"], "access_token=old")
+	assert_true(server.requests[1]["headers"]["cookie"].contains("refresh_token=r1"))
+	assert_false(FileAccess.file_exists(jar_path))

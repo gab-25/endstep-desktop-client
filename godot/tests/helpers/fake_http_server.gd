@@ -25,6 +25,11 @@ func set_route(path: String, status: int, body: String, headers: Array = []) -> 
 	routes[path] = {"status": status, "headers": headers, "body": body}
 
 
+## Risposte successive per lo stesso path: l'ultima resta valida. `seq` = Array di {status, body, headers}.
+func set_route_seq(path: String, seq: Array) -> void:
+	routes[path] = {"seq": seq.duplicate()}
+
+
 func _exit_tree() -> void:
 	_server.stop()
 	for c in _conns:
@@ -69,6 +74,9 @@ func _try_handle(c: Dictionary) -> bool:
 	var path := rl[1] if rl.size() > 1 else "/"
 	requests.append({"method": rl[0], "path": path, "headers": headers, "body": body})
 	var route: Dictionary = routes.get(path.split("?")[0], {"status": 404, "headers": [], "body": ""})
+	if route.has("seq"):
+		var q: Array = route["seq"]
+		route = q[0] if q.size() == 1 else q.pop_front()
 	var payload: PackedByteArray = str(route["body"]).to_utf8_buffer()
 	var out := "HTTP/1.1 %d X\r\n" % route["status"]
 	for h in route["headers"]:
