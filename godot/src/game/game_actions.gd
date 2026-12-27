@@ -125,8 +125,19 @@ static func choose_modes(indices: Array) -> Dictionary:
 	return {"type": "CHOOSE_MODE", "orderedCards": _ints(indices)}
 
 
+## Annulla la scelta (come il sito): orderedCards vuoto e cancel.
 static func cancel_modes() -> Dictionary:
-	return {"type": "CHOOSE_MODE", "cancel": true}
+	return {"type": "CHOOSE_MODE", "orderedCards": [], "cancel": true}
+
+
+## Rinuncia senza annullare (ammessa con min 0).
+static func skip_modes() -> Dictionary:
+	return {"type": "CHOOSE_MODE", "orderedCards": []}
+
+
+## CHOOSE_ABILITY con max > 1: più abilità, nell'ordine di scelta.
+static func choose_ability_multi(indices: Array) -> Dictionary:
+	return {"type": "CHOOSE_ABILITY", "orderedCards": _ints(indices)}
 
 
 # Sideboard e abbandono

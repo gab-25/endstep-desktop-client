@@ -54,6 +54,11 @@ var _sugg_box: VBoxContainer
 var _sugg: Array[String] = []
 var _timer: Timer
 var _ac_busy := false
+var _gen := 0
+var _building := false
+var _scroll: ScrollContainer
+var _repeat := false
+var _multi_type := "CHOOSE_MODE"
 var _ac_gen := 0
 
 
@@ -100,7 +105,13 @@ func _init() -> void:
 	_content.name = "Content"
 	_content.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_content.add_theme_constant_override("separation", 6)
-	col.add_child(_content)
+	_scroll = ScrollContainer.new()
+	_scroll.name = "Scroll"
+	_scroll.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_content.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_scroll.add_child(_content)
+	col.add_child(_scroll)
 
 	_row = HBoxContainer.new()
 	_row.name = "Buttons"
@@ -122,6 +133,8 @@ static func _label(font_size: int, col: Color) -> Label:
 
 ## Messaggio principale e riga secondaria (vuota = nascosta). Mostra la barra e toglie la nota.
 func show_message(text: String, sub: String) -> void:
+	if not _building:
+		_reset_content()
 	_set_text(_msg, text, 15)
 	_set_text(_sub, sub, 12)
 	show_note("")
@@ -137,6 +150,12 @@ func show_note(text: String) -> void:
 ## `buttons`: [{label, primary: bool, action: Callable, disabled?: bool}]. I principali vanno in
 ## fondo. Se etichette e tipi non cambiano, i bottoni esistenti si aggiornano senza ricrearli.
 func set_buttons(buttons: Array) -> void:
+	if not _building:
+		_reset_content() # fuori da show_prompt i widget di una richiesta della barra non restano
+	_apply_buttons(buttons)
+
+
+func _apply_buttons(buttons: Array) -> void:
 	var specs: Array = []
 	for b in buttons:
 		if b is Dictionary and not b.get("primary", false):
@@ -193,9 +212,12 @@ func set_enabled(on: bool) -> void:
 func show_prompt(prompt: PendingAction) -> bool:
 	if prompt == null or not accepts(prompt):
 		return false
+	if prompt.type == "CHOOSE_NUMBER" and prompt.raw.get("max") == null:
+		return false # senza limite non c'è uno stepper sensato: finestra generica
 	_reset_content()
 	_prompt = prompt
 	var sub := str(prompt.raw.get("sourceCardName", "")) if prompt.raw.get("sourceCardName") != null else ""
+	_building = true
 	show_message(prompt.message, sub)
 	match prompt.type:
 		"YES_NO":
@@ -203,11 +225,14 @@ func show_prompt(prompt: PendingAction) -> bool:
 		"CHOOSE_NUMBER":
 			_build_number(prompt)
 		"CHOOSE_ABILITY":
-			_build_ability(prompt)
+			if prompt.max_count > 1:
+				_build_mode(prompt, "CHOOSE_ABILITY")
+			else:
+				_build_ability(prompt)
 		"CHOOSE_PILE":
 			_build_pile(prompt)
 		"CHOOSE_MODE":
-			_build_mode(prompt)
+			_build_mode(prompt, "CHOOSE_MODE")
 		"CHOOSE_CARD_NAME":
 			if prompt.string_options.is_empty():
 				_build_card_name()
@@ -215,12 +240,16 @@ func show_prompt(prompt: PendingAction) -> bool:
 				_build_choices(prompt.type, prompt.string_options)
 		_: # CHOOSE_TYPE, CHOOSE_COLOR, CHOOSE_MANA
 			_build_choices(prompt.type, prompt.string_options)
+	_building = false
 	set_enabled(true)
+	_fit_scroll.call_deferred()
+	_fit_scroll()
 	return true
 
 
-func _do(action: Dictionary) -> void:
-	if send.is_valid():
+## Invia solo se il widget appartiene alla richiesta corrente (`g` = generazione alla costruzione).
+func _do(g: int, action: Dictionary) -> void:
+	if g == _gen and _prompt != null and send.is_valid():
 		send.call(action)
 
 
@@ -229,21 +258,23 @@ static func label_for(value: String) -> String:
 
 
 func _build_yes_no(p: PendingAction) -> void:
+	var g := _gen
 	var specs: Array = []
 	if p.string_options.is_empty():
 		specs = [
-			{"label": "No", "primary": false, "action": func() -> void: _do(GameActions.no())},
-			{"label": "Sì", "primary": true, "action": func() -> void: _do(GameActions.yes())},
+			{"label": "No", "primary": false, "action": func() -> void: _do(g, GameActions.no())},
+			{"label": "Sì", "primary": true, "action": func() -> void: _do(g, GameActions.yes())},
 		]
 	else:
 		for i in p.string_options.size():
 			var v := str(p.string_options[i])
 			specs.append({"label": label_for(v), "primary": i == 0,
-				"action": func() -> void: _do(GameActions.yes(v))})
-	set_buttons(specs)
+				"action": func() -> void: _do(g, GameActions.yes(v))})
+	_apply_buttons(specs)
 
 
 func _build_choices(type: String, options: Array) -> void:
+	var g := _gen
 	var flow := HFlowContainer.new()
 	flow.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	flow.custom_minimum_size.x = MAX_TEXT_WIDTH
@@ -253,13 +284,14 @@ func _build_choices(type: String, options: Array) -> void:
 	for o in options:
 		var v := str(o)
 		var b := _option_button(label_for(v), false, true)
-		b.pressed.connect(func() -> void: _do(GameActions.string_choice(type, v)))
+		b.pressed.connect(func() -> void: _do(g, GameActions.string_choice(type, v)))
 		flow.add_child(b)
 		_opt_btns.append(b)
-	set_buttons([])
+	_apply_buttons([])
 
 
 func _build_pile(p: PendingAction) -> void:
+	var g := _gen
 	var piles: Array = p.raw["piles"] if p.raw.get("piles") is Array else []
 	var flow := HFlowContainer.new()
 	flow.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -277,26 +309,28 @@ func _build_pile(p: PendingAction) -> void:
 	for e in entries:
 		var id: String = e[0]
 		var b := _option_button(e[1], false, true)
-		b.pressed.connect(func() -> void: _do(GameActions.string_choice("CHOOSE_PILE", id)))
+		b.pressed.connect(func() -> void: _do(g, GameActions.string_choice("CHOOSE_PILE", id)))
 		flow.add_child(b)
 		_opt_btns.append(b)
-	set_buttons([])
+	_apply_buttons([])
 
 
 func _build_ability(p: PendingAction) -> void:
+	var g := _gen
 	var opts: Array = p.raw["modeOptions"] if p.raw.get("modeOptions") is Array else []
 	for o in opts:
 		if not (o is Dictionary):
 			continue
 		var idx := Card.to_int(o.get("index"))
 		var b := _option_button(str(o.get("description", "")), false, false)
-		b.pressed.connect(func() -> void: _do(GameActions.number("CHOOSE_ABILITY", idx)))
+		b.pressed.connect(func() -> void: _do(g, GameActions.number("CHOOSE_ABILITY", idx)))
 		_content.add_child(b)
 		_opt_btns.append(b)
-	set_buttons([])
+	_apply_buttons([])
 
 
 func _build_number(p: PendingAction) -> void:
+	var g := _gen
 	_num_lo = p.min_count
 	_num_hi = maxi(p.max_count, p.min_count)
 	_num = _num_lo
@@ -317,8 +351,8 @@ func _build_number(p: PendingAction) -> void:
 	row.add_child(_num_plus)
 	_content.add_child(row)
 	_refresh_stepper()
-	set_buttons([{"label": "CONFERMA", "primary": true,
-		"action": func() -> void: _do(GameActions.number("CHOOSE_NUMBER", _num))}])
+	_apply_buttons([{"label": "CONFERMA", "primary": true,
+		"action": func() -> void: _do(g, GameActions.number("CHOOSE_NUMBER", _num))}])
 
 
 func step_number(delta: int) -> void:
@@ -340,7 +374,9 @@ func _refresh_stepper() -> void:
 	_num_plus.disabled = not _enabled or _num >= _num_hi
 
 
-func _build_mode(p: PendingAction) -> void:
+func _build_mode(p: PendingAction, type: String = "CHOOSE_MODE") -> void:
+	_multi_type = type
+	_repeat = type == "CHOOSE_MODE" and p.raw.get("allowRepeat") == true
 	_modes = []
 	var opts: Array = p.raw["modeOptions"] if p.raw.get("modeOptions") is Array else []
 	for o in opts:
@@ -349,8 +385,11 @@ func _build_mode(p: PendingAction) -> void:
 	_mode_sel = []
 	for m in _modes:
 		var idx: int = m["index"]
-		var b := _option_button(m["description"], true, false)
-		b.toggled.connect(_on_mode_toggled.bind(idx, b))
+		var b := _option_button(m["description"], not _repeat, false)
+		if _repeat:
+			b.pressed.connect(_on_mode_added.bind(idx))
+		else:
+			b.toggled.connect(_on_mode_toggled.bind(idx, b))
 		_content.add_child(b)
 		_opt_btns.append(b)
 	_refresh_mode_buttons()
@@ -360,6 +399,13 @@ func _mode_max() -> int:
 	if _prompt == null:
 		return 0
 	return _prompt.max_count if _prompt.max_count > 0 else _modes.size()
+
+
+func _on_mode_added(idx: int) -> void:
+	if _mode_sel.size() >= _mode_max():
+		return
+	_mode_sel.append(idx)
+	_refresh_mode_buttons()
 
 
 func _on_mode_toggled(on: bool, idx: int, b: Button) -> void:
@@ -384,19 +430,38 @@ func selected_modes() -> Array:
 
 
 func _refresh_mode_buttons() -> void:
+	var g := _gen
+	var is_mode := _multi_type == "CHOOSE_MODE"
 	var ok := _mode_sel.size() >= _prompt.min_count and _mode_sel.size() <= _mode_max()
 	var specs: Array = []
-	if _prompt.raw.get("cancellable") == true:
+	if is_mode and _prompt.raw.get("cancellable") == true:
 		specs.append({"label": "Annulla", "primary": false,
-			"action": func() -> void: _do(GameActions.cancel_modes())})
+			"action": func() -> void: _do(g, GameActions.cancel_modes())})
+	if is_mode and _prompt.min_count == 0:
+		specs.append({"label": "Salta", "primary": false,
+			"action": func() -> void: _do(g, GameActions.skip_modes())})
+	if _repeat:
+		specs.append({"label": "Azzera", "primary": false, "disabled": _mode_sel.is_empty(),
+			"action": func() -> void:
+				_mode_sel.clear()
+				_refresh_mode_buttons()})
+		for i in _modes.size():
+			var n := _mode_sel.count(_modes[i]["index"])
+			_opt_btns[i].text = _modes[i]["description"] + ("  ×%d" % n if n > 0 else "")
+			_opt_btns[i].set_pressed_no_signal(false)
 	specs.append({"label": "CONFERMA", "primary": true, "disabled": not ok,
-		"action": func() -> void: _do(GameActions.choose_modes(_mode_sel.duplicate()))})
-	set_buttons(specs)
+		"action": func() -> void:
+			var a := GameActions.choose_modes(_mode_sel.duplicate()) if is_mode \
+				else GameActions.choose_ability_multi(_mode_sel.duplicate())
+			_do(g, a)})
+	_apply_buttons(specs)
+	set_enabled(_enabled)
 
 
 # --- nome di carta con autocompletamento ----------------------------------------------------------
 
 func _build_card_name() -> void:
+	var g := _gen
 	_name_edit = LineEdit.new()
 	_name_edit.name = "CardName"
 	_name_edit.placeholder_text = "Nome della carta"
@@ -420,16 +485,18 @@ func _build_card_name() -> void:
 
 
 func _refresh_name_button() -> void:
-	set_buttons([{"label": "CONFERMA", "primary": true, "disabled": _name_edit.text.strip_edges() == "",
+	var g := _gen
+	_apply_buttons([{"label": "CONFERMA", "primary": true, "disabled": _name_edit.text.strip_edges() == "",
 		"action": _confirm_name}])
 
 
 func _confirm_name() -> void:
+	var g := _gen
 	if _name_edit == null or not _enabled:
 		return
 	var t := _name_edit.text.strip_edges()
 	if t != "":
-		_do(GameActions.string_choice("CHOOSE_CARD_NAME", t))
+		_do(g, GameActions.string_choice("CHOOSE_CARD_NAME", t))
 
 
 ## Come se l'utente avesse digitato (per i test).
@@ -449,6 +516,8 @@ func pick_suggestion(i: int) -> void:
 		return
 	_name_edit.text = _sugg[i]
 	_name_edit.caret_column = _sugg[i].length()
+	if _timer != null:
+		_timer.stop()
 	_clear_suggestions()
 	_refresh_name_button()
 	set_enabled(_enabled)
@@ -485,7 +554,8 @@ func _fetch_suggestions() -> void:
 	var res: ApiResult = await client.request(HTTPClient.METHOD_GET, AUTOCOMPLETE_PATH + q.uri_encode())
 	if not is_instance_valid(self):
 		return
-	_ac_busy = false
+	if gen == _ac_gen:
+		_ac_busy = false
 	if gen != _ac_gen or _name_edit == null:
 		return
 	if _name_edit.text.strip_edges() != q:
@@ -508,6 +578,7 @@ func _show_suggestions(names: Array[String]) -> void:
 		b.disabled = not _enabled
 		_sugg_box.add_child(b)
 		_opt_btns.append(b)
+	_fit_scroll()
 
 
 func _clear_suggestions() -> void:
@@ -522,8 +593,19 @@ func _clear_suggestions() -> void:
 
 # --- pulizia ------------------------------------------------------------------------------------
 
+func _fit_scroll() -> void:
+	if _scroll == null or not is_instance_valid(_scroll):
+		return
+	var need := _content.get_combined_minimum_size().y
+	var cap := size.y - 120.0 # messaggio, sottotitolo, nota e bottoni
+	_scroll.custom_minimum_size.y = need if cap <= 0.0 else minf(need, maxf(cap, 80.0))
+
+
 func _reset_content() -> void:
 	_ac_gen += 1
+	_gen += 1
+	_ac_busy = false
+	_repeat = false
 	for c in _content.get_children():
 		c.visible = false
 		c.queue_free()

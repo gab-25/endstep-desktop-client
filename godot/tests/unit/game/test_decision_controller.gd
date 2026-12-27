@@ -611,3 +611,16 @@ func test_option_without_id_goes_to_overlay() -> void:
 	assert_eq(ctl.family(feed.prompt), "overlay")
 	_click(98)
 	assert_eq(feed.sent, [])
+
+
+func test_bar_widgets_gone_after_board_prompt() -> void:
+	feed.push(_state([], [], [], {"type": "CHOOSE_TYPE", "message": "Type",
+		"stringOptions": ["Elf"], "promptVersion": 3}))
+	var old := _bar().button("Elf")
+	assert_not_null(old)
+	feed.can_act = true
+	feed.push(_priority_state())
+	assert_null(_bar().button("Elf"))
+	feed.sent.clear()
+	old.pressed.emit()
+	assert_eq(feed.sent, [], "un widget vecchio non invia nulla")

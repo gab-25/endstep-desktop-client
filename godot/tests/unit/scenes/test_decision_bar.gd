@@ -137,9 +137,93 @@ func test_mode_min_max() -> void:
 func test_mode_cancel() -> void:
 	bar.show_prompt(_mode_prompt(2, 2, true))
 	bar.button("Annulla").pressed.emit()
-	assert_eq(sent, [{"type": "CHOOSE_MODE", "cancel": true}])
+	assert_eq(sent, [{"type": "CHOOSE_MODE", "orderedCards": [], "cancel": true}])
 
 
 func test_unknown_type_returns_false() -> void:
 	assert_false(bar.show_prompt(_p({"type": "ARRANGE_CARDS", "message": "x"})))
 	assert_false(bar.show_prompt(null))
+
+
+func test_mode_order_is_selection_order() -> void:
+	bar.show_prompt(_mode_prompt(2, 3, false))
+	bar.button("Mode C").set_pressed(true)
+	bar.button("Mode A").set_pressed(true)
+	bar.button("CONFERMA").pressed.emit()
+	assert_eq(sent, [{"type": "CHOOSE_MODE", "orderedCards": [2, 0]}])
+
+
+func test_mode_skip_when_min_zero() -> void:
+	bar.show_prompt(_mode_prompt(0, 2, false))
+	bar.button("Salta").pressed.emit()
+	assert_eq(sent, [{"type": "CHOOSE_MODE", "orderedCards": []}])
+
+
+func test_mode_allow_repeat() -> void:
+	var p := _mode_prompt(2, 3, false)
+	p.raw["allowRepeat"] = true
+	bar.show_prompt(p)
+	var b: Button = bar.button("Mode B")
+	b.pressed.emit()
+	b.pressed.emit()
+	b.pressed.emit()
+	b.pressed.emit() # oltre il massimo
+	assert_eq(bar.selected_modes(), [1, 1, 1])
+	bar.button("CONFERMA").pressed.emit()
+	assert_eq(sent, [{"type": "CHOOSE_MODE", "orderedCards": [1, 1, 1]}])
+
+
+func test_ability_multi_when_max_above_one() -> void:
+	bar.show_prompt(_p({"type": "CHOOSE_ABILITY", "message": "Abilities", "min": 1, "max": 2,
+		"modeOptions": [{"index": 3, "description": "X"}, {"index": 5, "description": "Y"}]}))
+	bar.button("Y").set_pressed(true)
+	bar.button("X").set_pressed(true)
+	bar.button("CONFERMA").pressed.emit()
+	assert_eq(sent, [{"type": "CHOOSE_ABILITY", "orderedCards": [5, 3]}])
+
+
+func test_number_without_max_is_generic() -> void:
+	assert_false(bar.show_prompt(_p({"type": "CHOOSE_NUMBER", "message": "How many?", "min": 0})))
+
+
+func test_content_cleared_by_message_and_old_click_sends_nothing() -> void:
+	bar.show_prompt(_p({"type": "CHOOSE_TYPE", "message": "Type", "stringOptions": ["Elf"], "promptVersion": 1}))
+	var old: Button = bar.button("Elf")
+	bar.show_message("Priorità", "")
+	bar.set_buttons([{"label": "PASSA", "primary": true, "action": func() -> void: pass}])
+	assert_null(bar.button("Elf"))
+	old.pressed.emit()
+	assert_eq(sent, [])
+
+
+func test_old_widget_after_new_bar_prompt_sends_nothing() -> void:
+	bar.show_prompt(_p({"type": "CHOOSE_TYPE", "message": "Type", "stringOptions": ["Elf"], "promptVersion": 1}))
+	var old: Button = bar.button("Elf")
+	bar.show_prompt(_p({"type": "CHOOSE_COLOR", "message": "Color", "stringOptions": ["Red"], "promptVersion": 2}))
+	old.pressed.emit()
+	assert_eq(sent, [])
+
+
+func test_autocomplete_one_in_flight_and_stale_reply() -> void:
+	var srv := FakeHttpServer.new()
+	add_child_autofree(srv)
+	srv.start()
+	srv.set_route("/api/cards/autocomplete", 200, '{"data":["Old Card"]}', ["Content-Type: application/json"])
+	srv.held["/api/cards/autocomplete"] = true
+	var api := ApiClient.new()
+	api.base_url = srv.url()
+	add_child_autofree(api)
+	bar.api = api
+	bar.show_prompt(_p({"type": "CHOOSE_CARD_NAME", "message": "Name"}))
+	bar.type_name("ol")
+	await wait_until(func(): return srv.requests.size() == 1, 3.0)
+	bar._fetch_suggestions() # una richiesta è già in volo
+	await wait_seconds(0.2)
+	assert_eq(srv.requests.size(), 1, "una sola richiesta in volo")
+	# Nuova richiesta della barra: la risposta vecchia non deve comparire.
+	bar.show_prompt(_p({"type": "CHOOSE_CARD_NAME", "message": "Name 2"}))
+	srv.release("/api/cards/autocomplete")
+	await wait_seconds(0.5)
+	assert_eq(bar.suggestions(), [])
+	bar.type_name("ne")
+	await wait_until(func(): return srv.requests.size() == 2, 3.0)

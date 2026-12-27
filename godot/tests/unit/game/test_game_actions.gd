@@ -157,7 +157,12 @@ func test_choose_modes() -> void:
 
 
 func test_cancel_modes() -> void:
-	assert_eq_deep(GameActions.cancel_modes(), {"type": "CHOOSE_MODE", "cancel": true})
+	assert_eq_deep(GameActions.cancel_modes(), {"type": "CHOOSE_MODE", "orderedCards": [], "cancel": true})
+	assert_eq_deep(GameActions.skip_modes(), {"type": "CHOOSE_MODE", "orderedCards": []})
+
+
+func test_choose_ability_multi() -> void:
+	assert_eq_deep(GameActions.choose_ability_multi([2, 0]), {"type": "CHOOSE_ABILITY", "orderedCards": [2, 0]})
 
 
 func test_sideboard_submit() -> void:
