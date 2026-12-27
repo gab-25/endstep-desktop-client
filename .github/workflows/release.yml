@@ -39,4 +39,4 @@ jobs:
           tagName: ${{ github.ref_name }}
           releaseName: "Endstep Desktop ${{ github.ref_name }}"
           releaseBody: "Linux AppImage. See the README for installation notes. Unofficial client, not affiliated with Endstep."
-          releaseDraft: true
+          releaseDraft: false

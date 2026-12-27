@@ -61,7 +61,7 @@ GSTREAMER_PLUGINS_DIR=/usr/lib64/gstreamer-1.0 GSTREAMER_HELPERS_DIR=/usr/libexe
   npm run tauri build
 ```
 
-Releases are built by GitHub Actions when a `v*` tag is pushed: the workflow creates a draft release with the AppImage, to be published by hand.
+Releases are built by GitHub Actions when a `v*` tag is pushed: the workflow builds the AppImage and publishes the release.
 
 ## License
 
