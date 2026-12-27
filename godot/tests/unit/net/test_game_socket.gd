@@ -81,3 +81,30 @@ func test_handshake_sends_origin() -> void:
 	var headers: PackedStringArray = sock._peer.handshake_headers
 	assert_has(headers, "Origin: https://endstep.cc")
 
+
+
+func test_game_over_followed_by_close_is_delivered() -> void:
+	server.replies["ATTACH"] = ['{"type":"GAME_OVER","payload":{"winner":"p1"}}']
+	server.close_after_reply["ATTACH"] = 1000
+	watch_signals(sock)
+	sock.open(server.origin(), "/x/ws", "t")
+	assert_true(await _wait_for(func(): return get_signal_emit_count(sock, "closed") > 0))
+	assert_signal_emitted(sock, "game_over")
+
+
+func test_game_socket_handshake_timeout() -> void:
+	var silent := TCPServer.new()
+	silent.listen(0, "127.0.0.1")
+	var held: Array = []
+	sock.handshake_timeout = 0.5
+	watch_signals(sock)
+	sock.open("http://127.0.0.1:%d" % silent.get_local_port(), "/x/ws", "t")
+	var t0 := Time.get_ticks_msec()
+	var ok := await _wait_for(func():
+		if silent.is_connection_available():
+			held.append(silent.take_connection())
+		return get_signal_emit_count(sock, "closed") > 0, 5.0)
+	assert_true(ok)
+	assert_eq(get_signal_parameters(sock, "closed")[0], "timeout")
+	assert_lt(Time.get_ticks_msec() - t0, 3000)
+	silent.stop()

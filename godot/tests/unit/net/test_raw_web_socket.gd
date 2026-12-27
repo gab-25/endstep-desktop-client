@@ -238,3 +238,23 @@ func test_messages_before_close_frame_stay_readable() -> void:
 	assert_eq(w.get_close_reason(), "Move to cell")
 	assert_eq(w.get_available_packet_count(), 1)
 	assert_eq(_sent_ops(w), [0x8])
+
+
+func test_dns_resolution_is_non_blocking() -> void:
+	var t0 := Time.get_ticks_msec()
+	assert_eq(ws.connect_to_url("ws://localhost:%d/ws" % server.port), OK)
+	assert_lt(Time.get_ticks_msec() - t0, 500)
+	assert_true(["resolving", "tcp", "handshake", "open"].has(ws._phase))
+	assert_eq(ws.get_ready_state(), WebSocketPeer.STATE_CONNECTING)
+	# Si attende l'esito prima di chiudere: l'ID della coda DNS si riusa e un esito
+	# tardivo di una richiesta cancellata sporcherebbe il test successivo.
+	assert_true(await _pump(func(): return ws._phase != "resolving"))
+	ws.close()
+
+
+func test_dns_failure_reports_error() -> void:
+	var err := ws.connect_to_url("ws://nonexistent.invalid:%d/ws" % server.port)
+	if err == OK:
+		assert_true(await _pump(func(): return ws.get_ready_state() == WebSocketPeer.STATE_CLOSED, 15.0))
+	assert_eq(ws.get_ready_state(), WebSocketPeer.STATE_CLOSED)
+	assert_eq(ws.last_error, "resolve_failed")

@@ -71,7 +71,7 @@ func send(type: String, payload: Dictionary) -> bool:
 	if not _send_text(Messages.encode(type, payload)):
 		Log.warn("ws: non inviato " + type)
 		return false
-	Log.info("ws >> " + type, payload)
+	Log.debug("ws >> " + type, payload)
 	return true
 
 
@@ -251,7 +251,7 @@ func _handle_text(text: String) -> void:
 		return
 	var type: String = m["type"]
 	var payload: Dictionary = m["payload"]
-	Log.info("ws << " + type, payload)
+	Log.debug("ws << " + type, payload)
 	match type:
 		"PONG":
 			_pong_wait = -1.0

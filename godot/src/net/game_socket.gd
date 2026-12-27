@@ -18,7 +18,10 @@ var ping_interval: float = 25.0
 var pong_timeout: float = 10.0
 var last_url: String = ""
 
-var _peer: WebSocketPeer
+var handshake_timeout: float = 15.0
+
+var _peer: RawWebSocket # non WebSocketPeer: i messaggi prima della chiusura restano leggibili
+var _hs_elapsed := 0.0
 var _ticket := ""
 var _since_seq := -1
 var _attach_sent := false
@@ -50,8 +53,9 @@ func open(cell_origin: String, path: String, ticket: String, since_seq: int = -1
 	_attach_sent = false
 	_ping_elapsed = 0.0
 	_pong_wait = -1.0
-	_peer = WebSocketPeer.new()
-	_peer.inbound_buffer_size = 16 * 1024 * 1024 # gli snapshot superano il default (64 KiB)
+	_hs_elapsed = 0.0
+	_peer = RawWebSocket.new()
+	_peer.max_message_size = 16 * 1024 * 1024 # gli snapshot sono grandi
 	var headers: PackedStringArray = ["User-Agent: " + user_agent]
 	if origin != "":
 		headers.append("Origin: " + origin)
@@ -87,18 +91,29 @@ func send_action(action: Dictionary) -> bool:
 func _process(delta: float) -> void:
 	if _peer == null:
 		return
-	_peer.poll()
-	match _peer.get_ready_state():
+	var peer := _peer
+	if peer.get_ready_state() == WebSocketPeer.STATE_CONNECTING:
+		_hs_elapsed += delta
+		if _hs_elapsed >= handshake_timeout:
+			Log.warn("game ws: timeout dell'handshake")
+			close()
+			closed.emit("timeout")
+			return
+	peer.poll()
+	var rs := peer.get_ready_state()
+	if rs == WebSocketPeer.STATE_OPEN and not _attach_sent:
+		_attach_sent = true
+		peer.send_text(Messages.to_wire(Messages.attach(_ticket, _since_seq)))
+	# Anche a connessione chiusa: GAME_OVER seguito subito dalla chiusura non va perso.
+	while _peer == peer and peer.get_available_packet_count() > 0:
+		_handle_text(peer.get_packet().get_string_from_utf8())
+	if _peer != peer:
+		return
+	match rs:
 		WebSocketPeer.STATE_OPEN:
-			if not _attach_sent:
-				_attach_sent = true
-				_peer.send_text(Messages.to_wire(Messages.attach(_ticket, _since_seq)))
-			while _peer != null and _peer.get_available_packet_count() > 0:
-				_handle_text(_peer.get_packet().get_string_from_utf8())
-			if _peer != null:
-				_tick(delta)
+			_tick(delta)
 		WebSocketPeer.STATE_CLOSED:
-			var code := _peer.get_close_code()
+			var code := peer.get_close_code()
 			_peer = null
 			closed.emit("closed:%d" % code)
 
@@ -148,6 +163,7 @@ func _handle_text(text: String) -> void:
 			game_over.emit(payload)
 		"GAME_DELTA":
 			Log.warn("game ws: GAME_DELTA inatteso, invio RESYNC")
-			_peer.send_text(Messages.encode("RESYNC", {}))
+			if _peer != null:
+				_peer.send_text(Messages.encode("RESYNC", {}))
 		_:
 			Log.info("game ws: tipo non gestito " + type)

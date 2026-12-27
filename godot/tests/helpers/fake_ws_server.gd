@@ -12,6 +12,8 @@ var on_connect: Array = []
 var received: Array = []
 ## `close_on[type] = code`: alla ricezione di quel tipo chiude la connessione con quel codice (senza risposte).
 var close_on: Dictionary = {}
+## `close_after_reply[type] = code`: invia le risposte e chiude con quel codice nello stesso poll.
+var close_after_reply: Dictionary = {}
 var raw_received: Array = []
 var connection_count: int = 0
 var _server := TCPServer.new()
@@ -82,5 +84,8 @@ func _process(_dt: float) -> void:
 						break
 					for r in replies.get(m.get("type", ""), []):
 						peer.send_text(str(r))
+					if close_after_reply.has(m.get("type", "")):
+						peer.close(int(close_after_reply[m["type"]]), "test")
+						break
 			WebSocketPeer.STATE_CLOSED:
 				_conns.erase(c)

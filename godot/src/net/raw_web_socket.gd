@@ -22,7 +22,10 @@ var _host := ""
 var _port := 0
 var _target := ""
 var _secure := false
-var _phase := "idle" # idle, tcp, tls, handshake, open, closed
+var _phase := "idle" # idle, resolving, tcp, tls, handshake, open, closed
+var _dns_id := IP.RESOLVER_INVALID_ID
+## Motivo dell'ultima chiusura anomala ("" se nessuna): "resolve_failed", "connect_failed", ...
+var last_error := ""
 var _state := WebSocketPeer.STATE_CLOSED
 var _key := ""
 var _in := PackedByteArray()
@@ -54,14 +57,25 @@ func connect_to_url(url: String) -> Error:
 		_host = hostport.substr(0, colon)
 		_port = int(hostport.substr(colon + 1))
 	_tcp = StreamPeerTCP.new()
-	var ip := _host
-	if not _host.is_valid_ip_address():
-		ip = IP.resolve_hostname(_host)
-		if ip == "":
-			return ERR_CANT_RESOLVE
-	if _tcp.connect_to_host(ip, _port) != OK:
-		return ERR_CANT_CONNECT
+	last_error = ""
 	_state = WebSocketPeer.STATE_CONNECTING
+	if _host.is_valid_ip_address():
+		return _start_tcp(_host)
+	# Risoluzione asincrona: non blocca il frame; l'esito si legge in poll().
+	_dns_id = IP.resolve_hostname_queue_item(_host)
+	if _dns_id == IP.RESOLVER_INVALID_ID:
+		_state = WebSocketPeer.STATE_CLOSED
+		last_error = "resolve_failed"
+		return ERR_CANT_RESOLVE
+	_phase = "resolving"
+	return OK
+
+
+func _start_tcp(ip: String) -> Error:
+	if _tcp.connect_to_host(ip, _port) != OK:
+		_state = WebSocketPeer.STATE_CLOSED
+		last_error = "connect_failed"
+		return ERR_CANT_CONNECT
 	_phase = "tcp"
 	return OK
 
@@ -106,6 +120,9 @@ func close(code: int = 1000, reason: String = "") -> void:
 func poll() -> void:
 	if _phase == "idle" or _phase == "closed":
 		return
+	if _phase == "resolving":
+		_poll_resolving()
+		return
 	_tcp.poll()
 	var st := _tcp.get_status()
 	if st == StreamPeerTCP.STATUS_ERROR:
@@ -140,6 +157,23 @@ func poll() -> void:
 			_parse_frames()
 			if not alive:
 				_finish(-1)
+
+
+func _poll_resolving() -> void:
+	match IP.get_resolve_item_status(_dns_id):
+		IP.RESOLVER_STATUS_WAITING:
+			return
+		IP.RESOLVER_STATUS_DONE:
+			var ip := IP.get_resolve_item_address(_dns_id)
+			IP.erase_resolve_item(_dns_id)
+			_dns_id = IP.RESOLVER_INVALID_ID
+			if ip == "" or _start_tcp(ip) != OK:
+				if last_error == "":
+					last_error = "resolve_failed"
+				_finish(-1)
+		_:
+			last_error = "resolve_failed"
+			_finish(-1)
 
 
 func _stream() -> StreamPeer:
@@ -352,6 +386,9 @@ func _finish(code: int) -> void:
 	_phase = "closed"
 	_state = WebSocketPeer.STATE_CLOSED
 	_close_code = code
+	if _dns_id != IP.RESOLVER_INVALID_ID:
+		IP.erase_resolve_item(_dns_id)
+		_dns_id = IP.RESOLVER_INVALID_ID
 	if _tls != null:
 		_tls.disconnect_from_stream()
 	if _tcp != null:
