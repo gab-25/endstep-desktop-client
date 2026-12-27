@@ -20,6 +20,7 @@ var mana_cost: String = ""
 var oracle_text: String = ""
 var set_code: String = ""
 var collector_number: String = ""
+var summoning_sick: bool = false
 var raw: Dictionary = {}
 
 
@@ -58,6 +59,7 @@ static func from_dict(d: Dictionary) -> Card:
 	c.counters = d["counters"] if d.get("counters") is Dictionary or d.get("counters") is Array else {}
 	c.mana_cost = to_str(d.get("manaCost"))
 	c.oracle_text = to_str(d.get("oracleText"))
+	c.summoning_sick = d.get("hasSummoningSickness") == true
 	c.set_code = to_str(d.get("selectedSetCode"))
 	c.collector_number = to_str(d.get("selectedCollectorNumber"))
 	return c

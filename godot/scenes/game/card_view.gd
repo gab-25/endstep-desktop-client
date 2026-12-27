@@ -31,13 +31,17 @@ var tapped: bool = false:
 	set(v):
 		tapped = v
 		rotation_degrees = 90.0 if tapped else 0.0
+## Override opzionale del mal di evocazione; si azzera a ogni `bind`. Di base vale `Card.summoning_sick`.
 var summoning_sick: bool = false:
 	set(v):
 		summoning_sick = v
 		if _frame != null:
 			_frame.queue_redraw()
 
+var _visual: Control
 var _art: TextureRect
+var _counters_text := ""
+var _sick_override := false
 var _frame: Control
 var _name_label: Label
 var _cost_label: Label
@@ -46,7 +50,6 @@ var _pt_label: Label
 var _counters: VBoxContainer
 var _is_placeholder := false
 var _hover_tween: Tween
-var _base_pos := Vector2.ZERO
 var _hovering := false
 var _press_pos := Vector2.ZERO
 var _pressing := false
@@ -62,6 +65,9 @@ func _ready() -> void:
 		size = custom_minimum_size
 	pivot_offset = size / 2.0
 	resized.connect(func() -> void: pivot_offset = size / 2.0)
+	visibility_changed.connect(func() -> void:
+		if not is_visible_in_tree():
+			_end_hover())
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	_build()
 	if catalog != null and catalog.has_signal("texture_ready"):
@@ -74,12 +80,18 @@ func _ready() -> void:
 
 
 func _build() -> void:
+	_visual = Control.new()
+	_visual.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_visual.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_visual)
+	resized.connect(func() -> void: _visual.pivot_offset = size / 2.0)
+	_visual.pivot_offset = size / 2.0
 	_art = TextureRect.new()
 	_art.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_art.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	_art.stretch_mode = TextureRect.STRETCH_SCALE
 	_art.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	add_child(_art)
+	_visual.add_child(_art)
 
 	_name_label = Label.new()
 	_name_label.anchor_left = 0.07
@@ -100,7 +112,7 @@ func _build() -> void:
 	_name_label.clip_text = true
 	_name_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	_name_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	add_child(_name_label)
+	_visual.add_child(_name_label)
 
 	_cost_label = Label.new()
 	_cost_label.anchor_left = 0.07
@@ -115,13 +127,13 @@ func _build() -> void:
 	_cost_label.add_theme_constant_override("outline_size", 3)
 	_cost_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	_cost_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	add_child(_cost_label)
+	_visual.add_child(_cost_label)
 
 	_counters = VBoxContainer.new()
 	_counters.position = Vector2(4, 42)
 	_counters.add_theme_constant_override("separation", 2)
 	_counters.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	add_child(_counters)
+	_visual.add_child(_counters)
 
 	_pt_panel = PanelContainer.new()
 	_pt_panel.anchor_left = 1.0
@@ -146,19 +158,33 @@ func _build() -> void:
 	_pt_label.add_theme_color_override("font_color", Color("#1b140c"))
 	_pt_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_pt_panel.add_child(_pt_label)
-	add_child(_pt_panel)
+	_visual.add_child(_pt_panel)
 
 	_frame = Control.new()
 	_frame.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_frame.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_frame.draw.connect(_draw_frame)
-	add_child(_frame)
+	_visual.add_child(_frame)
 
 
 func bind(c: Card) -> void:
+	if card != null and (c == null or c.id != card.id or c.is_hidden()):
+		_end_hover()
 	card = c
+	summoning_sick = false
 	if _art != null:
 		_refresh()
+
+
+## Dimensione da riservare nel layout del tavolo: la carta tappata è ruotata di 90°, quindi
+## occupa 176×126 invece di 126×176 (scambia larghezza e altezza di `custom_minimum_size`).
+func layout_size() -> Vector2:
+	var base := custom_minimum_size if custom_minimum_size != Vector2.ZERO else DEFAULT_SIZE
+	return Vector2(base.y, base.x) if tapped else base
+
+
+func _is_sick() -> bool:
+	return summoning_sick or (card != null and card.summoning_sick and not _is_hidden() and card.types.has("Creature"))
 
 
 func _is_hidden() -> bool:
@@ -170,7 +196,7 @@ func _refresh() -> void:
 		return
 	var hidden := _is_hidden()
 	tapped = card.tapped
-	_cat_texture(hidden)
+	_apply_texture(hidden)
 	_name_label.visible = _is_placeholder and not hidden
 	_cost_label.visible = _is_placeholder and not hidden and card.mana_cost != ""
 	_name_label.text = card.name
@@ -188,7 +214,7 @@ func _refresh() -> void:
 	_frame.queue_redraw()
 
 
-func _cat_texture(hidden: bool) -> void:
+func _apply_texture(hidden: bool) -> void:
 	if catalog == null:
 		_art.texture = null
 		_is_placeholder = true
@@ -223,12 +249,17 @@ func _counter_texts() -> Array[String]:
 
 
 func _rebuild_counters(hidden: bool) -> void:
+	var texts: Array[String] = []
+	if not hidden:
+		texts = _counter_texts()
+	var joined := "\n".join(texts)
+	if joined == _counters_text and _counters.get_child_count() == texts.size():
+		return
+	_counters_text = joined
 	for ch in _counters.get_children():
 		_counters.remove_child(ch)
 		ch.queue_free()
-	if hidden:
-		return
-	for t in _counter_texts():
+	for t in texts:
 		var chip := PanelContainer.new()
 		var sb := StyleBoxFlat.new()
 		sb.bg_color = Color(0, 0, 0, 0.75)
@@ -261,7 +292,7 @@ func _draw_frame() -> void:
 		for i in range(3, 0, -1):
 			_frame.draw_rect(r.grow(float(i) * 3.0), Color(col, 0.10), false, 3.0)
 		_frame.draw_rect(r.grow(1.0), col, false, 2.0)
-	if summoning_sick:
+	if _is_sick():
 		_dashed_rect(r.grow(2.0), Color(1, 1, 1, 0.6))
 
 
@@ -282,18 +313,32 @@ func _on_mouse_entered() -> void:
 	if card == null or _is_hidden():
 		return
 	_hovering = true
-	_base_pos = position
 	_tween_hover(true)
 	hovered.emit(card.id, true)
 
 
 func _on_mouse_exited() -> void:
+	_end_hover()
+
+
+func _end_hover() -> void:
 	if not _hovering:
 		return
 	_hovering = false
-	_tween_hover(false)
+	if _visual != null:
+		if _hover_tween != null and _hover_tween.is_valid():
+			_hover_tween.kill()
+		if is_inside_tree() and is_visible_in_tree():
+			_tween_hover(false)
+		else:
+			_visual.scale = Vector2.ONE
+			_visual.position = Vector2.ZERO
 	if card != null:
 		hovered.emit(card.id, false)
+
+
+func _exit_tree() -> void:
+	_end_hover()
 
 
 func _tween_hover(on: bool) -> void:
@@ -301,9 +346,9 @@ func _tween_hover(on: bool) -> void:
 		_hover_tween.kill()
 	_hover_tween = create_tween().set_parallel(true)
 	var target_scale := Vector2.ONE * (HOVER_SCALE if on else 1.0)
-	var target_pos := _base_pos + (Vector2(0, -size.y * HOVER_RAISE) if on else Vector2.ZERO)
-	_hover_tween.tween_property(self, "scale", target_scale, 0.12)
-	_hover_tween.tween_property(self, "position", target_pos, 0.12)
+	var target_pos := (Vector2(0, -size.y * HOVER_RAISE) if on else Vector2.ZERO)
+	_hover_tween.tween_property(_visual, "scale", target_scale, 0.12)
+	_hover_tween.tween_property(_visual, "position", target_pos, 0.12)
 
 
 func _on_gui_input(ev: InputEvent) -> void:

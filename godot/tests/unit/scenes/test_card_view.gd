@@ -102,3 +102,86 @@ func test_preview_hides_on_null() -> void:
 	assert_eq(p._text.text, "Testo")
 	p.show_card(null)
 	assert_false(p.visible)
+
+
+func test_summoning_sick_from_card() -> void:
+	var v := _make({"id": 1, "name": "Bear", "types": ["Creature"], "hasSummoningSickness": true})
+	assert_true(v._is_sick())
+	v.bind(Card.from_dict({"id": 1, "name": "Forest", "types": ["Land"], "hasSummoningSickness": true}))
+	assert_false(v._is_sick())
+	v.bind(Card.from_dict({"id": 1, "name": "Hidden card", "hasSummoningSickness": true}))
+	assert_false(v._is_sick())
+	v.summoning_sick = true
+	v.bind(Card.from_dict({"id": 2, "name": "Bear", "types": ["Creature"]}))
+	assert_false(v.summoning_sick)
+
+
+func test_hover_does_not_move_outer_node() -> void:
+	var v := _make({"id": 1, "name": "Bear"})
+	v.position = Vector2(50, 60)
+	for i in 3:
+		v._on_mouse_entered()
+		v._on_mouse_exited()
+	await wait_seconds(0.3)
+	assert_eq(v.position, Vector2(50, 60))
+	assert_eq(v.scale, Vector2.ONE)
+	assert_eq(v._visual.scale, Vector2.ONE)
+	v._on_mouse_entered()
+	await wait_seconds(0.3)
+	assert_eq(v.position, Vector2(50, 60))
+	assert_gt(v._visual.scale.x, 1.0)
+
+
+func test_hover_closes_on_rebind_hidden_exit_and_invisible() -> void:
+	var v := _make({"id": 1, "name": "Bear"})
+	watch_signals(v)
+	v._on_mouse_entered()
+	v.bind(Card.from_dict({"id": 1, "name": "Hidden card"}))
+	assert_signal_emitted_with_parameters(v, "hovered", [1, false])
+	assert_false(v._hovering)
+	v.bind(Card.from_dict({"id": 2, "name": "Bear"}))
+	v._on_mouse_entered()
+	v.visible = false
+	assert_false(v._hovering)
+	assert_eq(v._visual.scale, Vector2.ONE)
+	v.visible = true
+	v._on_mouse_entered()
+	v.bind(Card.from_dict({"id": 3, "name": "Other"}))
+	assert_false(v._hovering)
+	v._on_mouse_entered()
+	remove_child(v)
+	assert_false(v._hovering)
+	v.free()
+
+
+func test_layout_size_tapped() -> void:
+	var v := _make({"id": 1, "name": "Bear"})
+	assert_eq(v.layout_size(), Vector2(126, 176))
+	v.bind(Card.from_dict({"id": 1, "name": "Bear", "tapped": true}))
+	assert_eq(v.layout_size(), Vector2(176, 126))
+
+
+func test_drag_started() -> void:
+	var v := _make({"id": 7, "name": "Bear"})
+	watch_signals(v)
+	var d := InputEventMouseButton.new()
+	d.button_index = MOUSE_BUTTON_LEFT
+	d.pressed = true
+	d.position = Vector2(10, 10)
+	v._on_gui_input(d)
+	var m := InputEventMouseMotion.new()
+	m.position = Vector2(40, 40)
+	v._on_gui_input(m)
+	v._on_gui_input(m)
+	assert_signal_emit_count(v, "drag_started", 1)
+	assert_signal_emitted_with_parameters(v, "drag_started", [7])
+
+
+func test_preview_hidden_card() -> void:
+	var p: CardPreview = load("res://scenes/game/card_preview.tscn").instantiate()
+	p.catalog = cat
+	add_child_autofree(p)
+	p.show_card(Card.from_dict({"id": 1, "name": "Bear"}))
+	p.show_card(Card.from_dict({"id": 2, "name": "Hidden card"}))
+	assert_false(p.visible)
+	assert_null(p.card)

@@ -78,7 +78,7 @@ func placeholder() -> Texture2D:
 
 func card_back() -> Texture2D:
 	if _back == null:
-		_back = _make_tex(Color("#1a1209"), Color("#e0a84a"))
+		_back = _make_back()
 	return _back
 
 
@@ -395,4 +395,18 @@ static func _make_tex(fill: Color, border: Color) -> Texture2D:
 	var img := Image.create(CARD_W, CARD_H, false, Image.FORMAT_RGBA8)
 	img.fill(border)
 	img.fill_rect(Rect2i(12, 12, CARD_W - 24, CARD_H - 24), fill)
+	return ImageTexture.create_from_image(img)
+
+
+## Dorso a strisce diagonali, come nel mockup.
+static func _make_back() -> Texture2D:
+	var a := Color("#4a2f18")
+	var b := Color("#3a2413")
+	var edge := Color("#c79446")
+	var img := Image.create(CARD_W, CARD_H, false, Image.FORMAT_RGBA8)
+	for y in CARD_H:
+		for x in CARD_W:
+			var stripe := ((x + y) / 24) % 2 == 0
+			var border := x < 12 or y < 12 or x >= CARD_W - 12 or y >= CARD_H - 12
+			img.set_pixel(x, y, edge if border else (a if stripe else b))
 	return ImageTexture.create_from_image(img)
