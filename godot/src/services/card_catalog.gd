@@ -18,6 +18,12 @@ var api: ApiClient = null
 var cache_dir: String = "user://cache/cards"
 var max_bytes: int = 1073741824
 var retry_secs: float = 60.0
+var max_textures: int = 256
+## Solo URL https su questi host (nei test si allarga).
+var allowed_hosts: Array = ["cards.scryfall.io"]
+var require_https := true
+var use_session_api := true
+var api_retry_secs: float = 1.0
 var clock: Callable = func() -> float: return Time.get_ticks_msec() / 1000.0
 
 var _info: Dictionary = {} # nome -> card
@@ -27,11 +33,15 @@ var _name_fail: Dictionary = {} # nome -> istante dell'errore
 var _in_flight := false
 var _wanted: Dictionary = {} # "nome\nsize" -> true (texture chiesta prima delle info)
 var _tex: Dictionary = {} # chiave file -> Texture2D
+var _tex_use: Dictionary = {} # chiave file -> numero d'uso
+var _tex_seq := 0
+var _api_timer := false
 var _img_fail: Dictionary = {} # chiave file -> istante
 var _downloading: Dictionary = {} # chiave file -> [{name, size}]
 var _dl_queue: Array = [] # {key, url}
 var _dl_active := 0
-var _index: Dictionary = {} # nome file -> numero d'uso
+var _index: Dictionary = {} # nome file -> {u: numero d'uso, s: byte}
+var _total := 0
 var _use_seq := 0
 var _index_loaded := false
 var _index_dirty := false
@@ -84,13 +94,14 @@ func texture(card_name: String, size: String = "normal") -> Texture2D:
 		return placeholder()
 	if _tex.has(key):
 		_touch(key + ".jpg")
+		_tex_touch(key)
 		return _tex[key]
 	_ensure_index()
 	var path := cache_dir.path_join(key + ".jpg")
 	if FileAccess.file_exists(path):
 		var img := Image.load_from_file(path)
 		if img != null and not img.is_empty():
-			_tex[key] = ImageTexture.create_from_image(img)
+			_tex_put(key, ImageTexture.create_from_image(img))
 			_touch(key + ".jpg")
 			return _tex[key]
 		DirAccess.remove_absolute(path)
@@ -114,13 +125,35 @@ func _api() -> ApiClient:
 	if api != null:
 		return api
 	var s := get_node_or_null("/root/Session")
-	return s.api if s != null else null
+	return s.api if s != null and use_session_api else null
+
+
+func _tex_touch(key: String) -> void:
+	_tex_seq += 1
+	_tex_use[key] = _tex_seq
+
+
+func _tex_put(key: String, t: Texture2D) -> void:
+	_tex[key] = t
+	_tex_touch(key)
+	while _tex.size() > maxi(max_textures, 1):
+		var oldest := ""
+		for k in _tex:
+			if k != key and (oldest == "" or _tex_use[k] < _tex_use[oldest]):
+				oldest = k
+		if oldest == "":
+			break
+		_tex.erase(oldest)
+		_tex_use.erase(oldest)
 
 
 # --- metadati -------------------------------------------------------------------------------
 
 func _pump() -> void:
 	if _in_flight or _queue.is_empty():
+		return
+	if _api() == null:
+		_wait_api()
 		return
 	_in_flight = true
 	while not _queue.is_empty():
@@ -132,24 +165,32 @@ func _pump() -> void:
 	_in_flight = false
 
 
+## Senza client i nomi restano in coda: si riprova tra poco, senza segnarli come falliti.
+func _wait_api() -> void:
+	if _api_timer or not is_inside_tree():
+		return
+	_api_timer = true
+	await get_tree().create_timer(api_retry_secs).timeout
+	_api_timer = false
+	_pump()
+
+
 func _fetch(batch: Array) -> void:
 	var client := _api()
 	var parts := PackedStringArray()
 	for n in batch:
 		parts.append("name=" + str(n).uri_encode())
-	var r: ApiResult = null
-	if client != null:
-		r = await client.request(HTTPClient.METHOD_GET, "/api/public/v1/cards/batch?" + "&".join(parts))
+	var r: ApiResult = await client.request(HTTPClient.METHOD_GET, "/api/public/v1/cards/batch?" + "&".join(parts))
 	var now := _now()
 	var found := {}
-	if r != null and r.ok and r.data is Dictionary and r.data.get("cards") is Array:
+	if r.ok and r.data is Dictionary and r.data.get("cards") is Array:
 		for e in r.data["cards"]:
 			if not (e is Dictionary and e.get("card") is Dictionary):
 				continue
 			var nm := str(e.get("name", e["card"].get("name", "")))
 			_info[nm] = e["card"]
 			found[nm] = true
-	elif r != null and r.ok:
+	elif r.ok:
 		Log.warn("risposta del catalogo carte inattesa")
 	for n in batch:
 		if found.has(n):
@@ -166,7 +207,9 @@ func _resume_wanted(card_name: String) -> void:
 		if _wanted.erase(card_name + "\n" + s):
 			var key := _key(card_name, s)
 			if key != "":
-				texture(card_name, s)
+				var t := texture(card_name, s)
+				if t != placeholder():
+					texture_ready.emit(card_name, s)
 
 
 func _drop_wanted(card_name: String) -> void:
@@ -180,11 +223,37 @@ func _start_download(card_name: String, size: String, key: String) -> void:
 	if _img_fail.has(key) and _now() - float(_img_fail[key]) < retry_secs:
 		return
 	if _downloading.has(key):
-		_downloading[key].append({"name": card_name, "size": size})
+		var ws: Array = _downloading[key]
+		for w in ws:
+			if w["name"] == card_name and w["size"] == size:
+				return
+		ws.append({"name": card_name, "size": size})
+		return
+	var url := str(_info[card_name][size])
+	if not _url_allowed(url):
+		_img_fail[key] = _now()
+		Log.warn("URL immagine non ammesso", {"name": card_name})
 		return
 	_downloading[key] = [{"name": card_name, "size": size}]
-	_dl_queue.append({"key": key, "url": str(_info[card_name][size])})
+	_dl_queue.append({"key": key, "url": url})
 	_pump_downloads()
+
+
+func _url_allowed(url: String) -> bool:
+	var rest := ""
+	if url.begins_with("https://"):
+		rest = url.substr(8)
+	elif not require_https and url.begins_with("http://"):
+		rest = url.substr(7)
+	else:
+		return false
+	var end := rest.length()
+	for ch in ["/", "?", "#"]:
+		var i := rest.find(ch)
+		if i >= 0:
+			end = mini(end, i)
+	var authority := rest.substr(0, end)
+	return not authority.contains("@") and allowed_hosts.has(authority)
 
 
 func _pump_downloads() -> void:
@@ -197,6 +266,7 @@ func _pump_downloads() -> void:
 func _download(key: String, url: String) -> void:
 	var http := HTTPRequest.new()
 	http.timeout = 30.0
+	http.body_size_limit = 8 * 1024 * 1024
 	add_child(http)
 	var ok := false
 	var body := PackedByteArray()
@@ -217,7 +287,7 @@ func _download(key: String, url: String) -> void:
 		Log.warn("immagine carta non scaricata", {"key": key})
 	else:
 		_img_fail.erase(key)
-		_tex[key] = ImageTexture.create_from_image(img)
+		_tex_put(key, ImageTexture.create_from_image(img))
 		_store(key + ".jpg", body)
 		for w in waiters:
 			texture_ready.emit(w["name"], w["size"])
@@ -247,20 +317,35 @@ func _ensure_index() -> void:
 		return
 	_index_loaded = true
 	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(cache_dir))
+	var saved := {}
 	var f := FileAccess.open(cache_dir.path_join("index.json"), FileAccess.READ)
 	if f != null:
 		var d = JsonUtil.parse(f.get_as_text())
 		if d is Dictionary:
-			for k in d:
-				_index[str(k)] = int(d[k])
-				_use_seq = maxi(_use_seq, int(d[k]))
+			saved = d
+	# Unica scansione completa: allinea l'indice ai file presenti.
+	_total = 0
+	for name in DirAccess.get_files_at(cache_dir):
+		if not name.ends_with(".jpg"):
+			continue
+		var fh := FileAccess.open(cache_dir.path_join(name), FileAccess.READ)
+		if fh == null:
+			continue
+		var u := 0
+		if saved.get(name) is Dictionary:
+			u = int(saved[name].get("u", 0))
+		var sz := int(fh.get_length())
+		_index[name] = {"u": u, "s": sz}
+		_total += sz
+		_use_seq = maxi(_use_seq, u)
 
 
 func _touch(file: String) -> void:
 	_ensure_index()
 	_use_seq += 1
-	_index[file] = _use_seq
-	_index_dirty = true
+	if _index.has(file):
+		_index[file]["u"] = _use_seq
+		_index_dirty = true
 
 
 func _store(file: String, body: PackedByteArray) -> void:
@@ -270,35 +355,28 @@ func _store(file: String, body: PackedByteArray) -> void:
 		return
 	f.store_buffer(body)
 	f.close()
-	_touch(file)
-	_evict()
+	if _index.has(file):
+		_total -= int(_index[file]["s"])
+	_use_seq += 1
+	_index[file] = {"u": _use_seq, "s": body.size()}
+	_total += body.size()
+	_index_dirty = true
+	_evict(file)
 	_save_index()
 
 
-func _evict() -> void:
-	var d := DirAccess.open(cache_dir)
-	if d == null:
-		return
-	var sizes := {}
-	var total := 0
-	for name in d.get_files():
-		if not name.ends_with(".jpg"):
-			continue
-		var s := FileAccess.get_file_as_bytes(cache_dir.path_join(name)).size()
-		sizes[name] = s
-		total += s
-	for k in _index.keys():
-		if not sizes.has(k):
-			_index.erase(k)
-	var names: Array = sizes.keys()
-	names.sort_custom(func(a, b): return int(_index.get(a, 0)) < int(_index.get(b, 0)))
-	for name in names:
-		if total <= max_bytes:
+## Elimina le meno usate finché il totale rientra nel limite; non tocca `keep` (appena scritto).
+func _evict(keep: String) -> void:
+	while _total > max_bytes:
+		var oldest := ""
+		for k in _index:
+			if k != keep and (oldest == "" or _index[k]["u"] < _index[oldest]["u"]):
+				oldest = k
+		if oldest == "":
 			break
-		DirAccess.remove_absolute(cache_dir.path_join(name))
-		total -= sizes[name]
-		_index.erase(name)
-		_tex.erase(String(name).get_basename())
+		DirAccess.remove_absolute(cache_dir.path_join(oldest))
+		_total -= int(_index[oldest]["s"])
+		_index.erase(oldest)
 		_index_dirty = true
 
 

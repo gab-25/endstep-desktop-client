@@ -8,6 +8,7 @@ var server: FakeHttpServer
 var client: ApiClient
 var cat: Node
 var now := 100.0
+var _cats: Array = []
 
 
 func before_each() -> void:
@@ -23,15 +24,24 @@ func before_each() -> void:
 
 
 func after_each() -> void:
+	for c in _cats:
+		if is_instance_valid(c):
+			c.free()
+	_cats.clear()
 	_rm_cache()
 
 
-func _make_catalog() -> Node:
+func _make_catalog(open_whitelist := true) -> Node:
 	var c: Node = CardCatalogScript.new()
 	c.api = client
 	c.cache_dir = CACHE
 	c.clock = func() -> float: return now
-	add_child_autofree(c)
+	c.use_session_api = false
+	if open_whitelist:
+		c.require_https = false
+		c.allowed_hosts = ["127.0.0.1:%d" % server.port]
+	add_child(c)
+	_cats.append(c)
 	return c
 
 
@@ -168,3 +178,134 @@ func test_cache_eviction_over_limit() -> void:
 	assert_eq(files.size(), 3)
 	assert_false(FileAccess.file_exists(CACHE + "/id-0-normal.jpg"))
 	assert_true(FileAccess.file_exists(CACHE + "/id-3-normal.jpg"))
+
+
+func _load_one(c: Node, n: String) -> void:
+	c.texture(n)
+	await wait_for_signal(c.texture_ready, 5)
+	await wait_frames(2)
+
+
+func test_texture_ready_when_cached_before_info() -> void:
+	_serve_cards([_entry("Elvish Mystic", "abc-1")])
+	_serve_image("/img/abc-1-n.jpg")
+	await _load_one(cat, "Elvish Mystic")
+	var cat2 := _make_catalog()
+	server.requests.clear()
+	watch_signals(cat2)
+	assert_eq(cat2.texture("Elvish Mystic"), cat2.placeholder())
+	await wait_for_signal(cat2.texture_ready, 5)
+	assert_signal_emitted_with_parameters(cat2, "texture_ready", ["Elvish Mystic", "normal"])
+	assert_eq(_count("/img/"), 0)
+
+
+func test_memory_lru_reloads_from_disk() -> void:
+	var entries := []
+	for i in 3:
+		entries.append(_entry("C%d" % i, "id-%d" % i))
+		_serve_image("/img/id-%d-n.jpg" % i)
+	_serve_cards(entries)
+	cat.max_textures = 2
+	for i in 3:
+		await _load_one(cat, "C%d" % i)
+	assert_eq(cat._tex.size(), 2)
+	assert_false(cat._tex.has("id-0-normal"))
+	server.requests.clear()
+	assert_ne(cat.texture("C0"), cat.placeholder())
+	assert_eq(_count("/img/"), 0)
+	assert_eq(cat._tex.size(), 2)
+
+
+func test_real_lru_eviction() -> void:
+	var entries := []
+	for i in 4:
+		entries.append(_entry("C%d" % i, "id-%d" % i))
+		_serve_image("/img/id-%d-n.jpg" % i)
+	_serve_cards(entries)
+	cat.max_bytes = _jpeg().size() * 3
+	for i in 3:
+		await _load_one(cat, "C%d" % i)
+	cat.texture("C0") # tocca la più vecchia
+	await _load_one(cat, "C3")
+	assert_true(FileAccess.file_exists(CACHE + "/id-0-normal.jpg"))
+	assert_false(FileAccess.file_exists(CACHE + "/id-1-normal.jpg"))
+	assert_true(FileAccess.file_exists(CACHE + "/id-3-normal.jpg"))
+
+
+func test_duplicate_waiters_single_signal() -> void:
+	_serve_cards([_entry("A", "id-a")])
+	_serve_image("/img/id-a-n.jpg")
+	cat.request(["A"])
+	await wait_until(func(): return cat.info("A") != {}, 5)
+	watch_signals(cat)
+	cat.texture("A")
+	cat.texture("A")
+	await wait_for_signal(cat.texture_ready, 5)
+	await wait_frames(5)
+	assert_signal_emit_count(cat, "texture_ready", 1)
+	assert_eq(_count("/img/"), 1)
+
+
+func test_no_api_requeues_without_failure() -> void:
+	var c := _make_catalog()
+	c.api = null
+	c.api_retry_secs = 0.1
+	_serve_cards([_entry("A", "id-a")])
+	c.request(["A"])
+	await wait_frames(5)
+	assert_eq(server.requests.size(), 0)
+	c.api = client
+	await wait_until(func(): return c.info("A") != {}, 5)
+	assert_ne(c.info("A"), {})
+
+
+func test_disallowed_url_placeholder_no_request() -> void:
+	var c := _make_catalog(false)
+	_serve_cards([_entry("A", "id-a")])
+	_serve_image("/img/id-a-n.jpg")
+	c.request(["A"])
+	await wait_until(func(): return c.info("A") != {}, 5)
+	assert_eq(c.texture("A"), c.placeholder())
+	await wait_frames(10)
+	assert_eq(_count("/img/"), 0)
+
+
+func test_invalid_scryfall_id_writes_nothing() -> void:
+	_serve_cards([_entry("Bad", "../x")])
+	cat.request(["Bad"])
+	await wait_until(func(): return cat.info("Bad") != {}, 5)
+	assert_eq(cat.texture("Bad"), cat.placeholder())
+	await wait_frames(10)
+	assert_eq(_count("/img/"), 0)
+	assert_false(FileAccess.file_exists("user://cache/x-normal.jpg"))
+	assert_false(FileAccess.file_exists(CACHE + "/../x-normal.jpg"))
+
+
+func test_index_persists_between_instances() -> void:
+	_serve_cards([_entry("A", "id-a")])
+	_serve_image("/img/id-a-n.jpg")
+	await _load_one(cat, "A")
+	var cat2 := _make_catalog()
+	cat2._ensure_index()
+	assert_true(cat2._index.has("id-a-normal.jpg"))
+	assert_eq(cat2._total, _jpeg().size())
+	assert_gt(int(cat2._index["id-a-normal.jpg"]["u"]), 0)
+
+
+func test_download_cap_of_four() -> void:
+	var entries := []
+	for i in 8:
+		entries.append(_entry("C%d" % i, "id-%d" % i))
+		_serve_image("/img/id-%d-n.jpg" % i)
+		server.held["/img/id-%d-n.jpg" % i] = true
+	_serve_cards(entries)
+	for i in 8:
+		cat.texture("C%d" % i)
+	await wait_until(func(): return _count("/img/") >= 4, 5)
+	await wait_frames(20)
+	assert_eq(_count("/img/"), 4)
+	assert_eq(cat._dl_active, 4)
+	for i in 8:
+		server.release("/img/id-%d-n.jpg" % i)
+	await wait_until(func(): return cat._dl_active == 0 and cat._dl_queue.is_empty(), 10)
+	assert_eq(_count("/img/"), 8)
