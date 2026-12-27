@@ -32,6 +32,11 @@ func set_route_seq(path: String, seq: Array) -> void:
 	routes[path] = {"seq": seq.duplicate()}
 
 
+## Risposta binaria (immagini).
+func set_route_bin(path: String, status: int, body: PackedByteArray, headers: Array = []) -> void:
+	routes[path] = {"status": status, "headers": headers, "body": "", "bin": body}
+
+
 func release(path: String) -> void:
 	held.erase(path)
 
@@ -87,7 +92,7 @@ func _try_handle(c: Dictionary) -> bool:
 	if route.has("seq"):
 		var q: Array = route["seq"]
 		route = q[0] if q.size() == 1 else q.pop_front()
-	var payload: PackedByteArray = str(route["body"]).to_utf8_buffer()
+	var payload: PackedByteArray = route["bin"] if route.has("bin") else str(route["body"]).to_utf8_buffer()
 	var out := "HTTP/1.1 %d X\r\n" % route["status"]
 	for h in route["headers"]:
 		out += str(h) + "\r\n"

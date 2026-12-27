@@ -12,6 +12,7 @@ run/main_scene="res://scenes/main.tscn"
 Session="*res://src/services/session.gd"
 Settings="*res://src/services/settings.gd"
 Sfx="*res://src/services/sfx.gd"
+CardCatalog="*res://src/services/card_catalog.gd"
 
 [display]
 
