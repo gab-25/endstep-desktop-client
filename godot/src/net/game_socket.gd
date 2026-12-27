@@ -12,6 +12,7 @@ signal closed(reason: String)
 signal protocol_error(where: String, detail: String)
 
 var user_agent: String = ""
+var origin: String = "" # header Origin dell'handshake (il sito, es. https://endstep.cc)
 var jar: CookieJar = null
 var ping_interval: float = 25.0
 var pong_timeout: float = 10.0
@@ -27,8 +28,12 @@ var _pong_wait := -1.0
 
 
 func _ready() -> void:
-	if user_agent == "":
-		user_agent = ClientConfig.load_config().user_agent
+	if user_agent == "" or origin == "":
+		var cfg := ClientConfig.load_config()
+		if user_agent == "":
+			user_agent = cfg.user_agent
+		if origin == "":
+			origin = cfg.base_url.trim_suffix("/")
 
 
 func open(cell_origin: String, path: String, ticket: String, since_seq: int = -1) -> void:
@@ -47,6 +52,8 @@ func open(cell_origin: String, path: String, ticket: String, since_seq: int = -1
 	_pong_wait = -1.0
 	_peer = WebSocketPeer.new()
 	var headers: PackedStringArray = ["User-Agent: " + user_agent]
+	if origin != "":
+		headers.append("Origin: " + origin)
 	if jar != null:
 		var cookie := jar.header_for(url.replace("wss://", "https://").replace("ws://", "http://"))
 		if cookie != "":

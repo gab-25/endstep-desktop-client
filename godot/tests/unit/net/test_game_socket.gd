@@ -73,3 +73,11 @@ func test_send_action_returns_false_when_not_open() -> void:
 	watch_signals(sock)
 	assert_false(sock.send_action(Messages.game_action("m1", {"type": "PASS_PRIORITY"})))
 	assert_signal_emitted(sock, "action_error")
+
+
+func test_handshake_sends_origin() -> void:
+	sock.origin = "https://endstep.cc"
+	sock.open(server.origin(), "/play/forge-a-k-2/ws", "tkt-1")
+	var headers: PackedStringArray = sock._peer.handshake_headers
+	assert_has(headers, "Origin: https://endstep.cc")
+

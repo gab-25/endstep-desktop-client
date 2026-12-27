@@ -29,5 +29,5 @@ docs/superpowers/
 node_modules/
 src-tauri/target/
 src-tauri/gen/
-tools/
+/tools/
 godot/.godot/

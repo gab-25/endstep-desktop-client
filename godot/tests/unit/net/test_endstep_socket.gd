@@ -155,3 +155,70 @@ func test_unknown_type_is_forwarded() -> void:
 	cell.send_all('{"type":"BRAND_NEW","payload":{"x":1}}')
 	await get_tree().create_timer(0.3).timeout
 	assert_signal_emitted_with_parameters(sock, "message", ["BRAND_NEW", {"x": 1}])
+
+
+func test_handshake_sends_origin_of_base_url() -> void:
+	# Il gateway reale risponde 403 all'handshake senza Origin (verifica go/no-go, Task 8).
+	sock.connect_gateway(CookieJar.new())
+	var headers: PackedStringArray = sock._peer.handshake_headers
+	assert_has(headers, "Origin: " + gateway.origin())
+	assert_has(headers, "User-Agent: EndstepDesktop/9.9")
+
+
+func _wait_hello(server: FakeWsServer, n: int, secs: float = 5.0) -> bool:
+	var t := 0.0
+	while server.count_of("HELLO") < n and t < secs:
+		await get_tree().create_timer(0.05).timeout
+		t += 0.05
+	return server.count_of("HELLO") >= n
+
+
+func test_close_4307_moved_reconnects_to_instance() -> void:
+	# Il gateway reale chiude con 4307 "MOVED:<istanza>;cell=<cell>": il sito si riconnette
+	# subito con gw=<istanza> (verifica go/no-go, Task 8).
+	var move: Array = gateway.replies["HELLO"]
+	gateway.replies["HELLO"] = []
+	sock.backoff = [30.0]
+	sock.connect_gateway(CookieJar.new())
+	assert_true(await _wait_hello(gateway, 1))
+	assert_true(sock.last_url.contains("gw=c1"))
+	for c in gateway._conns:
+		(c["peer"] as WebSocketPeer).close(4307, "MOVED:c7;cell=c7")
+	assert_true(await _wait_hello(gateway, 2, 3.0), "riconnessione immediata, senza backoff")
+	assert_true(sock.last_url.contains("gw=c7"), sock.last_url)
+	assert_eq(sock.ws_params["gw"], "c1", "la configurazione non cambia")
+	# dopo lo spostamento il flusso normale (MOVE, REAUTH_OK, HELLO_SNAPSHOT) arriva a ready
+	gateway.replies["HELLO"] = move
+	gateway.send_all(move[0])
+	assert_true(await _wait_state("ready", 3.0))
+
+
+func test_move_uses_target_instance_as_gw() -> void:
+	gateway.replies["HELLO"] = [JSON.stringify({"type": "MOVE", "payload": {"to": "c5", "cell": "c5", "host": cell.host(), "origin": cell.origin(), "ticket": "tk1"}})]
+	sock.connect_gateway(CookieJar.new())
+	assert_true(await _wait_state("ready"))
+	assert_true(sock.last_url.contains("gw=c5"), sock.last_url)
+
+
+func test_parse_moved() -> void:
+	assert_eq(EndstepSocket.parse_moved("MOVED:c7;cell=c7"), "c7")
+	assert_eq(EndstepSocket.parse_moved("MOVED:c2"), "c2")
+	assert_eq(EndstepSocket.parse_moved("MOVED:;cell=c7"), "")
+	assert_eq(EndstepSocket.parse_moved("MOVED:a b"), "")
+	assert_eq(EndstepSocket.parse_moved("going away"), "")
+
+
+
+func test_move_followed_by_immediate_close_is_not_lost() -> void:
+	# Il gateway reale manda MOVE e chiude con 4307 "Move to cell" 1 ms dopo: il MOVE
+	# arriva nello stesso poll della chiusura e va letto comunque (verifica go/no-go, Task 8).
+	var move: String = gateway.replies["HELLO"][0]
+	gateway.replies["HELLO"] = []
+	sock.backoff = [30.0]
+	sock.connect_gateway(CookieJar.new())
+	assert_true(await _wait_hello(gateway, 1))
+	gateway.send_all(move)
+	gateway.drop_all(4307)
+	assert_true(await _wait_state("ready", 3.0))
+	assert_eq(gateway.connection_count, 1)
+	assert_eq(cell.count_of("HELLO"), 1)

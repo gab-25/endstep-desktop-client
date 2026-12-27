@@ -1,7 +1,8 @@
 class_name EndstepSocket
 extends Node
 ## Socket principale: gateway (`gw=c1`), MOVE verso la cell, REAUTH_OK, HELLO_SNAPSHOT,
-## keepalive PING/PONG e riconnessione con attesa crescente.
+## keepalive PING/PONG e riconnessione con attesa crescente. Chiusura 4307 "MOVED:<istanza>;…":
+## riconnessione immediata con `gw=<istanza>`, come il sito.
 
 signal ready_changed(ready: bool)
 signal message(type: String, payload: Dictionary)
@@ -16,13 +17,16 @@ var pong_timeout: float = 10.0
 var backoff: Array = [1.0, 2.0, 4.0, 8.0, 15.0]
 var handshake_timeout: float = 15.0
 
+const MAX_MOVES := 5
+static var _INSTANCE_RE: RegEx = RegEx.create_from_string("^[A-Za-z0-9_.-]{1,64}$")
+
 var cell_origin: String = ""
 var cell_bearer: String = ""
 var state: String = "idle" # idle, gateway, cell, ready, reconnecting, closed
 var last_url: String = "" # ultimo URL aperto, già oscurato con Redact.url
 
 var _jar: CookieJar
-var _peer: WebSocketPeer
+var _peer: RawWebSocket # non WebSocketPeer: vedi RawWebSocket (MOVE seguito da 4307)
 var _hello_sent := false
 var _ping_elapsed := 0.0
 var _pong_wait := -1.0
@@ -31,6 +35,8 @@ var _attempt := 0
 var _was_ready := false
 var _raw_url := "" # URL reale (con ticket): mai esposto né loggato
 var _hs_elapsed := 0.0
+var _gw := "" # istanza corrente (`gw`): dalla configurazione, poi da MOVE.to o da 4307
+var _moves := 0 # chiusure 4307 consecutive senza arrivare a ready
 
 
 func _ready() -> void:
@@ -46,6 +52,8 @@ func connect_gateway(jar: CookieJar) -> void:
 	if base_url == "":
 		_ready()
 	_attempt = 0
+	_moves = 0
+	_gw = str(ws_params.get("gw", ""))
 	_open_gateway()
 
 
@@ -62,6 +70,14 @@ func send(type: String, payload: Dictionary) -> bool:
 		return false
 	Log.info("ws >> " + type, payload)
 	return true
+
+
+## Istanza dal motivo di chiusura 4307 ("MOVED:<istanza>;cell=<cell>"), "" se assente.
+static func parse_moved(reason: String) -> String:
+	if not reason.begins_with("MOVED:"):
+		return ""
+	var inst := reason.substr(6).split(";")[0].strip_edges()
+	return inst if _INSTANCE_RE.search(inst) != null else ""
 
 
 func _scheme() -> String:
@@ -82,9 +98,11 @@ static func _port_suffix(url: String) -> String:
 
 func _query(ticket: String) -> String:
 	var parts: PackedStringArray = []
-	for k in ["mv", "pv", "build", "cap", "gw"]:
+	for k in ["mv", "pv", "build", "cap"]:
 		if ws_params.has(k):
 			parts.append("%s=%s" % [k, str(ws_params[k]).uri_encode()])
+	if _gw != "":
+		parts.append("gw=" + _gw.uri_encode())
 	if ticket != "":
 		parts.append("ticket=" + ticket.uri_encode())
 	return "&".join(parts)
@@ -108,8 +126,9 @@ func _open(url: String) -> void:
 	_hello_sent = false
 	_pong_wait = -1.0
 	_ping_elapsed = 0.0
-	_peer = WebSocketPeer.new()
-	var headers: PackedStringArray = ["User-Agent: " + user_agent]
+	_peer = RawWebSocket.new()
+	# Come il browser: il gateway reale risponde 403 all'handshake senza Origin.
+	var headers: PackedStringArray = ["User-Agent: " + user_agent, "Origin: " + base_url.trim_suffix("/")]
 	if _jar != null:
 		var cookie := _jar.header_for(url.replace("wss://", "https://").replace("ws://", "http://"))
 		if cookie != "":
@@ -167,25 +186,36 @@ func _process(delta: float) -> void:
 			Log.warn("ws: timeout dell'handshake")
 			_schedule_retry()
 			return
-	_peer.poll()
-	match _peer.get_ready_state():
+	var peer := _peer
+	peer.poll()
+	var rs := peer.get_ready_state()
+	if rs == WebSocketPeer.STATE_OPEN and not _hello_sent:
+		_hello_sent = true
+		_send_text(Messages.to_wire(Messages.hello({})))
+	# Anche a connessione chiusa: il gateway reale manda MOVE e chiude subito (4307).
+	while _peer == peer and peer.get_available_packet_count() > 0:
+		_handle_text(peer.get_packet().get_string_from_utf8())
+	if _peer != peer:
+		return # MOVE ha già aperto la connessione verso la cell
+	match rs:
 		WebSocketPeer.STATE_OPEN:
-			if not _hello_sent:
-				_hello_sent = true
-				_send_text(Messages.to_wire(Messages.hello({})))
-			while _peer != null and _peer.get_available_packet_count() > 0:
-				_handle_text(_peer.get_packet().get_string_from_utf8())
-			if _peer != null:
-				_tick_keepalive(delta)
+			_tick_keepalive(delta)
 		WebSocketPeer.STATE_CLOSED:
 			var code := _peer.get_close_code()
-			if code == 4401:
+			var reason := _peer.get_close_reason()
+			var moved := parse_moved(reason)
+			if code == 4307 and moved != "" and _moves < MAX_MOVES:
+				Log.info("ws chiuso 4307, istanza " + moved)
+				_moves += 1
+				_gw = moved
+				_open_gateway()
+			elif code == 4401:
 				state = "closed"
 				_drop_peer()
 				_set_ready(false)
 				unauthorized.emit()
 			else:
-				Log.warn("ws chiuso (codice %d)" % code)
+				Log.warn("ws chiuso (codice %d, motivo %s)" % [code, Redact.text(reason)])
 				_schedule_retry()
 
 
@@ -220,6 +250,9 @@ func _handle_text(text: String) -> void:
 			if host == "" or ticket == "":
 				protocol_error.emit("MOVE", "host o ticket mancante")
 			else:
+				var to = payload.get("to")
+				if to is String and to != "":
+					_gw = to
 				cell_origin = ""
 				cell_bearer = ""
 				_set_ready(false)
@@ -234,6 +267,7 @@ func _handle_text(text: String) -> void:
 		"HELLO_SNAPSHOT":
 			state = "ready"
 			_attempt = 0
+			_moves = 0
 			_set_ready(true)
 		_:
 			Log.info("ws: tipo non gestito " + type)
