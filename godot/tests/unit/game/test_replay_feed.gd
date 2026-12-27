@@ -11,6 +11,10 @@ func before_each() -> void:
 	assert_true(feed.load_file(FIXTURE))
 
 
+func _last_index() -> int:
+	return ReplayFile.load(FIXTURE).frames.size() - 1
+
+
 func test_load_and_timeline() -> void:
 	var tl := feed.timeline()
 	assert_gt(tl.size(), 10)
@@ -98,7 +102,7 @@ func test_play_scales_time_and_caps_gaps() -> void:
 	# Un'ora reale: la riproduzione arriva alla fine passando sopra le pause lunghe.
 	feed.advance(3_600_000.0)
 	assert_false(feed.is_playing())
-	assert_eq(feed.current_position()["frame_index"], 1392)
+	assert_eq(feed.current_position()["frame_index"], _last_index())
 
 
 func test_speed_halves_wait() -> void:
@@ -116,9 +120,40 @@ func test_speed_halves_wait() -> void:
 	assert_gt(fast, feed.current_position()["frame_index"])
 
 
-func test_game_over_and_ended_at_the_end() -> void:
+func test_game_over_once_and_game_ended_per_game() -> void:
 	watch_signals(feed)
 	feed.play()
 	feed.advance(3_600_000.0)
-	assert_eq(get_signal_emit_count(feed, "game_over"), 2)
+	assert_eq(get_signal_emit_count(feed, "game_over"), 1)
+	assert_eq(get_signal_emit_count(feed, "game_ended"), 1)
+	var info: Dictionary = get_signal_parameters(feed, "game_over")[0]
+	assert_true(info["matchScore"]["isMatchOver"])
+	assert_eq(info["result"], "loss")
+	assert_eq(info["game"], 2)
 	assert_signal_emitted_with_parameters(feed, "connection_changed", ["ended"])
+
+
+func test_rewind_after_end_then_play_ends_again() -> void:
+	feed.play()
+	feed.advance(3_600_000.0)
+	assert_false(feed.is_playing())
+	feed.step(-3)
+	assert_lt(feed.current_position()["frame_index"], _last_index())
+	watch_signals(feed)
+	feed.play()
+	assert_gt(feed.current_position()["frame_index"], 100, "riprende dal punto giusto")
+	feed.advance(3_600_000.0)
+	assert_eq(get_signal_emit_count(feed, "game_over"), 1)
+	assert_signal_emitted_with_parameters(feed, "connection_changed", ["ended"])
+	assert_false(feed.is_playing())
+
+
+func test_play_through_injected_clock() -> void:
+	var now := [0]
+	feed.clock = func() -> int: return now[0]
+	feed.speed = 4.0
+	feed.play()
+	var start: int = feed.current_position()["frame_index"]
+	now[0] = 60_000
+	feed._tick()
+	assert_gt(feed.current_position()["frame_index"], start)

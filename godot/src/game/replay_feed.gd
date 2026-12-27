@@ -3,6 +3,8 @@ extends GameFeed
 ## GameFeed che riproduce un file .esreplay. Sola lettura: non invia mai azioni.
 
 signal position_changed(game: int, turn: int, frame_index: int)
+## Fine di una gara intermedia. `game_over` arriva una sola volta, a fine match.
+signal game_ended(game: int)
 
 ## Pausa massima tra due frame in riproduzione (ms di registrazione).
 const MAX_GAP_MS := 1500.0
@@ -23,6 +25,8 @@ var _budget_ms: float = 0.0
 var _last_tick: int = 0
 var _timer: Timer = null
 var _ended: bool = false
+var _over_sent: bool = false
+var _last_end_idx: int = -1
 
 
 func _init() -> void:
@@ -53,6 +57,10 @@ func _load(f: ReplayFile) -> bool:
 	if f == null or f.frames.is_empty():
 		return false
 	_file = f
+	state = null
+	prompt = null
+	_last_end_idx = -1
+	_over_sent = false
 	_states.clear()
 	_timeline.clear()
 	_games.resize(f.frames.size())
@@ -77,6 +85,9 @@ func _load(f: ReplayFile) -> bool:
 			"chapter":
 				if fr.get("edge") == "start":
 					game = Card.to_int(fr.get("game"))
+					_last_end_idx = -1
+				elif fr.get("edge") == "end":
+					_last_end_idx = i
 		if st != null:
 			turn = st.turn_number
 		_states.append(st)
@@ -219,8 +230,10 @@ func _apply(i: int) -> void:
 				event_received.emit(fr["event"])
 		"chapter":
 			if fr.get("edge") == "end":
-				game_over.emit({"game": Card.to_int(fr.get("game")),
-						"outcome": str(fr.get("outcome", ""))})
+				if i == _last_end_idx:
+					_emit_game_over(Card.to_int(fr.get("game")))
+				else:
+					game_ended.emit(Card.to_int(fr.get("game")))
 		_:
 			if _states[i] != null:
 				_set_state(_states[i])
@@ -233,16 +246,34 @@ func _finish() -> void:
 	for i in range(_index + 1, _file.frames.size()):
 		_apply(i)
 	_index = _file.frames.size() - 1
+	if _last_end_idx < 0 and _file.header.get("complete", false):
+		_emit_game_over(_games[_index])
 	_ended = true
 	pause()
 	end_reason = ""
+	position_changed.emit(_games[_index], _turns[_index], _index)
 	connection_changed.emit("ended")
+
+
+func _emit_game_over(game: int) -> void:
+	if _over_sent:
+		return
+	_over_sent = true
+	var score := {}
+	if state != null and state.raw.get("matchScore") is Dictionary:
+		score = (state.raw["matchScore"] as Dictionary).duplicate(true)
+	score["isMatchOver"] = true
+	game_over.emit({"matchScore": score, "game": game,
+			"result": str(_file.header.get("result", ""))})
 
 
 ## Salta a un frame ricostruendo lo stato, senza eventi.
 func _goto(target: int, notify: bool) -> void:
 	target = clampi(target, 0, _file.frames.size() - 1)
 	_index = target
+	if target != _file.frames.size() - 1:
+		_ended = false
+		_over_sent = false
 	var i := target
 	while i >= 0 and _states[i] == null:
 		i -= 1
