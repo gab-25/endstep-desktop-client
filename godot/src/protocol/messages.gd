@@ -3,51 +3,66 @@ extends RefCounted
 ## Codifica e decodifica dei messaggi WebSocket e builder dei messaggi in uscita.
 
 
+## Involucro sul filo: {"type": ..., "payload": {...}}.
 static func encode(type: String, payload: Dictionary) -> String:
-	var d := payload.duplicate()
-	d["type"] = type
-	return JSON.stringify(d)
+	return JSON.stringify({"type": type, "payload": payload})
 
 
+## Serializza il risultato di un builder.
+static func to_wire(msg: Dictionary) -> String:
+	return encode(msg["type"], msg["payload"])
+
+
+## Ritorna l'involucro {type, payload, ...}. {} se non è un oggetto con type String o se
+## payload esiste e non è un Dictionary. payload mancante diventa {}.
 static func decode(text: String) -> Dictionary:
 	var v: Variant = JsonUtil.parse(text)
-	if v is Dictionary and (v as Dictionary).get("type") is String:
-		return v
-	return {}
+	if not (v is Dictionary) or not ((v as Dictionary).get("type") is String):
+		return {}
+	var d: Dictionary = v
+	if not d.has("payload"):
+		d["payload"] = {}
+	elif not (d["payload"] is Dictionary):
+		return {}
+	return d
+
+
+static func _msg(type: String, payload: Dictionary) -> Dictionary:
+	return {"type": type, "payload": payload}
 
 
 static func hello(resume: Dictionary = {}) -> Dictionary:
-	return {"type": "HELLO", "resume": resume}
+	return _msg("HELLO", {"resume": resume})
 
 
 static func game_attach(match_id: String) -> Dictionary:
-	return {"type": "GAME_ATTACH", "matchId": match_id}
+	return _msg("GAME_ATTACH", {"matchId": match_id})
 
 
 static func attach(ticket: String, since_seq: int = -1) -> Dictionary:
-	var m := {"type": "ATTACH", "ticket": ticket}
+	var p := {"ticket": ticket}
 	if since_seq >= 0:
-		m["sinceSeq"] = since_seq
-	return m
+		p["sinceSeq"] = since_seq
+	return _msg("ATTACH", p)
 
 
 static func lists_interest(lists: Array) -> Dictionary:
-	return {"type": "LISTS_INTEREST", "lists": lists}
+	return _msg("LISTS_INTEREST", {"lists": lists})
 
 
 static func view(name: String) -> Dictionary:
-	return {"type": "VIEW", "view": name}
+	return _msg("VIEW", {"view": name})
 
 
-## Corpo di un GAME_ACTION: l'azione (il suo "type" resta quello dell'azione, es. PASS_PRIORITY)
-## più matchId, actionId e, se >= 0, promptVersion. Va spedito come payload di "GAME_ACTION".
+## GAME_ACTION: il payload è l'azione (il suo "type" resta, es. PASS_PRIORITY) più
+## matchId, actionId e, se >= 0, promptVersion.
 static func game_action(match_id: String, action: Dictionary, prompt_version: int = -1) -> Dictionary:
-	var m := action.duplicate()
-	m["matchId"] = match_id
-	m["actionId"] = uuid_v4()
+	var p := action.duplicate()
+	p["matchId"] = match_id
+	p["actionId"] = uuid_v4()
 	if prompt_version >= 0:
-		m["promptVersion"] = prompt_version
-	return m
+		p["promptVersion"] = prompt_version
+	return _msg("GAME_ACTION", p)
 
 
 static func uuid_v4() -> String:
