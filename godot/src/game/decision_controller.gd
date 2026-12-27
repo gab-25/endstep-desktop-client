@@ -232,16 +232,24 @@ func _on_prompt(p: PendingAction) -> void:
 			_render()
 		"bar":
 			_clear_board()
-			_bar.show_prompt(p)
+			if not _bar.show_prompt(p):
+				_family = "overlay"
+				_show_fallback(p)
 		_:
 			_clear_board()
-			if overlays != null and is_instance_valid(overlays) and overlays.has_method("show_prompt"):
-				_bar.clear()
-				overlays.show_prompt(p, feed.state)
-			else:
-				# TODO(Task 14): senza DecisionOverlays si mostra solo il messaggio del server.
-				_bar.show_message(p.message, "Decisione non ancora gestita in questo client")
-				_bar.set_buttons([])
+			_show_fallback(p)
+
+
+## Richiesta che la barra non sa mostrare: finestre sopra il tavolo se ci sono, altrimenti il
+## messaggio del server con "OK" che rinuncia (decline). TODO(Task 14): ripiego definitivo.
+func _show_fallback(p: PendingAction) -> void:
+	if overlays != null and is_instance_valid(overlays) and overlays.has_method("show_prompt"):
+		_bar.clear()
+		overlays.show_prompt(p, feed.state)
+		return
+	_bar.show_message(p.message, "Decisione non ancora gestita in questo client")
+	_bar.set_buttons([{"label": "OK", "primary": true, "action": func() -> void: _send(GameActions.decline())}])
+	_bar.set_enabled(not _sent)
 
 
 func _on_rejected(msg: String) -> void:

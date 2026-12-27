@@ -107,7 +107,6 @@ func _init() -> void:
 	_content.add_theme_constant_override("separation", 6)
 	_scroll = ScrollContainer.new()
 	_scroll.name = "Scroll"
-	_scroll.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	_content.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_scroll.add_child(_content)
@@ -430,6 +429,8 @@ func selected_modes() -> Array:
 
 
 func _refresh_mode_buttons() -> void:
+	if _prompt == null:
+		return
 	var g := _gen
 	var is_mode := _multi_type == "CHOOSE_MODE"
 	var ok := _mode_sel.size() >= _prompt.min_count and _mode_sel.size() <= _mode_max()
@@ -485,7 +486,6 @@ func _build_card_name() -> void:
 
 
 func _refresh_name_button() -> void:
-	var g := _gen
 	_apply_buttons([{"label": "CONFERMA", "primary": true, "disabled": _name_edit.text.strip_edges() == "",
 		"action": _confirm_name}])
 
@@ -624,8 +624,11 @@ func _reset_content() -> void:
 	_prompt = null
 
 
+## Gli stessi casi che show_prompt rifiuta (CHOOSE_NUMBER senza max) restano fuori.
 func accepts(prompt: PendingAction) -> bool:
-	return prompt != null and BAR_TYPES.has(prompt.type)
+	if prompt == null or not BAR_TYPES.has(prompt.type):
+		return false
+	return not (prompt.type == "CHOOSE_NUMBER" and prompt.raw.get("max") == null)
 
 
 func clear() -> void:

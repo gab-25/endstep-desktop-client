@@ -624,3 +624,14 @@ func test_bar_widgets_gone_after_board_prompt() -> void:
 	feed.sent.clear()
 	old.pressed.emit()
 	assert_eq(feed.sent, [], "un widget vecchio non invia nulla")
+
+
+func test_bar_refusal_falls_back_with_ok_decline() -> void:
+	var raw := {"type": "CHOOSE_NUMBER", "message": "How many?", "min": 0, "promptVersion": 4}
+	assert_eq(ctl.family(PendingAction.from_dict(raw)), "overlay")
+	feed.push(_state([], [], [], raw))
+	assert_eq(_bar().message_text(), "How many?")
+	var ok := _bar().button("OK")
+	assert_not_null(ok)
+	ok.pressed.emit()
+	assert_eq(feed.sent, [{"type": "DECLINE"}])

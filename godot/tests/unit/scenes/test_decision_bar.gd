@@ -222,8 +222,33 @@ func test_autocomplete_one_in_flight_and_stale_reply() -> void:
 	assert_eq(srv.requests.size(), 1, "una sola richiesta in volo")
 	# Nuova richiesta della barra: la risposta vecchia non deve comparire.
 	bar.show_prompt(_p({"type": "CHOOSE_CARD_NAME", "message": "Name 2"}))
-	srv.release("/api/cards/autocomplete")
-	await wait_seconds(0.5)
-	assert_eq(bar.suggestions(), [])
 	bar.type_name("ne")
+	# La richiesta 2 parte mentre la 1 è ancora trattenuta dal server.
 	await wait_until(func(): return srv.requests.size() == 2, 3.0)
+	assert_eq(srv.requests.size(), 2)
+	assert_eq(srv.requests[1]["path"], "/api/cards/autocomplete?q=ne")
+	srv.release("/api/cards/autocomplete")
+	await wait_until(func(): return bar.suggestions().size() > 0, 3.0)
+	assert_eq(bar.suggestions(), ["Old Card"], "solo la risposta della richiesta corrente")
+	assert_eq(srv.requests.size(), 2)
+
+
+func test_scroll_wheel() -> void:
+	var opts: Array = []
+	for i in 30:
+		opts.append({"index": i, "description": "Mode %d" % i})
+	bar.set_anchors_preset(Control.PRESET_TOP_LEFT)
+	bar.position = Vector2(100, 100)
+	bar.size = Vector2(700, 500)
+	bar.show_prompt(_p({"type": "CHOOSE_MODE", "message": "Many", "min": 1, "max": 1, "modeOptions": opts}))
+	await wait_process_frames(3)
+	var sc: ScrollContainer = bar.find_child("Scroll", true, false)
+	assert_lt(sc.size.y, sc.get_child(0).size.y, "contenuto più alto dell'area visibile")
+	var ev := InputEventMouseButton.new()
+	ev.button_index = MOUSE_BUTTON_WHEEL_DOWN
+	ev.pressed = true
+	ev.position = sc.get_global_rect().get_center()
+	ev.global_position = ev.position
+	get_viewport().push_input(ev)
+	await wait_process_frames(2)
+	assert_gt(sc.scroll_vertical, 0)
