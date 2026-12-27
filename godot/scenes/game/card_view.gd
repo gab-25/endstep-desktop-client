@@ -19,6 +19,10 @@ const DRAG_THRESHOLD := 8.0
 const HOVER_SCALE := 1.08
 const HOVER_RAISE := 0.10
 
+## Se false il passaggio del mouse non ingrandisce né solleva la carta (lo fa chi la dispone,
+## come HandFan); i segnali `hovered` partono comunque.
+var hover_zoom: bool = true
+
 ## Iniettabile (test); di default l'autoload CardCatalog.
 var catalog: Node = null
 var card: Card = null
@@ -346,6 +350,8 @@ func _exit_tree() -> void:
 
 
 func _tween_hover(on: bool) -> void:
+	if not hover_zoom:
+		on = false
 	if _hover_tween != null and _hover_tween.is_valid():
 		_hover_tween.kill()
 	_hover_tween = create_tween().set_parallel(true)

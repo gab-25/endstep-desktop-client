@@ -132,6 +132,7 @@ func _adopt(v: CardView, row: Control, index: int) -> void:
 		else:
 			row.add_child(v)
 	row.move_child(v, mini(index, row.get_child_count() - 1))
+	v.hover_zoom = true
 
 
 func queue_layout() -> void:

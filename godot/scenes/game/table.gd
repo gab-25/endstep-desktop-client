@@ -44,6 +44,9 @@ var _decision: Control
 var _overlay: CanvasLayer
 var _overlay_root: Control
 var _zone_popup: ZoneList
+var _opp_count: Label
+var _stack_scroll: ScrollContainer
+var _clock_text: Dictionary = {} # Label -> [testo, colore] mostrati
 
 
 func _ready() -> void:
@@ -123,6 +126,10 @@ func front_views(seat: int) -> Array[CardView]:
 	return (_areas[_pos(seat)] as PlayerArea).front()
 
 
+func opponent_hand_count_text() -> String:
+	return _opp_count.text
+
+
 func life_text(seat: int) -> String:
 	return (_huds[_pos(seat)]["life"] as Label).text
 
@@ -187,7 +194,8 @@ func _build() -> void:
 	_board = Control.new()
 	_board.name = "Board"
 	_board.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_set_rect(_board, 0.17, 0.09, 0.81, 0.78)
+	# A destra si ferma prima della PhaseStrip (bordo destro 83,5%, larga circa 8%).
+	_set_rect(_board, 0.17, 0.09, 0.745, 0.78)
 	add_child(_board)
 	var top_area := PlayerArea.new()
 	top_area.name = "TopArea"
@@ -221,10 +229,23 @@ func _build() -> void:
 	var opp_hand := HandFan.new()
 	opp_hand.name = "OpponentHand"
 	opp_hand.flipped = true
-	opp_hand.card_height = 0.85
-	opp_hand.overlap = 0.42
-	_set_rect(opp_hand, 0.38, -0.05, 0.62, 0.09)
+	# Dorsi piccoli (circa 38×53 px a 1600×900), quasi del tutto visibili, con il numero accanto.
+	opp_hand.card_height = 0.86
+	opp_hand.overlap = 0.7
+	opp_hand.max_spread_deg = 0.0
+	opp_hand.resized.connect(func() -> void: _place_opp_count.call_deferred())
+	_set_rect(opp_hand, 0.4, 0.0, 0.6, 0.068)
 	add_child(opp_hand)
+	_opp_count = Label.new()
+	_opp_count.name = "OpponentHandCount"
+	_opp_count.add_theme_font_size_override("font_size", 13)
+	_opp_count.add_theme_color_override("font_color", GOLD_LIGHT)
+	_opp_count.add_theme_color_override("font_outline_color", Color.BLACK)
+	_opp_count.add_theme_constant_override("outline_size", 3)
+	_opp_count.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_set_rect(_opp_count, 0.4, 0.0, 0.4, 0.068)
+	_opp_count.offset_right = 60
+	add_child(_opp_count)
 	var my_hand := HandFan.new()
 	my_hand.name = "Hand"
 	my_hand.card_height = 0.74
@@ -246,21 +267,31 @@ func _build() -> void:
 	_phases.z_index = 5
 	add_child(_phases)
 
-	var stack_scroll := ScrollContainer.new()
-	stack_scroll.name = "StackScroll"
-	stack_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	stack_scroll.mouse_filter = Control.MOUSE_FILTER_PASS
-	_set_rect(stack_scroll, 0.85, 0.14, 0.98, 0.50)
-	add_child(stack_scroll)
+	# Colonna destra: la pila (alta quanto il contenuto, al massimo metà colonna) e, subito
+	# sotto, il registro.
+	var right := VBoxContainer.new()
+	right.name = "RightColumn"
+	right.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	right.add_theme_constant_override("separation", 8)
+	_set_rect(right, 0.85, 0.14, 0.98, 0.77)
+	add_child(right)
+	_stack_scroll = ScrollContainer.new()
+	_stack_scroll.name = "StackScroll"
+	_stack_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_stack_scroll.mouse_filter = Control.MOUSE_FILTER_PASS
+	right.add_child(_stack_scroll)
 	_stack = StackPanel.new()
 	_stack.name = "Stack"
 	_stack.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	stack_scroll.add_child(_stack)
+	_stack.minimum_size_changed.connect(_fit_stack)
+	_stack.visibility_changed.connect(_fit_stack)
+	_stack_scroll.add_child(_stack)
+	right.resized.connect(_fit_stack)
 
 	_log = GameLog.new()
 	_log.name = "GameLog"
-	_set_rect(_log, 0.85, 0.52, 0.98, 0.77)
-	add_child(_log)
+	_log.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	right.add_child(_log)
 
 	_preview = CARD_PREVIEW.instantiate()
 	_preview.catalog = catalog
@@ -291,6 +322,20 @@ func _build() -> void:
 	_zone_popup.entry_selected.connect(func(c: Card) -> void: _preview.show_card(c))
 	_zone_popup.closed.connect(func() -> void: _preview.show_card(null))
 	_overlay_root.add_child(_zone_popup)
+
+
+## Il numero sta subito a destra dell'ultimo dorso.
+func _place_opp_count() -> void:
+	var fan: HandFan = _hands["top"]
+	_opp_count.offset_left = fan.content_right() + 6.0
+	_opp_count.offset_right = _opp_count.offset_left + 60.0
+
+
+func _fit_stack() -> void:
+	var col := _stack_scroll.get_parent() as Control
+	var h := _stack.get_combined_minimum_size().y if _stack.visible else 0.0
+	_stack_scroll.custom_minimum_size.y = minf(h, col.size.y * 0.55)
+	_stack_scroll.visible = _stack.visible
 
 
 static func _set_rect(c: Control, l: float, t: float, r: float, b: float) -> void:
@@ -420,7 +465,12 @@ func _apply_state(st: GameState) -> void:
 	_player_count = st.players.size()
 	var local := feed.local_seat if feed != null else -1
 	_bottom = local if local >= 0 and local < st.players.size() else 0
-	_top = 1 - _bottom if st.players.size() > 1 else _bottom
+	# In alto il primo posto diverso da quello locale (il tavolo a più giocatori è a parte).
+	_top = _bottom
+	for i in st.players.size():
+		if i != _bottom:
+			_top = i
+			break
 
 	var top_ids := {}
 	for p in st.players:
@@ -447,6 +497,8 @@ func _apply_state(st: GameState) -> void:
 	(_areas["top"] as PlayerArea).set_cards(fields["top"])
 	(_hands["bottom"] as HandFan).set_cards(hands["bottom"])
 	(_hands["top"] as HandFan).set_cards(hands["top"])
+	_opp_count.text = "×%d" % hands["top"].size() if not hands["top"].is_empty() else ""
+	_place_opp_count()
 	_update_highlights()
 	_update_huds(st)
 	_phases.set_step(st.phase, st.step)
@@ -594,8 +646,14 @@ func _refresh_clocks() -> void:
 		if seat == _clock_running and feed != null and not feed.is_replay:
 			ms = maxi(ms - elapsed, 0)
 		l.visible = true
-		l.text = "· " + format_clock(ms)
-		l.add_theme_color_override("font_color", GOLD_LIGHT if seat == _clock_running else DIM)
+		var text := "· " + format_clock(ms)
+		var col := GOLD_LIGHT if seat == _clock_running else DIM
+		var shown: Array = _clock_text.get(l, [])
+		if shown.size() == 2 and shown[0] == text and shown[1] == col:
+			continue
+		_clock_text[l] = [text, col]
+		l.text = text
+		l.add_theme_color_override("font_color", col)
 
 
 static func format_clock(ms: int) -> String:

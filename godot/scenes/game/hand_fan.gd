@@ -14,6 +14,8 @@ const HOVER_RAISE := 0.38
 var flipped: bool = false
 ## Altezza della carta rispetto all'altezza del controllo.
 var card_height: float = 0.78
+## Apertura massima del ventaglio in gradi (0: carte dritte in fila).
+var max_spread_deg: float = MAX_SPREAD_DEG
 ## Sovrapposizione tra carte vicine (frazione della larghezza visibile per carta).
 var overlap: float = OVERLAP
 
@@ -44,6 +46,7 @@ func set_cards(views: Array) -> void:
 			else:
 				add_child(v)
 		move_child(v, i)
+		v.hover_zoom = false
 		if not v.hovered.is_connected(_on_hovered):
 			v.hovered.connect(_on_hovered.bind(v))
 		i += 1
@@ -69,7 +72,7 @@ func _layout() -> void:
 	# Le carte ruotano attorno a un punto sotto la mano (sopra, se capovolta), come un ventaglio.
 	var radius := ch * ARC_RADIUS
 	var step := rad_to_deg(asin(clampf(spacing / radius, -1.0, 1.0)))
-	step = minf(step, MAX_SPREAD_DEG / maxf(n - 1, 1))
+	step = minf(step, max_spread_deg / maxf(n - 1, 1))
 	var mid := (n - 1) / 2.0
 	var dir := -1.0 if flipped else 1.0
 	var pivot := Vector2(size.x / 2.0, (ch / 2.0 - radius) if flipped else (size.y - ch / 2.0 + radius))
@@ -77,12 +80,26 @@ func _layout() -> void:
 		var v := _views[i]
 		var ang := (i - mid) * step * dir
 		var c := pivot + Vector2(0, -radius * dir).rotated(deg_to_rad(ang))
+		if max_spread_deg <= 0.0:
+			# Fila dritta: stesso passo, nessuna rotazione.
+			c = Vector2(size.x / 2.0 + (i - mid) * spacing, pivot.y - radius * dir)
 		var b := {"pos": c - CardView.DEFAULT_SIZE / 2.0, "rot": ang, "scale": s}
 		_base[v] = b
 		if v == _hovered:
 			_apply_hover(v, false)
 		else:
 			_apply(v, b)
+
+
+## Ascissa (nelle coordinate del controllo) del bordo destro dell'ultima carta, senza rotazioni.
+func content_right() -> float:
+	var r := 0.0
+	for v in _views:
+		if _base.has(v):
+			var b: Dictionary = _base[v]
+			var center: Vector2 = b["pos"] + CardView.DEFAULT_SIZE / 2.0
+			r = maxf(r, center.x + CardView.DEFAULT_SIZE.x * float(b["scale"]) / 2.0)
+	return r
 
 
 func _apply(v: CardView, b: Dictionary) -> void:

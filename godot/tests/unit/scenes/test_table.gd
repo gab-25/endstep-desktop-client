@@ -83,7 +83,9 @@ func _state(bf0: Array, bf1: Array, hand1: Array = [], pending: Variant = null) 
 
 func test_initial_state_zones() -> void:
 	var feed := _replay()
-	_goto(feed, 113) # dopo i mulligan, prima del turno 1
+	# Frame 113: mulligan finiti (Player B tiene 5 carte, Player A 7), turno 1 non ancora
+	# iniziato. È l'ultimo stato in cui l'avversario ha ancora 7 carte coperte in mano.
+	_goto(feed, 113)
 	assert_eq(table.bottom_seat(), 1, "il giocatore locale in basso")
 	assert_eq(table.top_seat(), 0)
 	assert_eq(table.player_count(), 2)
@@ -93,6 +95,7 @@ func test_initial_state_zones() -> void:
 		assert_true(v.card.is_hidden())
 		assert_eq(v._art.texture, cat.back)
 	assert_eq(table.hand_views(1).size(), feed.state.players[1].hand.size())
+	assert_eq(table.opponent_hand_count_text(), "×7")
 	assert_eq(table.life_text(0), "20")
 	assert_eq(table.life_text(1), "20")
 	assert_gt(cat.requested.size(), 0, "nomi delle carte richiesti al catalogo")
@@ -241,3 +244,73 @@ func test_hand_fan_rotation_survives_texture_ready() -> void:
 	assert_ne(rot, 0.0, "la prima carta del ventaglio è inclinata")
 	cat.texture_ready.emit("Forest", "normal")
 	assert_eq(v.rotation_degrees, rot, "l'immagine arrivata non raddrizza la carta")
+
+
+func test_top_seat_with_local_seat_beyond_one() -> void:
+	var feed := FakeFeed.new()
+	add_child_autofree(feed)
+	feed.local_seat = 2
+	table.set_feed(feed)
+	var d := _state([], [])
+	var third: Dictionary = (d["players"][1] as Dictionary).duplicate(true)
+	third["id"] = "2"
+	third["name"] = "Terzo"
+	d["players"].append(third)
+	feed.push(d)
+	assert_eq(table.bottom_seat(), 2)
+	assert_eq(table.top_seat(), 0, "in alto il primo posto diverso da quello locale")
+
+
+func test_hand_cards_have_no_inner_hover_zoom() -> void:
+	var feed := FakeFeed.new()
+	add_child_autofree(feed)
+	feed.local_seat = 1
+	table.set_feed(feed)
+	feed.push(_state([], [_card(2, "Elvish Mystic")], [_card(8, "Duress")]))
+	var hv := table.view_for(8)
+	assert_false(hv.hover_zoom, "nella mano ingrandisce solo HandFan")
+	assert_true(table.view_for(2).hover_zoom, "sul campo resta l'hover di CardView")
+	hv._on_mouse_entered()
+	await wait_frames(20)
+	assert_eq(hv._visual.scale, Vector2.ONE)
+	assert_almost_eq(hv.scale.x, (table._hands["bottom"] as HandFan)._base[hv]["scale"] * HandFan.HOVER_SCALE, 0.001)
+
+
+## I test di geometria vogliono un tavolo 1600×900 (il viewport headless è minuscolo).
+func _sized() -> void:
+	table.set_anchors_preset(Control.PRESET_TOP_LEFT)
+	table.size = Vector2(1600, 900)
+
+
+func test_phases_do_not_cover_board() -> void:
+	_sized()
+	await wait_frames(2)
+	var board := table._board.get_global_rect()
+	var phases := table.phase_strip().get_global_rect()
+	assert_gt(phases.size.x, 0.0)
+	assert_lte(board.end.x, phases.position.x, "le fasi stanno a destra del campo")
+
+
+func test_log_toggle_sits_under_stack() -> void:
+	_sized()
+	var feed := _replay()
+	_goto(feed, 840)
+	await wait_frames(2)
+	var stack_rect := table.stack_panel().get_global_rect()
+	var log_rect := table.game_log().get_global_rect()
+	assert_gt(log_rect.position.y, stack_rect.end.y - 1.0)
+	assert_lt(log_rect.position.y - stack_rect.end.y, 20.0, "il registro è subito sotto la pila")
+
+
+func test_opponent_backs_are_small_and_spread() -> void:
+	_sized()
+	var feed := _replay()
+	_goto(feed, 113)
+	await wait_frames(2)
+	var backs := table.hand_views(0)
+	assert_eq(backs.size(), 7)
+	var w := CardView.DEFAULT_SIZE.x * backs[0].scale.x
+	assert_almost_eq(w, 38.0, 4.0, "dorsi larghi circa 38 px")
+	for i in range(1, backs.size()):
+		assert_gt(backs[i].position.x - backs[i - 1].position.x, w * 0.5, "dorsi in gran parte visibili")
+		assert_eq(backs[i].rotation_degrees, 0.0)
