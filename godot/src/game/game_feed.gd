@@ -17,6 +17,9 @@ var prompt: PendingAction = null
 var local_seat: int = -1
 var can_act: bool = false
 var is_replay: bool = false
+## Vuota per la fine normale del match, altrimenti il testo dell'errore. Impostata prima di
+## connection_changed("ended").
+var end_reason: String = ""
 
 
 ## Invia un'azione (senza involucro). false se non è stata inviata.
