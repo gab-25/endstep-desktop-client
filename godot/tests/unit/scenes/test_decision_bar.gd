@@ -1,0 +1,145 @@
+extends GutTest
+## DecisionBar: decisioni proprie della barra (YES_NO, numeri, scelte, nome carta, modalità).
+## Le richieste ricalcano quelle della mappa API ("Azioni di gioco e decisioni").
+
+const BarScene := preload("res://scenes/game/decision_bar.tscn")
+
+var bar: DecisionBar
+var sent: Array = []
+
+
+func before_each() -> void:
+	sent = []
+	bar = BarScene.instantiate()
+	bar.send = func(a: Dictionary) -> bool:
+		sent.append(a)
+		return true
+	add_child_autofree(bar)
+
+
+func _p(d: Dictionary) -> PendingAction:
+	return PendingAction.from_dict(d)
+
+
+func test_yes_no_with_options_sends_original_value() -> void:
+	var ok := bar.show_prompt(_p({"type": "YES_NO", "message": "Play or draw?",
+		"stringOptions": ["Play first", "Draw first"], "promptVersion": 3}))
+	assert_true(ok)
+	assert_eq(bar.message_text(), "Play or draw?")
+	assert_not_null(bar.button("Gioca per primo"))
+	assert_null(bar.button("Play first"))
+	bar.button("Pesca per primo").pressed.emit()
+	assert_eq(sent, [{"type": "YES", "stringValue": "Draw first"}])
+
+
+func test_yes_no_plain() -> void:
+	bar.show_prompt(_p({"type": "YES_NO", "message": "Pay {2}?", "sourceCardName": "Mana Leak"}))
+	assert_eq(bar.sub_text(), "Mana Leak")
+	bar.button("No").pressed.emit()
+	bar.button("Sì").pressed.emit()
+	assert_eq(sent, [{"type": "NO"}, {"type": "YES"}])
+
+
+func test_number_bounds() -> void:
+	bar.show_prompt(_p({"type": "CHOOSE_NUMBER", "message": "Choose X", "min": 0, "max": 2}))
+	assert_eq(bar.number_value(), 0)
+	bar.step_number(-1)
+	assert_eq(bar.number_value(), 0)
+	bar.step_number(1)
+	bar.step_number(1)
+	bar.step_number(1)
+	assert_eq(bar.number_value(), 2)
+	bar.button("CONFERMA").pressed.emit()
+	assert_eq(sent, [{"type": "CHOOSE_NUMBER", "numberValue": 2}])
+
+
+func test_ability_sends_mode_index() -> void:
+	bar.show_prompt(_p({"type": "CHOOSE_ABILITY", "message": "Choose ability",
+		"modeOptions": [{"index": 4, "description": "Draw a card"}, {"index": 7, "description": "Gain 2 life"}]}))
+	bar.button("Gain 2 life").pressed.emit()
+	assert_eq(sent, [{"type": "CHOOSE_ABILITY", "numberValue": 7}])
+
+
+func test_string_choices() -> void:
+	bar.show_prompt(_p({"type": "CHOOSE_TYPE", "message": "Choose a type", "stringOptions": ["Creature", "Land", "Elf"]}))
+	assert_not_null(bar.button("Creatura"))
+	bar.button("Creatura").pressed.emit()
+	bar.show_prompt(_p({"type": "CHOOSE_COLOR", "message": "Color", "stringOptions": ["White", "Blue"]}))
+	bar.button("Blue").pressed.emit()
+	bar.show_prompt(_p({"type": "CHOOSE_MANA", "message": "Mana", "stringOptions": ["{G}"]}))
+	bar.button("{G}").pressed.emit()
+	assert_eq(sent, [
+		{"type": "CHOOSE_TYPE", "stringValue": "Creature"},
+		{"type": "CHOOSE_COLOR", "stringValue": "Blue"},
+		{"type": "CHOOSE_MANA", "stringValue": "{G}"}])
+
+
+func test_pile_sends_id_shows_label() -> void:
+	bar.show_prompt(_p({"type": "CHOOSE_PILE", "message": "Choose a pile",
+		"piles": [{"id": "p1", "label": "Pila 1"}, {"id": "p2", "label": "Pila 2"}]}))
+	bar.button("Pila 2").pressed.emit()
+	assert_eq(sent, [{"type": "CHOOSE_PILE", "stringValue": "p2"}])
+
+
+func test_card_name_with_options_uses_buttons() -> void:
+	bar.show_prompt(_p({"type": "CHOOSE_CARD_NAME", "message": "Name", "stringOptions": ["Island", "Swamp"]}))
+	bar.button("Swamp").pressed.emit()
+	assert_eq(sent, [{"type": "CHOOSE_CARD_NAME", "stringValue": "Swamp"}])
+
+
+func test_card_name_autocomplete() -> void:
+	var srv := FakeHttpServer.new()
+	add_child_autofree(srv)
+	srv.start()
+	srv.set_route("/api/cards/autocomplete", 200, '{"data":["Bolt Bend","Lightning Bolt"]}',
+		["Content-Type: application/json"])
+	var api := ApiClient.new()
+	api.base_url = srv.url()
+	add_child_autofree(api)
+	bar.api = api
+	bar.show_prompt(_p({"type": "CHOOSE_CARD_NAME", "message": "Name a card"}))
+	assert_true(bar.button("CONFERMA").disabled)
+	# Digitazione veloce: una sola richiesta dopo il debounce.
+	bar.type_name("b")
+	bar.type_name("bo")
+	bar.type_name("bol")
+	assert_eq(srv.requests.size(), 0, "niente richieste prima del debounce")
+	await wait_until(func(): return bar.suggestions().size() > 0, 3.0)
+	assert_eq(bar.suggestions(), ["Bolt Bend", "Lightning Bolt"])
+	assert_eq(srv.requests.size(), 1)
+	assert_eq(srv.requests[0]["path"], "/api/cards/autocomplete?q=bol")
+	bar.pick_suggestion(1)
+	assert_false(bar.button("CONFERMA").disabled)
+	bar.button("CONFERMA").pressed.emit()
+	assert_eq(sent, [{"type": "CHOOSE_CARD_NAME", "stringValue": "Lightning Bolt"}])
+
+
+func _mode_prompt(mn: int, mx: int, cancellable: bool) -> PendingAction:
+	return _p({"type": "CHOOSE_MODE", "message": "Choose two", "min": mn, "max": mx, "cancellable": cancellable,
+		"modeOptions": [{"index": 0, "description": "Mode A"}, {"index": 1, "description": "Mode B"},
+			{"index": 2, "description": "Mode C"}]})
+
+
+func test_mode_min_max() -> void:
+	bar.show_prompt(_mode_prompt(1, 2, false))
+	assert_true(bar.button("CONFERMA").disabled, "sotto il minimo")
+	bar.button("Mode A").set_pressed(true)
+	assert_false(bar.button("CONFERMA").disabled)
+	bar.button("Mode C").set_pressed(true)
+	bar.button("Mode B").set_pressed(true) # oltre il massimo: ignorato
+	assert_eq(bar.selected_modes(), [0, 2])
+	assert_false(bar.button("Mode B").button_pressed)
+	assert_null(bar.button("Annulla"))
+	bar.button("CONFERMA").pressed.emit()
+	assert_eq(sent, [{"type": "CHOOSE_MODE", "orderedCards": [0, 2]}])
+
+
+func test_mode_cancel() -> void:
+	bar.show_prompt(_mode_prompt(2, 2, true))
+	bar.button("Annulla").pressed.emit()
+	assert_eq(sent, [{"type": "CHOOSE_MODE", "cancel": true}])
+
+
+func test_unknown_type_returns_false() -> void:
+	assert_false(bar.show_prompt(_p({"type": "ARRANGE_CARDS", "message": "x"})))
+	assert_false(bar.show_prompt(null))

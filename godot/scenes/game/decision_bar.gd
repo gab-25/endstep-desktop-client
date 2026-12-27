@@ -13,9 +13,21 @@ const INK := Color("#f3e9d6")
 const DIM := Color("#a99a82")
 const RED := Color("#ff6a5a")
 const MAX_TEXT_WIDTH := 430.0
-## Tipi di richiesta gestiti da show_prompt. TODO(Task 13): YES_NO, CHOOSE_NUMBER, CHOOSE_ABILITY,
-## CHOOSE_TYPE, CHOOSE_COLOR, CHOOSE_MANA, CHOOSE_PILE, CHOOSE_CARD_NAME, CHOOSE_MODE.
-const BAR_TYPES: Array[String] = []
+## Tipi di richiesta gestiti da show_prompt.
+const BAR_TYPES: Array[String] = ["YES_NO", "CHOOSE_NUMBER", "CHOOSE_ABILITY", "CHOOSE_TYPE",
+	"CHOOSE_COLOR", "CHOOSE_MANA", "CHOOSE_PILE", "CHOOSE_CARD_NAME", "CHOOSE_MODE"]
+## Etichette note tradotte; l'azione inviata usa sempre il valore originale.
+const LABELS := {"Play first": "Gioca per primo", "Draw first": "Pesca per primo",
+	"Creature": "Creatura", "Land": "Terra"}
+const DEBOUNCE_SECS := 0.25
+const MAX_SUGGESTIONS := 6
+const AUTOCOMPLETE_PATH := "/api/cards/autocomplete?q="
+
+## Come si invia un'azione: `func(action: Dictionary) -> bool` (il DecisionController passa il suo
+## `_send`, che applica la guardia di invio singolo).
+var send: Callable = Callable()
+## Client per l'autocompletamento del nome carta; se null si usa `Session.api`.
+var api: ApiClient = null
 
 var _box: VBoxContainer
 var _panel: PanelContainer
@@ -26,6 +38,23 @@ var _row: HBoxContainer
 var _specs: Array = [] # [{label, primary, action, disabled}]
 var _btns: Array[Button] = [] # stesso ordine di _specs
 var _enabled := true
+var _content: VBoxContainer
+var _opt_btns: Array[Button] = []
+var _prompt: PendingAction = null
+var _num := 0
+var _num_lo := 0
+var _num_hi := 0
+var _num_label: Label
+var _num_minus: Button
+var _num_plus: Button
+var _modes: Array = [] # [{index, description}]
+var _mode_sel: Array = [] # indici scelti, nell'ordine di scelta
+var _name_edit: LineEdit
+var _sugg_box: VBoxContainer
+var _sugg: Array[String] = []
+var _timer: Timer
+var _ac_busy := false
+var _ac_gen := 0
 
 
 func _init() -> void:
@@ -67,6 +96,11 @@ func _init() -> void:
 	_note = _label(12, RED)
 	_note.name = "Note"
 	col.add_child(_note)
+	_content = VBoxContainer.new()
+	_content.name = "Content"
+	_content.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_content.add_theme_constant_override("separation", 6)
+	col.add_child(_content)
 
 	_row = HBoxContainer.new()
 	_row.name = "Buttons"
@@ -147,13 +181,365 @@ func set_enabled(on: bool) -> void:
 	for i in _btns.size():
 		var spec: Dictionary = _specs[i] if i < _specs.size() else {}
 		_btns[i].disabled = spec.get("disabled", false) or not on
+	for b in _opt_btns:
+		if is_instance_valid(b):
+			b.disabled = not on
+	if _name_edit != null and is_instance_valid(_name_edit):
+		_name_edit.editable = on
+	_refresh_stepper()
 
 
-## false se il tipo non è della barra. TODO(Task 13): gestire i tipi di BAR_TYPES.
+## false se il tipo non è della barra (o la richiesta non ha opzioni utilizzabili).
 func show_prompt(prompt: PendingAction) -> bool:
 	if prompt == null or not accepts(prompt):
 		return false
-	return false
+	_reset_content()
+	_prompt = prompt
+	var sub := str(prompt.raw.get("sourceCardName", "")) if prompt.raw.get("sourceCardName") != null else ""
+	show_message(prompt.message, sub)
+	match prompt.type:
+		"YES_NO":
+			_build_yes_no(prompt)
+		"CHOOSE_NUMBER":
+			_build_number(prompt)
+		"CHOOSE_ABILITY":
+			_build_ability(prompt)
+		"CHOOSE_PILE":
+			_build_pile(prompt)
+		"CHOOSE_MODE":
+			_build_mode(prompt)
+		"CHOOSE_CARD_NAME":
+			if prompt.string_options.is_empty():
+				_build_card_name()
+			else:
+				_build_choices(prompt.type, prompt.string_options)
+		_: # CHOOSE_TYPE, CHOOSE_COLOR, CHOOSE_MANA
+			_build_choices(prompt.type, prompt.string_options)
+	set_enabled(true)
+	return true
+
+
+func _do(action: Dictionary) -> void:
+	if send.is_valid():
+		send.call(action)
+
+
+static func label_for(value: String) -> String:
+	return LABELS.get(value, value)
+
+
+func _build_yes_no(p: PendingAction) -> void:
+	var specs: Array = []
+	if p.string_options.is_empty():
+		specs = [
+			{"label": "No", "primary": false, "action": func() -> void: _do(GameActions.no())},
+			{"label": "Sì", "primary": true, "action": func() -> void: _do(GameActions.yes())},
+		]
+	else:
+		for i in p.string_options.size():
+			var v := str(p.string_options[i])
+			specs.append({"label": label_for(v), "primary": i == 0,
+				"action": func() -> void: _do(GameActions.yes(v))})
+	set_buttons(specs)
+
+
+func _build_choices(type: String, options: Array) -> void:
+	var flow := HFlowContainer.new()
+	flow.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	flow.custom_minimum_size.x = MAX_TEXT_WIDTH
+	flow.add_theme_constant_override("h_separation", 6)
+	flow.add_theme_constant_override("v_separation", 6)
+	_content.add_child(flow)
+	for o in options:
+		var v := str(o)
+		var b := _option_button(label_for(v), false, true)
+		b.pressed.connect(func() -> void: _do(GameActions.string_choice(type, v)))
+		flow.add_child(b)
+		_opt_btns.append(b)
+	set_buttons([])
+
+
+func _build_pile(p: PendingAction) -> void:
+	var piles: Array = p.raw["piles"] if p.raw.get("piles") is Array else []
+	var flow := HFlowContainer.new()
+	flow.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	flow.custom_minimum_size.x = MAX_TEXT_WIDTH
+	flow.add_theme_constant_override("h_separation", 6)
+	flow.add_theme_constant_override("v_separation", 6)
+	_content.add_child(flow)
+	var entries: Array = []
+	for pile in piles:
+		if pile is Dictionary and pile.get("id") != null:
+			entries.append([str(pile["id"]), str(pile.get("label", pile["id"]))])
+	if entries.is_empty():
+		for o in p.string_options:
+			entries.append([str(o), str(o)])
+	for e in entries:
+		var id: String = e[0]
+		var b := _option_button(e[1], false, true)
+		b.pressed.connect(func() -> void: _do(GameActions.string_choice("CHOOSE_PILE", id)))
+		flow.add_child(b)
+		_opt_btns.append(b)
+	set_buttons([])
+
+
+func _build_ability(p: PendingAction) -> void:
+	var opts: Array = p.raw["modeOptions"] if p.raw.get("modeOptions") is Array else []
+	for o in opts:
+		if not (o is Dictionary):
+			continue
+		var idx := Card.to_int(o.get("index"))
+		var b := _option_button(str(o.get("description", "")), false, false)
+		b.pressed.connect(func() -> void: _do(GameActions.number("CHOOSE_ABILITY", idx)))
+		_content.add_child(b)
+		_opt_btns.append(b)
+	set_buttons([])
+
+
+func _build_number(p: PendingAction) -> void:
+	_num_lo = p.min_count
+	_num_hi = maxi(p.max_count, p.min_count)
+	_num = _num_lo
+	var row := HBoxContainer.new()
+	row.name = "Stepper"
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_theme_constant_override("separation", 8)
+	_num_minus = _round_button("−")
+	_num_minus.pressed.connect(step_number.bind(-1))
+	row.add_child(_num_minus)
+	_num_label = _label(21, GOLD_LIGHT)
+	_num_label.add_theme_font_override("font", CINZEL)
+	_num_label.custom_minimum_size.x = 38
+	_num_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	row.add_child(_num_label)
+	_num_plus = _round_button("+")
+	_num_plus.pressed.connect(step_number.bind(1))
+	row.add_child(_num_plus)
+	_content.add_child(row)
+	_refresh_stepper()
+	set_buttons([{"label": "CONFERMA", "primary": true,
+		"action": func() -> void: _do(GameActions.number("CHOOSE_NUMBER", _num))}])
+
+
+func step_number(delta: int) -> void:
+	if _num_label == null or not _enabled:
+		return
+	_num = clampi(_num + delta, _num_lo, _num_hi)
+	_refresh_stepper()
+
+
+func number_value() -> int:
+	return _num
+
+
+func _refresh_stepper() -> void:
+	if _num_label == null or not is_instance_valid(_num_label):
+		return
+	_num_label.text = str(_num)
+	_num_minus.disabled = not _enabled or _num <= _num_lo
+	_num_plus.disabled = not _enabled or _num >= _num_hi
+
+
+func _build_mode(p: PendingAction) -> void:
+	_modes = []
+	var opts: Array = p.raw["modeOptions"] if p.raw.get("modeOptions") is Array else []
+	for o in opts:
+		if o is Dictionary:
+			_modes.append({"index": Card.to_int(o.get("index")), "description": str(o.get("description", ""))})
+	_mode_sel = []
+	for m in _modes:
+		var idx: int = m["index"]
+		var b := _option_button(m["description"], true, false)
+		b.toggled.connect(_on_mode_toggled.bind(idx, b))
+		_content.add_child(b)
+		_opt_btns.append(b)
+	_refresh_mode_buttons()
+
+
+func _mode_max() -> int:
+	if _prompt == null:
+		return 0
+	return _prompt.max_count if _prompt.max_count > 0 else _modes.size()
+
+
+func _on_mode_toggled(on: bool, idx: int, b: Button) -> void:
+	if on:
+		if _mode_sel.size() >= _mode_max():
+			if _mode_max() == 1:
+				_mode_sel.clear()
+				for ob in _opt_btns:
+					if ob != b:
+						ob.set_pressed_no_signal(false)
+			else:
+				b.set_pressed_no_signal(false)
+				return
+		_mode_sel.append(idx)
+	else:
+		_mode_sel.erase(idx)
+	_refresh_mode_buttons()
+
+
+func selected_modes() -> Array:
+	return _mode_sel.duplicate()
+
+
+func _refresh_mode_buttons() -> void:
+	var ok := _mode_sel.size() >= _prompt.min_count and _mode_sel.size() <= _mode_max()
+	var specs: Array = []
+	if _prompt.raw.get("cancellable") == true:
+		specs.append({"label": "Annulla", "primary": false,
+			"action": func() -> void: _do(GameActions.cancel_modes())})
+	specs.append({"label": "CONFERMA", "primary": true, "disabled": not ok,
+		"action": func() -> void: _do(GameActions.choose_modes(_mode_sel.duplicate()))})
+	set_buttons(specs)
+
+
+# --- nome di carta con autocompletamento ----------------------------------------------------------
+
+func _build_card_name() -> void:
+	_name_edit = LineEdit.new()
+	_name_edit.name = "CardName"
+	_name_edit.placeholder_text = "Nome della carta"
+	_name_edit.custom_minimum_size.x = 280
+	_name_edit.add_theme_font_size_override("font_size", 14)
+	_name_edit.text_changed.connect(_on_name_typed)
+	_name_edit.text_submitted.connect(func(_t: String) -> void: _confirm_name())
+	_content.add_child(_name_edit)
+	_sugg_box = VBoxContainer.new()
+	_sugg_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_sugg_box.add_theme_constant_override("separation", 3)
+	_content.add_child(_sugg_box)
+	_timer = Timer.new()
+	_timer.one_shot = true
+	_timer.wait_time = DEBOUNCE_SECS
+	_timer.timeout.connect(_fetch_suggestions)
+	add_child(_timer)
+	_refresh_name_button()
+	if is_inside_tree():
+		_name_edit.grab_focus.call_deferred()
+
+
+func _refresh_name_button() -> void:
+	set_buttons([{"label": "CONFERMA", "primary": true, "disabled": _name_edit.text.strip_edges() == "",
+		"action": _confirm_name}])
+
+
+func _confirm_name() -> void:
+	if _name_edit == null or not _enabled:
+		return
+	var t := _name_edit.text.strip_edges()
+	if t != "":
+		_do(GameActions.string_choice("CHOOSE_CARD_NAME", t))
+
+
+## Come se l'utente avesse digitato (per i test).
+func type_name(t: String) -> void:
+	if _name_edit == null:
+		return
+	_name_edit.text = t
+	_on_name_typed(t)
+
+
+func suggestions() -> Array[String]:
+	return _sugg
+
+
+func pick_suggestion(i: int) -> void:
+	if _name_edit == null or i < 0 or i >= _sugg.size():
+		return
+	_name_edit.text = _sugg[i]
+	_name_edit.caret_column = _sugg[i].length()
+	_clear_suggestions()
+	_refresh_name_button()
+	set_enabled(_enabled)
+
+
+func _on_name_typed(_t: String) -> void:
+	_refresh_name_button()
+	set_enabled(_enabled)
+	if _timer != null:
+		_timer.start()
+
+
+func _api() -> ApiClient:
+	if api != null:
+		return api
+	var s := get_node_or_null("/root/Session")
+	return s.api if s != null else null
+
+
+func _fetch_suggestions() -> void:
+	if _name_edit == null:
+		return
+	if _ac_busy:
+		return # al termine, se il testo è cambiato, si riparte dal debounce
+	var q := _name_edit.text.strip_edges()
+	if q == "":
+		_clear_suggestions()
+		return
+	var client := _api()
+	if client == null:
+		return
+	_ac_busy = true
+	var gen := _ac_gen
+	var res: ApiResult = await client.request(HTTPClient.METHOD_GET, AUTOCOMPLETE_PATH + q.uri_encode())
+	if not is_instance_valid(self):
+		return
+	_ac_busy = false
+	if gen != _ac_gen or _name_edit == null:
+		return
+	if _name_edit.text.strip_edges() != q:
+		_timer.start()
+		return
+	var names: Array[String] = []
+	if res != null and res.ok and res.data is Dictionary and res.data.get("data") is Array:
+		for n in res.data["data"]:
+			if n is String and names.size() < MAX_SUGGESTIONS:
+				names.append(n)
+	_show_suggestions(names)
+
+
+func _show_suggestions(names: Array[String]) -> void:
+	_clear_suggestions()
+	_sugg = names
+	for i in names.size():
+		var b := _option_button(names[i], false, true)
+		b.pressed.connect(pick_suggestion.bind(i))
+		b.disabled = not _enabled
+		_sugg_box.add_child(b)
+		_opt_btns.append(b)
+
+
+func _clear_suggestions() -> void:
+	_sugg = []
+	if _sugg_box == null:
+		return
+	for c in _sugg_box.get_children():
+		_opt_btns.erase(c)
+		c.visible = false
+		c.queue_free()
+
+
+# --- pulizia ------------------------------------------------------------------------------------
+
+func _reset_content() -> void:
+	_ac_gen += 1
+	for c in _content.get_children():
+		c.visible = false
+		c.queue_free()
+	if _timer != null:
+		_timer.queue_free()
+		_timer = null
+	_opt_btns.clear()
+	_name_edit = null
+	_sugg_box = null
+	_sugg = []
+	_num_label = null
+	_num_minus = null
+	_num_plus = null
+	_modes = []
+	_mode_sel = []
+	_prompt = null
 
 
 func accepts(prompt: PendingAction) -> bool:
@@ -161,6 +547,7 @@ func accepts(prompt: PendingAction) -> bool:
 
 
 func clear() -> void:
+	_reset_content()
 	set_buttons([])
 	show_message("", "")
 	visible = false
@@ -170,6 +557,9 @@ func clear() -> void:
 
 func button(label: String) -> Button:
 	for b in _btns:
+		if b.text == label:
+			return b
+	for b in _opt_btns:
 		if b.text == label:
 			return b
 	return null
@@ -268,4 +658,59 @@ func _make_button(text: String, primary: bool) -> Button:
 				sb.draw_center = false
 				sb.set_border_width_all(0)
 			b.add_theme_stylebox_override(st, sb)
+	return b
+
+
+## Voce di un elenco o chip di una scelta (mockup `.opt` e `.chip`): bordo oro quando è scelta.
+func _option_button(text: String, toggle: bool, chip: bool) -> Button:
+	var b := Button.new()
+	b.text = text
+	b.toggle_mode = toggle
+	b.focus_mode = Control.FOCUS_NONE
+	b.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	b.add_theme_font_size_override("font_size", 13)
+	b.add_theme_color_override("font_color", INK)
+	b.add_theme_color_override("font_hover_color", GOLD_LIGHT)
+	b.add_theme_color_override("font_pressed_color", GOLD_LIGHT)
+	b.add_theme_color_override("font_hover_pressed_color", GOLD_LIGHT)
+	if not chip:
+		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		b.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		b.custom_minimum_size.x = MAX_TEXT_WIDTH
+	for st in ["normal", "hover", "pressed", "hover_pressed", "disabled", "focus"]:
+		var sb := StyleBoxFlat.new()
+		var on: bool = st == "pressed" or st == "hover_pressed"
+		sb.bg_color = Color(GOLD, 0.16) if on else Color(1, 1, 1, 0.12 if st == "hover" else 0.05)
+		sb.border_color = GOLD if (on or st == "hover") else Color(1, 1, 1, 0.16)
+		sb.set_border_width_all(1)
+		sb.set_corner_radius_all(999 if chip else 10)
+		sb.content_margin_left = 14
+		sb.content_margin_right = 14
+		sb.content_margin_top = 5 if chip else 8
+		sb.content_margin_bottom = 5 if chip else 8
+		if st == "focus":
+			sb.draw_center = false
+			sb.set_border_width_all(0)
+		b.add_theme_stylebox_override(st, sb)
+	return b
+
+
+func _round_button(text: String) -> Button:
+	var b := Button.new()
+	b.text = text
+	b.focus_mode = Control.FOCUS_NONE
+	b.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	b.custom_minimum_size = Vector2(30, 30)
+	b.add_theme_font_size_override("font_size", 16)
+	b.add_theme_color_override("font_color", GOLD_LIGHT)
+	for st in ["normal", "hover", "pressed", "disabled", "focus"]:
+		var sb := StyleBoxFlat.new()
+		sb.bg_color = Color(GOLD, 0.18) if st == "hover" else Color(0, 0, 0, 0.0)
+		sb.border_color = Color(GOLD, 0.3) if st == "disabled" else GOLD
+		sb.set_border_width_all(1)
+		sb.set_corner_radius_all(15)
+		if st == "focus":
+			sb.draw_center = false
+			sb.set_border_width_all(0)
+		b.add_theme_stylebox_override(st, sb)
 	return b

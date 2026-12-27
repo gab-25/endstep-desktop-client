@@ -1,5 +1,5 @@
 extends SceneTree
-## Uso: bash scripts/godot.sh -s tools/decision_snapshot.gd -- [--kind=blockers|attackers|targets|priority] [--wait=ms]
+## Uso: bash scripts/godot.sh -s tools/decision_snapshot.gd -- [--kind=blockers|attackers|targets|priority|yesno|number|ability|type|mode|name] [--wait=ms]
 ## Tavolo con uno stato sintetico e una decisione sul tavolo (come il mockup "Sul tavolo:
 ## bloccanti" di `mockup-decisioni-9c34.html`), guidata dal DecisionController. Salva
 ## user://screenshots/decision_<kind>.png. Serve un display, non --headless.
@@ -59,6 +59,28 @@ static func _state(kind: String) -> Dictionary:
 				"message": "Choose target artifact or enchantment an opponent controls.",
 				"cardOptions": [{"id": 44, "name": "Baleful Strix", "zone": "Battlefield"}],
 				"min": 1, "max": 1, "sourceCardName": "Masked Vandal", "promptVersion": 373}
+		"yesno":
+			pending = {"type": "YES_NO", "message": "Play first or draw first?",
+				"stringOptions": ["Play first", "Draw first"], "promptVersion": 5}
+		"number":
+			pending = {"type": "CHOOSE_NUMBER", "message": "Choose a number", "sourceCardName": "Fireball",
+				"min": 0, "max": 7, "promptVersion": 6}
+		"ability":
+			pending = {"type": "CHOOSE_ABILITY", "message": "Choose an ability", "sourceCardName": "Cryptic Coat",
+				"modeOptions": [{"index": 0, "description": "{1}: Draw a card"},
+					{"index": 1, "description": "{2}{U}: Return Cryptic Coat to its owner's hand"}], "promptVersion": 7}
+		"type":
+			pending = {"type": "CHOOSE_TYPE", "message": "Choose a creature type", "sourceCardName": "Cavern of Souls",
+				"stringOptions": ["Creature", "Land", "Elf", "Goblin", "Human"], "promptVersion": 8}
+		"mode":
+			pending = {"type": "CHOOSE_MODE", "message": "Choose two", "sourceCardName": "Cryptic Command",
+				"min": 2, "max": 2, "cancellable": true, "modeOptions": [
+					{"index": 0, "description": "Counter target spell"}, {"index": 1, "description": "Return target permanent to its owner's hand"},
+					{"index": 2, "description": "Tap all creatures your opponents control"}, {"index": 3, "description": "Draw a card"}],
+				"promptVersion": 9}
+		"name":
+			pending = {"type": "CHOOSE_CARD_NAME", "message": "Choose a card name", "sourceCardName": "Pithing Needle",
+				"promptVersion": 10}
 		_:
 			pending = {"type": "PRIORITY", "message": "Choose a spell or ability to play, or pass priority",
 				"cardOptions": [{"id": 60, "name": "Elvish Visionary", "zone": "Hand"},
@@ -109,6 +131,15 @@ func _init() -> void:
 		"attackers":
 			table.card_clicked.emit(10, MOUSE_BUTTON_LEFT)
 			table.card_clicked.emit(11, MOUSE_BUTTON_LEFT)
+		"number":
+			for i in 4:
+				ctl.decision_bar().step_number(1)
+		"mode":
+			ctl.decision_bar().button("Counter target spell").set_pressed(true)
+			ctl.decision_bar().button("Draw a card").set_pressed(true)
+		"name":
+			ctl.decision_bar().type_name("Lightning B")
+			ctl.decision_bar()._show_suggestions(["Lightning Bolt", "Lightning Helix", "Lightning Greaves"])
 	var deadline := Time.get_ticks_msec() + wait_ms
 	while Time.get_ticks_msec() < deadline:
 		await process_frame

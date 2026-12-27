@@ -104,6 +104,7 @@ func bind(f: GameFeed, t: Table) -> void:
 		table.card_drag_started.connect(_on_drag_started)
 		table.player_clicked.connect(_on_player_clicked)
 		_bar = DECISION_BAR.instantiate()
+		_bar.send = _send
 		table.decision_anchor().add_child(_bar)
 		_menu = AbilityMenu.new()
 		_menu.chosen.connect(_on_ability_chosen)

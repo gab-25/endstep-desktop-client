@@ -372,7 +372,7 @@ func _build() -> void:
 	_decision = Control.new()
 	_decision.name = "DecisionAnchor"
 	_decision.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_set_rect(_decision, 0.70, 0.80, 0.98, 0.96)
+	_set_rect(_decision, 0.70, 0.64, 0.98, 0.96)
 	add_child(_decision)
 
 	_overlay = CanvasLayer.new()

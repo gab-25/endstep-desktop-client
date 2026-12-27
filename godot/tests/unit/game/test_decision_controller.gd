@@ -408,7 +408,24 @@ func test_family_routing() -> void:
 	feed.push(_targets_state())
 	assert_eq(ctl.family(feed.prompt), "board")
 	var yn := PendingAction.from_dict({"type": "YES_NO", "message": "?", "promptVersion": 1})
-	assert_eq(ctl.family(yn), "overlay", "la barra (Task 13) non gestisce ancora YES_NO")
+	assert_eq(ctl.family(yn), "bar")
+	var arr := PendingAction.from_dict({"type": "ARRANGE_CARDS", "message": "?", "promptVersion": 1})
+	assert_eq(ctl.family(arr), "overlay")
+
+
+func test_bar_prompt_single_send_and_reject() -> void:
+	feed.push(_state([], [], [], {"type": "YES_NO", "message": "Play or draw?",
+		"stringOptions": ["Play first", "Draw first"], "promptVersion": 9}))
+	var b := _bar().button("Gioca per primo")
+	assert_not_null(b)
+	b.pressed.emit()
+	assert_eq(feed.sent, [{"type": "YES", "stringValue": "Play first"}])
+	assert_true(b.disabled)
+	_bar().button("Pesca per primo").pressed.emit()
+	assert_eq(feed.sent.size(), 1, "un solo invio")
+	feed.reject("Non consentito")
+	assert_false(b.disabled)
+	assert_string_contains(_bar().note_text(), "Non consentito")
 
 
 func test_rejected_reenables() -> void:
