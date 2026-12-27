@@ -115,6 +115,7 @@ func _build_form() -> Control:
 
 	var title := Label.new()
 	title.text = "Accedi"
+	title.theme_type_variation = &"TitleLabel"
 	title.add_theme_font_size_override("font_size", 30)
 	box.add_child(title)
 

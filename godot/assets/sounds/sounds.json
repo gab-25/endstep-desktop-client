@@ -1,0 +1,21 @@
+{
+  "draw": "card-slide-1.ogg",
+  "land": "card-place-1.ogg",
+  "cast": "card-place-3.ogg",
+  "resolve": "confirmation_001.ogg",
+  "attack": "card-shove-1.ogg",
+  "block": "chips-collide-1.ogg",
+  "damage": "chips-collide-3.ogg",
+  "life_loss": "error_004.ogg",
+  "life_gain": "confirmation_003.ogg",
+  "counter": "glitch_002.ogg",
+  "shuffle": "card-shuffle.ogg",
+  "reveal": "card-fan-1.ogg",
+  "tap": "card-slide-5.ogg",
+  "turn_start": "bong_001.ogg",
+  "your_priority": "pluck_002.ogg",
+  "win": "confirmation_004.ogg",
+  "lose": "error_008.ogg",
+  "click": "click_003.ogg",
+  "hover": "tick_002.ogg"
+}

@@ -1,0 +1,14 @@
+Suoni di Kenney (Kenney Vleugels, www.kenney.nl), licenza CC0 1.0 (Creative Commons Zero):
+https://creativecommons.org/publicdomain/zero/1.0/
+
+Pacchetti (copie CC0 ospitate su OpenGameArt):
+- "Interface Sounds" 1.0, https://kenney.nl/assets/interface-sounds
+  (https://opengameart.org/content/interface-sounds)
+  File usati: confirmation_001, confirmation_003, confirmation_004, error_004, error_008,
+  glitch_002, bong_001, pluck_002, click_003, tick_002.
+- "Casino Audio" 1.1, https://kenney.nl/assets/casino-audio
+  (https://opengameart.org/content/54-casino-sound-effects-cards-dice-chips)
+  File usati: card-slide-1, card-slide-5, card-place-1, card-place-3, card-shove-1,
+  card-shuffle, card-fan-1, chips-collide-1, chips-collide-3.
+
+La mappa id -> file è in sounds.json.

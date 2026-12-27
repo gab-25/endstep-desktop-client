@@ -10,6 +10,8 @@ run/main_scene="res://scenes/main.tscn"
 [autoload]
 
 Session="*res://src/services/session.gd"
+Settings="*res://src/services/settings.gd"
+Sfx="*res://src/services/sfx.gd"
 
 [display]
 
@@ -21,3 +23,7 @@ window/size/window_height_override=900
 [rendering]
 
 renderer/rendering_method="forward_plus"
+
+[audio]
+
+buses/default_bus_layout="res://default_bus_layout.tres"

@@ -1,5 +1,8 @@
 [gd_resource type="Theme" format=3]
 
+[ext_resource type="FontFile" path="res://assets/fonts/Inter.ttf" id="font_inter"]
+[ext_resource type="FontFile" path="res://assets/fonts/Cinzel.ttf" id="font_cinzel"]
+
 [sub_resource type="StyleBoxFlat" id="btn_normal"]
 bg_color = Color(1, 1, 1, 0.07)
 border_width_left = 1
@@ -142,6 +145,7 @@ content_margin_bottom = 10.0
 [sub_resource type="StyleBoxEmpty" id="empty"]
 
 [resource]
+default_font = ExtResource("font_inter")
 default_font_size = 15
 Button/colors/font_color = Color(0.952941, 0.913725, 0.839216, 1)
 Button/colors/font_hover_color = Color(1, 0.847059, 0.541176, 1)
@@ -195,6 +199,7 @@ DiscordButton/styles/disabled = SubResource("discord_disabled")
 DimLabel/base_type = &"Label"
 DimLabel/colors/font_color = Color(0.662745, 0.603922, 0.509804, 1)
 TitleLabel/base_type = &"Label"
+TitleLabel/fonts/font = ExtResource("font_cinzel")
 TitleLabel/colors/font_color = Color(1, 0.847059, 0.541176, 1)
 TitleLabel/font_sizes/font_size = 40
 ErrorLabel/base_type = &"Label"
