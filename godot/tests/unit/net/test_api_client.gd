@@ -62,3 +62,11 @@ func test_network_error() -> void:
 	var r: ApiResult = await client.request(HTTPClient.METHOD_GET, "/api/x")
 	assert_false(r.ok)
 	assert_eq(r.error, "network")
+
+
+func test_empty_json_body_is_not_error() -> void:
+	server.set_route("/api/x", 204, "", ["Content-Type: application/json"])
+	var r: ApiResult = await client.request(HTTPClient.METHOD_GET, "/api/x")
+	assert_true(r.ok)
+	assert_null(r.data)
+	assert_eq(r.error, "")

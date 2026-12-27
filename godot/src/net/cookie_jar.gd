@@ -2,6 +2,8 @@ class_name CookieJar
 extends RefCounted
 ## Cookie jar minimale: host, dominio, path, Secure e scadenza. Si salva cifrato su file.
 
+const INVALID_DATE := -1.0e18
+
 # chiave "domain|path|name" -> {name, value, domain, host_only, path, secure, expires}
 # expires: secondi unix, 0 = cookie di sessione
 var _cookies: Dictionary = {}
@@ -77,8 +79,9 @@ func _store_one(u: Dictionary, line: String) -> void:
 			"expires":
 				if not max_age_set:
 					var t := _parse_http_date(av)
-					if t != 0.0:
-						c["expires"] = t
+					if t != INVALID_DATE:
+						# data valida nel passato (anche epoch 0): cancella il cookie
+						c["expires"] = t if t > _now() else -1.0
 	var key := "%s|%s|%s" % [c["domain"], c["path"], c["name"]]
 	if c["expires"] < 0.0 or (c["expires"] > 0.0 and c["expires"] <= _now()):
 		_cookies.erase(key)
@@ -123,8 +126,8 @@ func save(path: String) -> void:
 	var now := _now()
 	var keep: Array = []
 	for c in _cookies.values():
-		if c["expires"] > 0.0 and c["expires"] > now:
-			keep.append(c) # i cookie di sessione non si persistono
+		if c["expires"] == 0.0 or c["expires"] > now:
+			keep.append(c) # anche i cookie di sessione: sceglie il chiamante se salvare
 	var f := FileAccess.open_encrypted_with_pass(path, FileAccess.WRITE, _pass())
 	if f == null:
 		Log.warn("cookie jar: salvataggio non riuscito")
@@ -173,15 +176,28 @@ static func _path_match(req: String, cp: String) -> bool:
 
 
 static func _parse_http_date(s: String) -> float:
-	# "Wed, 21 Oct 2015 07:28:00 GMT"
+	# "Wed, 21 Oct 2015 07:28:00 GMT" oppure "Wed, 21-Oct-2015 07:28:00 GMT"
 	var months := ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"]
 	var tokens := s.replace(",", " ").split(" ", false)
-	if tokens.size() < 5:
-		return 0.0
-	var m := months.find(tokens[2].substr(0, 3).to_lower())
-	var hms := tokens[4].split(":")
-	if m < 0 or hms.size() != 3:
-		return 0.0
-	var dt := {"year": int(tokens[3]), "month": m + 1, "day": int(tokens[1]),
+	var day := ""
+	var mon := ""
+	var year := ""
+	var time := ""
+	if tokens.size() >= 3 and tokens[1].contains("-"):
+		var dmy := tokens[1].split("-")
+		if dmy.size() != 3:
+			return INVALID_DATE
+		day = dmy[0]; mon = dmy[1]; year = dmy[2]; time = tokens[2]
+		if year.length() == 2:
+			year = ("19" if int(year) >= 70 else "20") + year
+	elif tokens.size() >= 5:
+		day = tokens[1]; mon = tokens[2]; year = tokens[3]; time = tokens[4]
+	else:
+		return INVALID_DATE
+	var m := months.find(mon.substr(0, 3).to_lower())
+	var hms := time.split(":")
+	if m < 0 or hms.size() != 3 or not day.is_valid_int() or not year.is_valid_int():
+		return INVALID_DATE
+	var dt := {"year": int(year), "month": m + 1, "day": int(day),
 		"hour": int(hms[0]), "minute": int(hms[1]), "second": int(hms[2])}
 	return float(Time.get_unix_time_from_datetime_dict(dt))

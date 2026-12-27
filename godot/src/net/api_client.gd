@@ -69,6 +69,8 @@ func request(method: int, path: String, body: Variant = null, bearer: String = "
 	var raw := PackedByteArray()
 	while http.get_status() == HTTPClient.STATUS_BODY:
 		http.poll()
+		if http.get_status() != HTTPClient.STATUS_BODY:
+			break
 		var chunk := http.read_response_body_chunk()
 		if chunk.size() > 0:
 			raw.append_array(chunk)
@@ -76,7 +78,9 @@ func request(method: int, path: String, body: Variant = null, bearer: String = "
 			return _fail("network", code)
 		else:
 			await get_tree().process_frame
-	if http.get_status() != HTTPClient.STATUS_DISCONNECTED and http.get_status() != HTTPClient.STATUS_CONNECTED:
+	# Il server può chiudere subito dopo una risposta senza corpo: è un errore solo se il corpo è troncato.
+	var expected := http.get_response_body_length()
+	if http.get_status() == HTTPClient.STATUS_BODY or (expected > 0 and raw.size() < expected):
 		return _fail("network", code)
 
 	if bearer == "":
@@ -91,7 +95,9 @@ func _build_result(path: String, code: int, resp_headers: PackedStringArray, tex
 	for h in resp_headers:
 		if h.to_lower().begins_with("content-type:") and h.to_lower().contains("json"):
 			is_json = true
-	if is_json:
+	if is_json and text.strip_edges() == "":
+		r.data = null
+	elif is_json:
 		var parsed = JsonUtil.parse(text)
 		if parsed == null and text.strip_edges() != "null":
 			r.ok = false

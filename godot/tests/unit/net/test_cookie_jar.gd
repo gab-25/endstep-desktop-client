@@ -44,3 +44,27 @@ func test_save_and_load_roundtrip() -> void:
 	var loaded := CookieJar.load(path)
 	assert_eq(loaded.header_for("https://endstep.cc/x"), "sid=abc")
 	DirAccess.remove_absolute(path)
+
+
+func test_save_keeps_session_cookies() -> void:
+	var jar := CookieJar.new()
+	jar.store_from_headers("https://endstep.cc/", PackedStringArray(["Set-Cookie: sid=sess; Path=/"]))
+	var path := "user://test_cookies_sess.bin"
+	jar.save(path)
+	assert_eq(CookieJar.load(path).header_for("https://endstep.cc/x"), "sid=sess")
+	DirAccess.remove_absolute(path)
+
+
+func test_expires_epoch_deletes_cookie() -> void:
+	var jar := CookieJar.new()
+	jar.store_from_headers("https://endstep.cc/", PackedStringArray(["Set-Cookie: sid=abc; Path=/"]))
+	jar.store_from_headers("https://endstep.cc/", PackedStringArray(["Set-Cookie: sid=; Path=/; Expires=Thu, 01 Jan 1970 00:00:00 GMT"]))
+	assert_eq(jar.header_for("https://endstep.cc/"), "")
+	assert_true(jar.is_empty())
+
+
+func test_expires_dashed_format() -> void:
+	var jar := CookieJar.new()
+	jar.store_from_headers("https://endstep.cc/", PackedStringArray(["Set-Cookie: sid=abc; Path=/"]))
+	jar.store_from_headers("https://endstep.cc/", PackedStringArray(["Set-Cookie: sid=; Path=/; Expires=Thu, 01-Jan-1970 00:00:00 GMT"]))
+	assert_eq(jar.header_for("https://endstep.cc/"), "")
