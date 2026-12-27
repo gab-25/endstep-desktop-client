@@ -9,6 +9,7 @@ extends SceneTree
 const JAR_PATH := "user://smoke/guest.jar"
 const TOTAL_TIMEOUT := 90.0
 const CLEANUP_RESERVE := 15.0
+const TIMEOUT_CLEANUP := 10.0 # pulizia dopo il timeout complessivo, poi uscita forzata
 
 var _api: ApiClient
 var _sock: EndstepSocket
@@ -16,6 +17,9 @@ var _game: GameSocket
 var _elapsed := 0.0
 var _done := false
 var _step := 0
+var _cleaning := false
+var _cleaned := false
+var _timed_out := false
 
 var _deck_id := ""
 var _lobby_id := ""
@@ -39,11 +43,23 @@ func _initialize() -> void:
 
 func _process(delta: float) -> bool:
 	_elapsed += delta
-	if not _done and _elapsed >= TOTAL_TIMEOUT:
-		_done = true
+	if not _done and not _timed_out and _elapsed >= TOTAL_TIMEOUT:
+		_timed_out = true
 		print("FAIL %d timeout complessivo di %ds" % [_step, int(TOTAL_TIMEOUT)])
+		_cleanup_then_exit.call_deferred()
+	if not _done and _elapsed >= TOTAL_TIMEOUT + TIMEOUT_CLEANUP:
+		print("pulizia interrotta: scadenza di %ds" % int(TIMEOUT_CLEANUP))
+		_done = true
 		quit(1)
 	return false
+
+
+func _cleanup_then_exit() -> void:
+	if _cleaning:
+		await _wait(func() -> bool: return _cleaned, TIMEOUT_CLEANUP, true) # pulizia già avviata da _fail
+	else:
+		await _cleanup()
+	_finish(1, true)
 
 
 func _run() -> void:
@@ -77,7 +93,11 @@ func _step_guest() -> bool:
 	if not jar.is_empty():
 		_api.jar = jar
 		var me := await _api.request(HTTPClient.METHOD_GET, "/api/auth/me")
-		if me.status == 200:
+		if me.status == 200 and not _is_guest(me.data):
+			# Mai usare un account vero: il jar viene scartato e si crea un ospite nuovo.
+			print("il jar in %s non è di un ospite: scartato" % JAR_PATH)
+			DirAccess.remove_absolute(JAR_PATH)
+		elif me.status == 200:
 			_print_shape("auth/me", me.data)
 			_ok("ospite riusato (GET /api/auth/me 200)")
 			return true
@@ -92,6 +112,12 @@ func _step_guest() -> bool:
 	_api.jar.save(JAR_PATH)
 	_ok("ospite creato (POST /api/auth/guest %d)" % r.status)
 	return true
+
+
+## /api/auth/me non ha un campo "ospite" (role è "player"): gli ospiti si chiamano guest_….
+static func _is_guest(me: Variant) -> bool:
+	return me is Dictionary and me.get("user") is Dictionary \
+		and str(me["user"].get("username", "")).begins_with("guest_")
 
 
 func _step_deck() -> bool:
@@ -361,7 +387,8 @@ func _deadline_left() -> float:
 ## Attende che `cond` sia vera, al massimo `timeout` secondi (e mai oltre la riserva di pulizia).
 ## Con `cleanup` il limite è la fine del tempo complessivo invece della riserva di pulizia.
 func _wait(cond: Callable, timeout: float, cleanup := false) -> bool:
-	var left := (TOTAL_TIMEOUT - 1.0 - _elapsed) if cleanup else _deadline_left()
+	var hard := TOTAL_TIMEOUT + TIMEOUT_CLEANUP if _timed_out else TOTAL_TIMEOUT
+	var left := (hard - 1.0 - _elapsed) if cleanup else _deadline_left()
 	var limit := _elapsed + minf(timeout, maxf(left, 0.0))
 	while _elapsed < limit:
 		if cond.call():
@@ -371,11 +398,15 @@ func _wait(cond: Callable, timeout: float, cleanup := false) -> bool:
 
 
 func _ok(desc: String) -> void:
+	if _timed_out:
+		return
 	print("OK %d %s" % [_step, Redact.text(desc)])
 	Log.info("smoke: OK %d %s" % [_step, desc])
 
 
 func _fail(err: String) -> bool:
+	if _timed_out or _cleaning:
+		return false # la pulizia è già in corso (timeout complessivo o altro errore)
 	print("FAIL %d %s" % [_step, Redact.text(err)])
 	Log.error("smoke: FAIL %d %s" % [_step, err])
 	await _cleanup()
@@ -384,6 +415,9 @@ func _fail(err: String) -> bool:
 
 
 func _cleanup() -> void:
+	if _cleaning:
+		return
+	_cleaning = true
 	if _match_id != "" and _sock != null:
 		print("pulizia: CONCEDE_MATCH %s" % await _concede_match(_match_id, true))
 		_match_id = ""
@@ -393,10 +427,12 @@ func _cleanup() -> void:
 	if _deck_id != "":
 		var r := await _api.request(HTTPClient.METHOD_DELETE, "/api/decks/" + _deck_id)
 		print("pulizia: DELETE /api/decks/{id} -> %d" % r.status)
+	_cleaned = true
 
 
-func _finish(code: int) -> void:
-	if _done:
+## Dopo il timeout complessivo esce solo _cleanup_then_exit, a pulizia finita.
+func _finish(code: int, after_timeout := false) -> void:
+	if _done or (_timed_out and not after_timeout):
 		return
 	_done = true
 	if _game != null:

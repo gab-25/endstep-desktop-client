@@ -222,3 +222,11 @@ func test_move_followed_by_immediate_close_is_not_lost() -> void:
 	assert_true(await _wait_state("ready", 3.0))
 	assert_eq(gateway.connection_count, 1)
 	assert_eq(cell.count_of("HELLO"), 1)
+
+
+func test_move_with_invalid_target_keeps_gw() -> void:
+	gateway.replies["HELLO"] = [JSON.stringify({"type": "MOVE", "payload": {"to": "c1&ticket=x", "cell": "c1", "host": cell.host(), "origin": cell.origin(), "ticket": "tk1"}})]
+	sock.connect_gateway(CookieJar.new())
+	assert_true(await _wait_state("ready"))
+	assert_true(sock.last_url.contains("gw=c1&"), sock.last_url)
+	assert_false(sock.last_url.contains("%26ticket"), sock.last_url)

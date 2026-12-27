@@ -251,8 +251,10 @@ func _handle_text(text: String) -> void:
 				protocol_error.emit("MOVE", "host o ticket mancante")
 			else:
 				var to = payload.get("to")
-				if to is String and to != "":
+				if to is String and _INSTANCE_RE.search(to) != null:
 					_gw = to
+				elif to != null:
+					Log.warn("ws: MOVE.to non valido, gw invariato")
 				cell_origin = ""
 				cell_bearer = ""
 				_set_ready(false)

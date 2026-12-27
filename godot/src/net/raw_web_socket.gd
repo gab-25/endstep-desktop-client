@@ -8,7 +8,13 @@ extends RefCounted
 ## MOVE e chiude con 4307 un millisecondo dopo, e con WebSocketPeer il MOVE va perso.
 ## Qui i messaggi ricevuti restano leggibili anche dopo la chiusura.
 
+const MAX_HEADER_SIZE := 16 * 1024
+const MAX_READS_PER_POLL := 64
+const CLOSE_PROTOCOL_ERROR := 1002
+const CLOSE_TOO_BIG := 1009
+
 var handshake_headers: PackedStringArray = []
+var max_message_size: int = 16 * 1024 * 1024
 
 var _tcp: StreamPeerTCP
 var _tls: StreamPeerTLS
@@ -26,6 +32,7 @@ var _frag_op := -1
 var _close_sent := false
 var _close_code := -1
 var _close_reason := ""
+var _sent: Array[PackedByteArray] = [] # frame in uscita quando non c'è uno stream (solo test)
 
 
 func connect_to_url(url: String) -> Error:
@@ -125,22 +132,7 @@ func poll() -> void:
 			elif ts != StreamPeerTLS.STATUS_HANDSHAKING:
 				_finish(-1)
 		"handshake":
-			var alive := _pull()
-			var end := _find_header_end()
-			if end < 0:
-				if not alive:
-					_finish(-1)
-				return
-			var head := _in.slice(0, end).get_string_from_utf8()
-			_in = _in.slice(end + 4)
-			if not _handshake_ok(head):
-				_finish(-1)
-				return
-			_phase = "open"
-			_state = WebSocketPeer.STATE_OPEN
-			_parse_frames()
-			if not alive:
-				_finish(-1)
+			_handle_handshake(_pull())
 		"open":
 			# Prima si legge e si interpreta tutto ciò che è arrivato, poi si guarda se la
 			# connessione è finita: così i messaggi prima della chiusura non vanno persi.
@@ -173,6 +165,25 @@ func _send_handshake() -> void:
 	_phase = "handshake"
 
 
+## Interpreta la risposta all'handshake già in `_in`; con `alive` false la connessione è finita.
+func _handle_handshake(alive: bool) -> void:
+	var end := _find_header_end()
+	if end < 0:
+		if not alive or _in.size() > MAX_HEADER_SIZE:
+			_finish(-1)
+		return
+	var head := _in.slice(0, end).get_string_from_utf8()
+	_in = _in.slice(end + 4)
+	if end > MAX_HEADER_SIZE or not _handshake_ok(head):
+		_finish(-1)
+		return
+	_phase = "open"
+	_state = WebSocketPeer.STATE_OPEN
+	_parse_frames()
+	if not alive:
+		_finish(-1)
+
+
 func _handshake_ok(head: String) -> bool:
 	var lines := head.split("\r\n")
 	if lines.is_empty() or lines[0].split(" ").size() < 2 or lines[0].split(" ")[1] != "101":
@@ -187,7 +198,7 @@ func _handshake_ok(head: String) -> bool:
 
 
 func _find_header_end() -> int:
-	for i in range(0, _in.size() - 3):
+	for i in range(0, mini(_in.size(), MAX_HEADER_SIZE + 4) - 3):
 		if _in[i] == 13 and _in[i + 1] == 10 and _in[i + 2] == 13 and _in[i + 3] == 10:
 			return i
 	return -1
@@ -196,14 +207,21 @@ func _find_header_end() -> int:
 ## Legge i byte disponibili; false se la connessione è finita (dopo averli letti).
 func _pull() -> bool:
 	var s := _stream()
-	if _secure:
-		_tls.poll()
-	var n := s.get_available_bytes()
-	if n > 0:
+	# Con TLS ogni poll() decifra un solo record e get_available_bytes() conta solo quello:
+	# una lettura per frame accumulerebbe arretrato se il server manda più messaggi per
+	# frame. Si ripete poll + lettura finché arrivano byte (al massimo MAX_READS_PER_POLL).
+	for _i in MAX_READS_PER_POLL:
+		if _secure:
+			_tls.poll()
+		var n := s.get_available_bytes()
+		if n <= 0:
+			break
 		var r: Array = s.get_partial_data(n)
 		if r[0] != OK:
 			return false
 		_in.append_array(r[1])
+		if not _secure:
+			break # TCP: get_available_bytes() conta già tutto il buffer del socket
 	if _secure:
 		return _tls.get_status() == StreamPeerTLS.STATUS_CONNECTED
 	return _tcp.get_status() == StreamPeerTCP.STATUS_CONNECTED
@@ -226,32 +244,48 @@ func _parse_frames() -> void:
 		elif len == 127:
 			if _in.size() < 10:
 				return
+			if _in[2] & 0x80:
+				_protocol_close(CLOSE_PROTOCOL_ERROR, "lunghezza a 64 bit con il bit alto")
+				return
 			len = 0
 			for k in range(2, 10):
 				len = (len << 8) | _in[k]
 			off = 10
-		var mask := PackedByteArray()
+		if len < 0:
+			_protocol_close(CLOSE_PROTOCOL_ERROR, "lunghezza negativa")
+			return
+		if len > max_message_size:
+			_protocol_close(CLOSE_TOO_BIG, "frame troppo grande")
+			return
 		if masked:
-			if _in.size() < off + 4:
-				return
-			mask = _in.slice(off, off + 4)
-			off += 4
+			# RFC 6455 5.1: il client chiude se il server manda frame mascherati.
+			_protocol_close(CLOSE_PROTOCOL_ERROR, "frame mascherato dal server")
+			return
+		if op >= 0x8 and (not fin or len > 125):
+			_protocol_close(CLOSE_PROTOCOL_ERROR, "frame di controllo non valido")
+			return
 		if _in.size() < off + len:
 			return
 		var payload := _in.slice(off, off + len)
 		_in = _in.slice(off + len)
-		if masked:
-			for k in payload.size():
-				payload[k] = payload[k] ^ mask[k % 4]
 		_on_frame(op, fin, payload)
 
 
 func _on_frame(op: int, fin: bool, payload: PackedByteArray) -> void:
 	match op:
 		0x0, 0x1, 0x2:
+			if op == 0x0 and _frag_op == -1:
+				_protocol_close(CLOSE_PROTOCOL_ERROR, "continuazione senza frame iniziale")
+				return
+			if op != 0x0 and _frag_op != -1:
+				_protocol_close(CLOSE_PROTOCOL_ERROR, "nuovo messaggio dentro uno frammentato")
+				return
 			if op != 0x0:
 				_frag = PackedByteArray()
 				_frag_op = op
+			if _frag.size() + payload.size() > max_message_size:
+				_protocol_close(CLOSE_TOO_BIG, "messaggio troppo grande")
+				return
 			_frag.append_array(payload)
 			if fin:
 				_packets.append(_frag)
@@ -291,10 +325,25 @@ func _send_frame(op: int, payload: PackedByteArray) -> Error:
 	for k in masked.size():
 		masked[k] = masked[k] ^ mask[k % 4]
 	frame.append_array(masked)
-	var err := _stream().put_data(frame)
+	var stream := _stream()
+	if stream == null:
+		_sent.append(frame)
+		return OK
+	var err := stream.put_data(frame)
 	if err != OK:
 		_finish(-1)
 	return err
+
+
+## Chiusura per errore di protocollo: manda il frame di chiusura (se possibile) e finisce.
+func _protocol_close(code: int, reason: String) -> void:
+	Log.warn("raw ws: " + reason)
+	if not _close_sent and _phase == "open":
+		_send_frame(0x8, PackedByteArray([(code >> 8) & 0xff, code & 0xff]))
+		_close_sent = true
+	_close_reason = reason
+	_in = PackedByteArray()
+	_finish(code)
 
 
 func _finish(code: int) -> void:
