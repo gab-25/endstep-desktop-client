@@ -7,7 +7,10 @@ var frames: Array[Dictionary] = []
 
 
 static func load(path: String) -> ReplayFile:
-	var bytes := FileAccess.get_file_as_bytes(path)
+	return from_bytes(FileAccess.get_file_as_bytes(path))
+
+
+static func from_bytes(bytes: PackedByteArray) -> ReplayFile:
 	if bytes.size() < 2 or bytes[0] != 0x1f or bytes[1] != 0x8b:
 		return null
 	var raw := bytes.decompress_dynamic(-1, FileAccess.COMPRESSION_GZIP)
