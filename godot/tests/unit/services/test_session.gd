@@ -57,6 +57,7 @@ func test_restore_true_when_me_ok() -> void:
 func test_restore_false_when_me_returns_401() -> void:
 	_stored_jar().save(jar_path)
 	server.set_route("/api/auth/me", 401, '{"error":"unauthorized"}', JSON_H)
+	server.set_route("/api/auth/refresh", 401, "{}", JSON_H)
 	var ok: bool = await session.restore()
 	assert_false(ok)
 	assert_false(FileAccess.file_exists(jar_path))
@@ -211,3 +212,40 @@ func test_refresh_sends_cookie_only_to_refresh_path() -> void:
 	assert_eq(server.requests[0]["headers"]["cookie"], "access_token=old")
 	assert_true(server.requests[1]["headers"]["cookie"].contains("refresh_token=r1"))
 	assert_false(FileAccess.file_exists(jar_path))
+
+
+func test_restore_keeps_jar_when_refresh_5xx() -> void:
+	_two_cookie_jar().save(jar_path)
+	server.set_route("/api/auth/me", 401, "{}", JSON_H)
+	server.set_route("/api/auth/refresh", 503, "down")
+	assert_false(await session.restore())
+	assert_true(FileAccess.file_exists(jar_path))
+
+
+func test_restore_keeps_jar_when_refresh_bad_json() -> void:
+	_two_cookie_jar().save(jar_path)
+	server.set_route("/api/auth/me", 401, "{}", JSON_H)
+	server.set_route("/api/auth/refresh", 200, "{oops", JSON_H)
+	assert_false(await session.restore())
+	assert_true(FileAccess.file_exists(jar_path))
+
+
+# Il fake server non può rifiutare solo /refresh dopo aver risposto a /me: l'errore di rete
+# si prova su refresh() direttamente (stesso ramo non-401/403 di restore()).
+func test_refresh_network_error_keeps_jar_file() -> void:
+	_two_cookie_jar().save(jar_path)
+	session.api.base_url = "http://127.0.0.1:1"
+	assert_false(await session.refresh())
+	assert_true(FileAccess.file_exists(jar_path))
+	assert_eq(session._refresh_status, 0)
+
+
+func test_concurrent_refresh_single_request() -> void:
+	server.set_route("/api/auth/refresh", 200, "{}", JSON_H)
+	var results := []
+	var f := func(): results.append(await session.refresh())
+	f.call()
+	f.call()
+	await wait_until(func(): return results.size() == 2, 3.0)
+	assert_eq(results, [true, true])
+	assert_eq(server.requests.size(), 1)

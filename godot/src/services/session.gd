@@ -4,6 +4,7 @@ extends Node
 
 signal signed_in(user: Dictionary)
 signal signed_out()
+signal _refresh_done()
 
 const JAR_PATH := "user://session.jar"
 
@@ -20,6 +21,9 @@ var jar_path: String = JAR_PATH
 var open_socket: bool = true
 
 var _logging_out := false
+var _refreshing := false
+var _refresh_ok := false
+var _refresh_status := 0
 
 
 func _ready() -> void:
@@ -40,8 +44,13 @@ func restore() -> bool:
 	api.jar = jar
 	var before := jar.header_for(api.base_url + "/")
 	var r: ApiResult = await api.request(HTTPClient.METHOD_GET, "/api/auth/me")
-	if (r.status == 401 or r.status == 403) and await refresh():
-		r = await api.request(HTTPClient.METHOD_GET, "/api/auth/me")
+	if r.status == 401 or r.status == 403:
+		if await refresh():
+			r = await api.request(HTTPClient.METHOD_GET, "/api/auth/me")
+		elif _refresh_status != 401 and _refresh_status != 403:
+			# Rete, 5xx o JSON non valido sul refresh: la sessione non è revocata, il jar resta.
+			api.jar = CookieJar.new()
+			return false
 	if r.ok and r.data is Dictionary and r.data.get("user") is Dictionary:
 		if api.jar.header_for(api.base_url + "/") != before:
 			api.jar.save(jar_path) # il server ha rinnovato i cookie
@@ -57,14 +66,21 @@ func restore() -> bool:
 
 ## Rinnova i cookie con il refresh_token (il jar lo manda solo al path di refresh).
 ## La risposta può contenere `socketTicket`: non viene letto né loggato.
+## Chiamate concorrenti attendono lo stesso esito.
 func refresh() -> bool:
 	_ensure_api()
+	if _refreshing:
+		await _refresh_done
+		return _refresh_ok
+	_refreshing = true
 	var r: ApiResult = await api.request(HTTPClient.METHOD_POST, "/api/auth/refresh", {})
-	if not r.ok:
-		return false
-	if FileAccess.file_exists(jar_path):
+	_refresh_status = r.status
+	_refresh_ok = r.ok
+	if r.ok and FileAccess.file_exists(jar_path):
 		api.jar.save(jar_path) # solo se la sessione era "ricordata"
-	return true
+	_refreshing = false
+	_refresh_done.emit()
+	return _refresh_ok
 
 
 func login(username: String, password: String, remember: bool) -> LoginResult:
