@@ -177,9 +177,15 @@ func _wait_api() -> void:
 
 func _fetch(batch: Array) -> void:
 	var client := _api()
-	var parts := PackedStringArray()
+	# Forma canonica richiesta dal server: nomi ordinati e unici, encodeURIComponent (' come %27).
+	var sorted_names := {}
 	for n in batch:
-		parts.append("name=" + str(n).uri_encode())
+		sorted_names[str(n)] = true
+	var names: Array = sorted_names.keys()
+	names.sort()
+	var parts := PackedStringArray()
+	for n in names:
+		parts.append("name=" + _encode_component(n))
 	var r: ApiResult = await client.request(HTTPClient.METHOD_GET, "/api/public/v1/cards/batch?" + "&".join(parts))
 	var now := _now()
 	var found := {}
@@ -200,6 +206,12 @@ func _fetch(batch: Array) -> void:
 			_name_fail[n] = now
 			if not _info.has(n):
 				_drop_wanted(n)
+
+
+## Come encodeURIComponent di JavaScript, tranne ' che resta %27.
+static func _encode_component(s: String) -> String:
+	return s.uri_encode().replace("%21", "!").replace("%28", "(").replace("%29", ")") \
+			.replace("%2A", "*")
 
 
 func _resume_wanted(card_name: String) -> void:

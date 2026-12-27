@@ -96,6 +96,16 @@ func test_batches_names() -> void:
 	assert_eq(server.requests[2]["path"].count("name="), 10)
 
 
+## Il server rifiuta (400 non_canonical_query) le liste non ordinate o con encoding diverso da
+## encodeURIComponent (con ' come %27).
+func test_batch_query_is_canonical() -> void:
+	_serve_cards([])
+	cat.request(["Troll of Khazad-dûm", "Duress", "Gaea's Gift", "Fling!", "Duress"])
+	await wait_until(func(): return _count("/api/public/v1/cards/batch") >= 1 and not cat._in_flight, 5)
+	assert_eq(server.requests[0]["path"], "/api/public/v1/cards/batch?name=Duress&name=Fling!"
+			+ "&name=Gaea%27s%20Gift&name=Troll%20of%20Khazad-d%C3%BBm")
+
+
 func test_texture_placeholder_then_ready() -> void:
 	_serve_cards([_entry("Elvish Mystic", "abc-1")])
 	_serve_image("/img/abc-1-n.jpg")
