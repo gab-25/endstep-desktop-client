@@ -280,7 +280,7 @@ func _cleanup_fx() -> void:
 	_tinted.clear()
 	if table != null:
 		# Riporta i nodi toccati dagli impulsi allo stato neutro.
-		for seat in [table.bottom_seat(), table.top_seat()]:
+		for seat in table.player_count():
 			var l := table.life_label(seat)
 			if l != null:
 				l.scale = Vector2.ONE
@@ -378,20 +378,32 @@ func _fx_cast(ev: Dictionary, dur: float) -> void:
 	_fly(g, table.fx_point(seat, "hand"), table.fx_point(seat, "stack"), dur, 0.8)
 
 
+## Punto globale verso cui punta la freccia di un attaccante. Nell'ordine: `defenderIndex`
+## dell'evento (oggi il server non lo manda), `attackingDefenderId` della carta nello stato
+## (negativo = giocatore al posto -(id+1), altrimenti id del planeswalker o della battaglia,
+## come nel sito), infine il difensore più probabile secondo il tavolo.
+func attack_target(ev: Dictionary, attacker_id: int) -> Vector2:
+	var d := Card.to_int(ev.get("defenderIndex"), -1) if ev.get("defenderIndex") != null else -1
+	if d >= 0:
+		return table.fx_point(d, "life")
+	var v := table.view_for(attacker_id)
+	if v != null and v.card != null and v.card.raw.get("attackingDefenderId") != null:
+		var did := Card.to_int(v.card.raw["attackingDefenderId"], 0)
+		if did < 0:
+			return table.fx_point(-did - 1, "life")
+		var target := table.view_for(did)
+		if target != null:
+			return target.global_center()
+	return table.fx_point(table.default_defender(Card.to_int(ev.get("playerIndex"), -1)), "life")
+
+
 func _fx_attack(ev: Dictionary, dur: float) -> void:
-	var seat := Card.to_int(ev.get("playerIndex"), -1)
-	# TODO(Task 15, tavolo a più giocatori): l'evento non porta il difensore. Se un domani ha
-	# `defenderIndex` lo si usa, altrimenti si deduce l'altro posto (vale solo per il 1 contro 1).
-	var defender := Card.to_int(ev.get("defenderIndex"), -1)
-	if defender < 0:
-		defender = table.top_seat() if seat == table.bottom_seat() else table.bottom_seat()
-	var target := table.fx_point(defender, "life")
 	for id in _attackers(ev):
 		var v := table.view_for(Card.to_int(id, -1))
 		if v == null:
 			continue
 		var from := v.global_center()
-		var arrow := _arrow(from, target)
+		var arrow := _arrow(from, attack_target(ev, v.card.id if v.card != null else -1))
 		arrow.modulate.a = 0.0
 		var tw := _tween()
 		tw.tween_property(arrow, "modulate:a", 1.0, dur * 0.3)

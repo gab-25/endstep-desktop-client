@@ -1,8 +1,10 @@
 class_name Table
 extends Control
-## Tavolo di gioco 1 contro 1, guidato solo da un GameFeed. Disposizione come il mockup
+## Tavolo di gioco guidato solo da un GameFeed. Con 2 giocatori disposizione come il mockup
 ## `mockup-partita-a1f3.html`: avversario in alto, tu in basso, pila e fasi a destra, anteprima a
-## sinistra, mano a ventaglio in basso. Le carte sono CardView riusate per id tra uno stato e il
+## sinistra, mano a ventaglio in basso. Con 3 o 4 giocatori come `mockup-multigiocatore-7b21.html`:
+## tu in basso con il campo completo, gli avversari in riquadri compatti (OpponentPanel) attorno,
+## l'ordine dei turni al centro; un clic su un riquadro lo ingrandisce al centro. Le carte sono CardView riusate per id tra uno stato e il
 ## successivo: si ricollegano ai dati nuovi, si creano solo le nuove e si liberano le sparite.
 
 signal card_clicked(card_id: int, button: int)
@@ -53,6 +55,27 @@ var _clock_text: Dictionary = {} # Label -> [testo, colore] mostrati
 var _animator: EventAnimator
 var _decision_hl: Dictionary = {} # id carta -> evidenziazione decisa dal DecisionController
 var _player_hl: Dictionary = {} # posto -> evidenziazione del ritratto
+var _midline: Control
+var _right: VBoxContainer
+var _panels: Dictionary = {} # posto avversario -> OpponentPanel (solo a 3 e 4 giocatori)
+var _slots: Dictionary = {} # posto avversario -> "left", "top", "right", "top_left", "top_right"
+var _focus_seat := -1
+var _active_seat := -1
+var _cmd_views: Dictionary = {} # posto -> Array[CardView] della zona di comando
+var _turn_order: HBoxContainer
+var _turn_names: Array = []
+var _turn_active := -1
+
+## Rettangoli (in frazioni del tavolo) dei riquadri avversari e di quello ingrandito.
+const PANEL_RECTS := {
+	"left": [0.01, 0.2, 0.205, 0.63],
+	"top": [0.25, 0.015, 0.75, 0.33],
+	"right": [0.795, 0.2, 0.99, 0.63],
+	"top_left": [0.13, 0.015, 0.495, 0.33],
+	"top_right": [0.505, 0.015, 0.87, 0.33],
+	"focus": [0.2, 0.05, 0.8, 0.66],
+}
+const SLOTS_BY_COUNT := {3: ["top_left", "top_right"], 4: ["left", "top", "right"]}
 
 
 func _ready() -> void:
@@ -83,11 +106,108 @@ func set_feed(f: GameFeed) -> void:
 		_apply_state(f.state)
 
 
-## Disposizione per numero di giocatori. Per ora solo 2 (il tavolo multigiocatore è a parte).
+## Disposizione per numero di giocatori: 2 (1 contro 1), 3 o 4 (riquadri degli avversari).
 func layout_for(player_count: int) -> void:
 	_player_count = player_count
+	var mp := player_count > 2
+	var top_area: PlayerArea = _areas["top"]
+	var bottom_area: PlayerArea = _areas["bottom"]
+	top_area.visible = not mp
+	_midline.visible = not mp
+	(_hands["top"] as Control).visible = not mp
+	_opp_count.visible = not mp
+	(_huds["top"]["root"] as Control).visible = not mp
+	_turn_order.visible = mp
+	if mp:
+		# Il tuo campo occupa tutta l'area tra i riquadri di sinistra e di destra.
+		_set_rect(_board, 0.215, 0.375, 0.715, 0.78)
+		_set_rect(bottom_area, 0, 0, 1, 1)
+		_phases.anchor_left = 0.785
+		_phases.anchor_right = 0.785
+		_phases.anchor_top = 0.58
+		_phases.anchor_bottom = 0.58
+		_set_rect(_right, 0.805, 0.645, 0.99, 0.8)
+	else:
+		_set_rect(_board, 0.17, 0.09, 0.745, 0.78)
+		_set_rect(bottom_area, 0, 0.5, 1, 1)
+		_phases.anchor_left = 0.835
+		_phases.anchor_right = 0.835
+		_phases.anchor_top = 0.5
+		_phases.anchor_bottom = 0.5
+		_set_rect(_right, 0.85, 0.14, 0.98, 0.77)
+	_place_panels()
 	for k in _areas:
 		(_areas[k] as PlayerArea).queue_layout()
+
+
+## Ingrandisce al centro il riquadro dell'avversario `seat`, o lo rimette a posto se lo è già.
+func toggle_focus(seat: int) -> void:
+	_focus_seat = -1 if _focus_seat == seat or not _panels.has(seat) else seat
+	_place_panels()
+
+
+func focused_seat() -> int:
+	return _focus_seat
+
+
+func opponent_panel(seat: int) -> OpponentPanel:
+	return _panels.get(seat)
+
+
+## Posti degli avversari nei riquadri, nell'ordine dei turni a partire da quello dopo di te.
+func opponent_seats() -> Array:
+	var out: Array = []
+	for i in range(1, _player_count):
+		var seat := (_bottom + i) % _player_count
+		if _panels.has(seat):
+			out.append(seat)
+	return out
+
+
+func panel_slot(seat: int) -> String:
+	return _slots.get(seat, "")
+
+
+func top_area_visible() -> bool:
+	return (_areas["top"] as Control).visible
+
+
+func turn_order_visible() -> bool:
+	return _turn_order.visible
+
+
+## Nomi nell'ordine dei turni, dal giocatore di turno; tu sei "Tu".
+func turn_order_names() -> Array:
+	return _turn_names.duplicate()
+
+
+func turn_order_active() -> int:
+	return _turn_active
+
+
+func turn_order_text() -> String:
+	var parts: Array = []
+	for c in _turn_order.get_children():
+		if c is Label:
+			parts.append((c as Label).text)
+	return " ".join(parts)
+
+
+## Carte della zona di comando mostrate per un giocatore (comandanti, compagni, vanguard).
+func commander_views(seat: int) -> Array:
+	return (_cmd_views.get(seat, []) as Array).duplicate()
+
+
+func active_seat() -> int:
+	return _active_seat
+
+
+## Difensore più probabile quando né l'evento né lo stato lo dicono: se attacca un avversario
+## sei tu; se attacchi tu, l'avversario ingrandito o, in mancanza, quello in alto.
+func default_defender(attacker_seat: int) -> int:
+	if attacker_seat >= 0 and attacker_seat != _bottom:
+		return _bottom
+	return _focus_seat if _focus_seat >= 0 else _top
 
 
 ## Area in basso a destra per la barra delle decisioni.
@@ -119,6 +239,9 @@ func set_player_highlights(d: Dictionary) -> void:
 		sb.border_color = col
 		sb.shadow_color = Color(col, 0.45 if hl == "" else 0.8)
 		sb.set_border_width_all(2 if hl == "" else 3)
+	for seat in _panels:
+		var hl: String = _player_hl.get(seat, "")
+		(_panels[seat] as OpponentPanel).set_avatar_highlight(CardView.COLORS.get(hl, GOLD), hl != "")
 
 
 func player_highlight(seat: int) -> String:
@@ -158,16 +281,25 @@ func view_for(card_id: int) -> CardView:
 	return v if is_instance_valid(v) else null
 
 
+## Mano di un giocatore. Nei riquadri a più giocatori c'è solo il numero: lista vuota.
 func hand_views(seat: int) -> Array[CardView]:
+	if _panels.has(seat):
+		return [] as Array[CardView]
 	return (_hands[_pos(seat)] as HandFan).views()
 
 
 func land_views(seat: int) -> Array[CardView]:
-	return (_areas[_pos(seat)] as PlayerArea).lands()
+	return _area_of(seat).lands()
 
 
 func front_views(seat: int) -> Array[CardView]:
-	return (_areas[_pos(seat)] as PlayerArea).front()
+	return _area_of(seat).front()
+
+
+func _area_of(seat: int) -> PlayerArea:
+	if _panels.has(seat):
+		return (_panels[seat] as OpponentPanel).area
+	return _areas[_pos(seat)]
 
 
 func opponent_hand_count_text() -> String:
@@ -175,7 +307,7 @@ func opponent_hand_count_text() -> String:
 
 
 func life_text(seat: int) -> String:
-	return (_huds[_pos(seat)]["life"] as Label).text
+	return life_label(seat).text
 
 
 func stack_panel() -> StackPanel:
@@ -214,6 +346,8 @@ func event_animator() -> EventAnimator:
 
 
 func life_label(seat: int) -> Label:
+	if _panels.has(seat):
+		return (_panels[seat] as OpponentPanel).life_label()
 	return _huds[_pos(seat)]["life"] as Label
 
 
@@ -221,6 +355,16 @@ func life_label(seat: int) -> Label:
 func fx_point(seat: int, kind: String) -> Vector2:
 	var pos := _pos(seat)
 	var c: Control = null
+	if _panels.has(seat) and kind != "stack":
+		var panel: OpponentPanel = _panels[seat]
+		match kind:
+			"life":
+				c = panel.life_label()
+			"library":
+				c = panel.zone_button("library")
+			"hand":
+				c = panel.hand_label()
+		return (c if c != null else panel as Control).get_global_rect().get_center()
 	match kind:
 		"life":
 			c = _huds[pos]["life"]
@@ -288,6 +432,7 @@ func _build() -> void:
 	_set_rect(mid, 0.06, 0.5, 0.94, 0.5)
 	mid.offset_bottom = 1
 	_board.add_child(mid)
+	_midline = mid
 	var bottom_area := PlayerArea.new()
 	bottom_area.name = "BottomArea"
 	_set_rect(bottom_area, 0, 0.5, 1, 1)
@@ -338,6 +483,7 @@ func _build() -> void:
 	# Colonna destra: la pila (alta quanto il contenuto, al massimo metà colonna) e, subito
 	# sotto, il registro.
 	var right := VBoxContainer.new()
+	_right = right
 	right.name = "RightColumn"
 	right.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	right.add_theme_constant_override("separation", 8)
@@ -361,6 +507,19 @@ func _build() -> void:
 	_log.name = "GameLog"
 	_log.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	right.add_child(_log)
+
+	_turn_order = HBoxContainer.new()
+	_turn_order.name = "TurnOrder"
+	_turn_order.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_turn_order.add_theme_constant_override("separation", 6)
+	_turn_order.anchor_left = 0.465
+	_turn_order.anchor_right = 0.465
+	_turn_order.anchor_top = 0.352
+	_turn_order.anchor_bottom = 0.352
+	_turn_order.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	_turn_order.grow_vertical = Control.GROW_DIRECTION_BOTH
+	_turn_order.visible = false
+	add_child(_turn_order)
 
 	_preview = CARD_PREVIEW.instantiate()
 	_preview.catalog = catalog
@@ -500,6 +659,14 @@ func _make_hud(pos: String) -> Dictionary:
 		b.pressed.connect(func() -> void: open_zone(_bottom if pos == "bottom" else _top, zone))
 		zones.add_child(b)
 		hud[zone] = b
+	# Zona di comando (comandante) accanto al ritratto, come nel mockup a più giocatori.
+	var cmd := Control.new()
+	cmd.name = "CommandZone"
+	cmd.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	cmd.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	cmd.visible = false
+	box.add_child(cmd)
+	hud["cmd"] = cmd
 	return hud
 
 
@@ -542,50 +709,198 @@ func _on_event(ev: Dictionary) -> void:
 func _apply_state(st: GameState) -> void:
 	if st == null:
 		return
-	_player_count = st.players.size()
+	var n := st.players.size()
 	var local := feed.local_seat if feed != null else -1
-	_bottom = local if local >= 0 and local < st.players.size() else 0
-	# In alto il primo posto diverso da quello locale (il tavolo a più giocatori è a parte).
+	_bottom = local if local >= 0 and local < n else 0
+	# In alto il primo posto diverso da quello locale (a più giocatori serve solo come ripiego).
 	_top = _bottom
-	for i in st.players.size():
+	for i in n:
 		if i != _bottom:
 			_top = i
 			break
+	var panels_changed := _sync_panels(n)
+	if n != _player_count or _turn_order.visible != (n > 2):
+		layout_for(n)
+	elif panels_changed:
+		_place_panels()
+	_player_count = n
+	_active_seat = -1
+	for i in n:
+		if st.active_player_id != "" and st.players[i].id == st.active_player_id:
+			_active_seat = i
 
 	var top_ids := {}
 	for p in st.players:
 		for c in p.battlefield:
 			top_ids[c.id] = true
 	var seen := {}
-	var fields := {"top": [], "bottom": []}
+	var fields := {}
 	var hands := {"top": [], "bottom": []}
-	for seat in [_bottom, _top]:
-		if seat >= st.players.size() or (seat == _top and _top == _bottom):
-			continue
+	var cmds := {}
+	for seat in n:
 		var p: PlayerState = st.players[seat]
-		var pos := "bottom" if seat == _bottom else "top"
-		for c in _hand_cards(p, seat):
-			_collect(c, seen, hands[pos])
+		var key := _field_key(seat)
+		if key == "":
+			continue
+		fields[key] = []
+		cmds[seat] = []
+		if key == "top" or key == "bottom":
+			for c in _hand_cards(p, seat):
+				_collect(c, seen, hands[key])
 		for c in p.battlefield:
-			_collect(c, seen, fields[pos])
+			_collect(c, seen, fields[key])
 			for nested in _nested_attachments(c, top_ids):
-				_collect(nested, seen, fields[pos])
+				_collect(nested, seen, fields[key])
+		for c in command_cards(p):
+			_collect(c, seen, cmds[seat])
 	for id in _views.keys():
 		if not seen.has(id):
 			_free_view(id)
-	(_areas["bottom"] as PlayerArea).set_cards(fields["bottom"])
-	(_areas["top"] as PlayerArea).set_cards(fields["top"])
-	(_hands["bottom"] as HandFan).set_cards(hands["bottom"])
-	(_hands["top"] as HandFan).set_cards(hands["top"])
+	for key in ["bottom", "top"]:
+		(_areas[key] as PlayerArea).set_cards(fields.get(key, []))
+		(_hands[key] as HandFan).set_cards(hands[key])
+	_cmd_views.clear()
+	for seat in cmds:
+		_cmd_views[seat] = cmds[seat]
+		if _panels.has(seat):
+			var panel: OpponentPanel = _panels[seat]
+			panel.area.set_cards(fields[_field_key(seat)])
+			panel.set_commanders(cmds[seat])
+		else:
+			OpponentPanel.place_small(cmds[seat], _huds[_pos(seat)]["cmd"], 70.0)
+	for pos in ["top", "bottom"]:
+		var seat := _bottom if pos == "bottom" else _top
+		if not cmds.has(seat) or (pos == "top" and (_top == _bottom or not _panels.is_empty())):
+			OpponentPanel.place_small([], _huds[pos]["cmd"], 70.0)
 	_opp_count.text = "×%d" % hands["top"].size() if not hands["top"].is_empty() else ""
 	_place_opp_count()
 	_update_highlights()
 	_update_huds(st)
+	_update_turn_order(st)
 	if not _player_hl.is_empty():
 		set_player_highlights(_player_hl)
 	_phases.set_step(st.phase, st.step)
 	_stack.set_stack(st.raw.get("stack") if st.raw.get("stack") is Array else [], _player_names(st))
 	_prefetch(st)
+
+
+## Dove va il campo di un posto: "bottom", "top" (1 contro 1), "p<posto>" (riquadro) o "".
+func _field_key(seat: int) -> String:
+	if seat == _bottom:
+		return "bottom"
+	if _panels.has(seat):
+		return "p%d" % seat
+	if seat == _top:
+		return "top"
+	return ""
+
+
+## Carte della zona di comando da mostrare: comandanti, compagni e vanguard (come il sito;
+## gli "effetti" come "Commander Effect" restano fuori).
+static func command_cards(p: PlayerState) -> Array[Card]:
+	var out: Array[Card] = []
+	var cz: Variant = p.raw.get("commandZone")
+	if cz is Array:
+		for e in cz:
+			if e is Dictionary and (e.get("isCommander") == true or e.get("isCompanion") == true \
+					or e.get("isVanguard") == true):
+				out.append(Card.from_dict(e))
+	return out
+
+
+## Crea o libera i riquadri degli avversari per `n` giocatori (nessuno con 2). true se i
+## riquadri o i loro posti sono cambiati.
+func _sync_panels(n: int) -> bool:
+	var want := {}
+	if n > 2:
+		var slots: Array = SLOTS_BY_COUNT.get(n, SLOTS_BY_COUNT[4])
+		for i in range(1, n):
+			var seat := (_bottom + i) % n
+			want[seat] = slots[mini(i - 1, slots.size() - 1)]
+	for seat in _panels.keys():
+		if not want.has(seat):
+			var old: OpponentPanel = _panels[seat]
+			_panels.erase(seat)
+			# Le CardView sono del tavolo: tornano al tavolo prima di liberare il riquadro (subito
+			# dopo vengono ridisposte o liberate da _apply_state).
+			for v in old.area.lands() + old.area.front() + old.commander_views():
+				if is_instance_valid(v):
+					v.reparent(self, false)
+			old.queue_free()
+	for seat in want:
+		if not _panels.has(seat):
+			var panel := OpponentPanel.new()
+			panel.name = "Opponent%d" % seat
+			panel.seat = seat
+			panel.z_index = 2
+			panel.focus_toggled.connect(toggle_focus)
+			panel.avatar_clicked.connect(func(s: int, button: int) -> void: player_clicked.emit(s, button))
+			panel.zone_requested.connect(open_zone)
+			add_child(panel)
+			move_child(panel, _board.get_index() + 1)
+			_panels[seat] = panel
+	var changed := want != _slots
+	_slots = want
+	if not _panels.has(_focus_seat):
+		_focus_seat = -1
+	return changed
+
+
+func _place_panels() -> void:
+	for seat in _panels:
+		var panel: OpponentPanel = _panels[seat]
+		var focused: bool = seat == _focus_seat
+		var r: Array = PANEL_RECTS["focus" if focused else _slots.get(seat, "top")]
+		_set_rect(panel, r[0], r[1], r[2], r[3])
+		panel.focused = focused
+		panel.z_index = 20 if focused else 2
+		panel.area.queue_layout()
+
+
+func _update_turn_order(st: GameState) -> void:
+	for c in _turn_order.get_children():
+		c.queue_free()
+		_turn_order.remove_child(c)
+	_turn_names.clear()
+	_turn_active = -1
+	var n := st.players.size()
+	if n <= 2:
+		return
+	var start := _active_seat if _active_seat >= 0 else 0
+	for i in n:
+		var seat := (start + i) % n
+		var p: PlayerState = st.players[seat]
+		var nm := "Tu" if seat == _bottom and feed != null and feed.local_seat == seat else p.name
+		_turn_names.append(nm)
+		if i > 0:
+			_turn_order.add_child(_chip_label("→", DIM, null))
+		var on := seat == _active_seat
+		if on:
+			_turn_active = i
+		var sb := StyleBoxFlat.new()
+		sb.set_corner_radius_all(11)
+		sb.content_margin_left = 9
+		sb.content_margin_right = 9
+		sb.content_margin_top = 2
+		sb.content_margin_bottom = 2
+		sb.bg_color = GOLD if on else Color(0, 0, 0, 0.45)
+		sb.border_color = Color(1, 1, 1, 0.09)
+		sb.set_border_width_all(0 if on else 1)
+		var lost: bool = p.raw.get("hasLostGame") == true or p.raw.get("hasConceded") == true
+		var col := Color("#1a1006") if on else (Color(DIM, 0.5) if lost else DIM)
+		_turn_order.add_child(_chip_label(nm, col, sb))
+	_turn_order.add_child(_chip_label("turno %d" % st.turn_number, DIM, null))
+
+
+static func _chip_label(text: String, col: Color, sb: StyleBox) -> Label:
+	var l := Label.new()
+	l.text = text
+	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	l.add_theme_font_size_override("font_size", 12)
+	l.add_theme_color_override("font_color", col)
+	if sb != null:
+		l.add_theme_stylebox_override("normal", sb)
+	return l
 
 
 func _hand_cards(p: PlayerState, seat: int) -> Array[Card]:
@@ -705,7 +1020,63 @@ func _update_huds(st: GameState) -> void:
 		_set_zone(hud["library"], p.library_size)
 		_set_zone(hud["graveyard"], p.graveyard.size())
 		_set_zone(hud["exile"], p.exile.size())
+	var cmd_game := is_commander_game(st)
+	var me: PlayerState = st.players[_bottom] if _bottom < st.players.size() else null
+	for seat in _panels:
+		if seat >= st.players.size():
+			continue
+		var panel: OpponentPanel = _panels[seat]
+		panel.set_player(st.players[seat], commander_damage_from(st, me, seat) if cmd_game and me != null else -1)
+		panel.active = seat == _active_seat
 	_refresh_clocks()
+
+
+static func is_commander_game(st: GameState) -> bool:
+	if str(st.raw.get("gameType", "")).contains("Commander"):
+		return true
+	for p in st.players:
+		if not command_cards(p).is_empty():
+			return true
+	return false
+
+
+## Danno da comandante che `victim` ha ricevuto dai comandanti del posto `seat`. Il sito lo manda
+## in `players[i].commanderDamage: [{fromCommanderCardId, fromCommanderName, amount}]` (assente
+## finché è zero). Il proprietario si trova cercando la carta per id nelle zone visibili (campo,
+## zona di comando, cimitero, esilio); se manca, per nome tra i comandanti noti del posto.
+static func commander_damage_from(st: GameState, victim: PlayerState, seat: int) -> int:
+	var list: Variant = victim.raw.get("commanderDamage")
+	if not (list is Array) or seat < 0 or seat >= st.players.size():
+		return 0
+	var total := 0
+	for e in list:
+		if not (e is Dictionary):
+			continue
+		var cid := Card.to_int(e.get("fromCommanderCardId"), -1)
+		var nm := Card.to_str(e.get("fromCommanderName"))
+		if _commander_owner(st, cid, nm) == seat:
+			total += Card.to_int(e.get("amount"))
+	return total
+
+
+static func _commander_owner(st: GameState, card_id: int, name: String) -> int:
+	if card_id >= 0:
+		for i in st.players.size():
+			var p: PlayerState = st.players[i]
+			for zone in [p.battlefield, command_cards(p), p.graveyard, p.exile]:
+				for c: Card in zone:
+					if c.id == card_id:
+						var owner := Card.to_str(c.raw.get("ownerId"))
+						for j in st.players.size():
+							if owner != "" and st.players[j].id == owner:
+								return j
+						return i
+	if name != "":
+		for i in st.players.size():
+			for c in command_cards(st.players[i]):
+				if c.name == name:
+					return i
+	return -1
 
 
 static func _set_zone(b: Button, n: int) -> void:
@@ -719,8 +1090,10 @@ func _process(_delta: float) -> void:
 
 func _refresh_clocks() -> void:
 	var elapsed := Time.get_ticks_msec() - _clock_at
-	for seat in [_bottom, _top]:
-		var l: Label = _huds[_pos(seat)]["clock"]
+	var seats: Array = [_bottom, _top] if _panels.is_empty() else [_bottom] + _panels.keys()
+	for seat in seats:
+		var l: Label = (_panels[seat] as OpponentPanel).clock_label() if _panels.has(seat) \
+				else _huds[_pos(seat)]["clock"]
 		if not _clock_ms.has(seat):
 			l.visible = false
 			continue

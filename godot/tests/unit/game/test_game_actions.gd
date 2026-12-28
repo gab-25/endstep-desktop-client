@@ -82,6 +82,12 @@ func test_declare_attackers_empty_means_no_attack() -> void:
 	assert_eq_deep(GameActions.declare_attackers([]), {"type": "DECLARE_ATTACKERS", "attackers": []})
 
 
+## Più difensori (Commander): come il sito, attaccante -> index del difensore nel campo `blockers`.
+func test_declare_attackers_with_defenders() -> void:
+	assert_eq_deep(GameActions.declare_attackers([7, 9], {7: 0, 9.0: 2.0}),
+		{"type": "DECLARE_ATTACKERS", "attackers": [7, 9], "blockers": {"7": 0, "9": 2}})
+
+
 func test_blockers_keys_are_strings() -> void:
 	assert_eq_deep(
 		GameActions.declare_blockers({98: 4}),

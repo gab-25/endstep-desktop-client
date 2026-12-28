@@ -69,6 +69,8 @@ var _family := ""
 var _sent := false
 var _note := ""
 var _attackers: Array = []
+var _attack_to: Dictionary = {} # id attaccante -> index del difensore in modeOptions (più difensori)
+var _defender_idx := 0 # difensore corrente per i nuovi attaccanti
 var _confirm_empty := false
 var _blocks: Dictionary = {} # id bloccante -> [id attaccante, …]
 var _pending_blocker := -1
@@ -221,6 +223,9 @@ func _on_prompt(p: PendingAction) -> void:
 	_sent = false
 	_note = ""
 	_attackers = []
+	_attack_to = {}
+	var defs := _defenders(p)
+	_defender_idx = Card.to_int(defs[0].get("index"), 0) if not defs.is_empty() else 0
 	_blocks = {}
 	_targets = []
 	_pending_blocker = -1
@@ -469,10 +474,67 @@ func _local_player_id() -> String:
 	return st.players[feed.local_seat].id
 
 
+## Difensore quando la richiesta non elenca i difensori (uno solo possibile): l'avversario.
 func _defender_seat() -> int:
-	# TODO(Task 15): con più avversari il difensore si sceglie cliccandone il riquadro; l'azione
-	# DECLARE_ATTACKERS della mappa API però non ha un campo per il difensore.
-	return table.top_seat() if table != null else -1
+	return table.default_defender(feed.local_seat if feed != null else -1) if table != null else -1
+
+
+## Difensori possibili di DECLARE_ATTACKERS: `modeOptions` [{index, description, cardId?}] quando
+## sono più di uno (come il sito). Giocatori: description "<nome> (Player)"; planeswalker e
+## battaglie: cardId. Con un solo difensore la richiesta non serve sceglierlo.
+func _defenders(p: PendingAction = _prompt) -> Array:
+	if p == null or p.type != "DECLARE_ATTACKERS" or not (p.raw.get("modeOptions") is Array):
+		return []
+	var out: Array = []
+	for o in p.raw["modeOptions"]:
+		if o is Dictionary:
+			out.append(o)
+	return out if out.size() > 1 else []
+
+
+func _defender_option(index: int) -> Dictionary:
+	for o in _defenders():
+		if Card.to_int(o.get("index"), -1) == index:
+			return o
+	return {}
+
+
+## Posto del giocatore difensore, -1 se il difensore è una carta o non si riconosce.
+func _defender_option_seat(o: Dictionary) -> int:
+	if o.is_empty() or o.get("cardId") != null:
+		return -1
+	var nm := Card.to_str(o.get("description")).trim_suffix(" (Player)").strip_edges()
+	var st := feed.state if feed != null else null
+	if st != null:
+		for i in st.players.size():
+			if st.players[i].name == nm:
+				return i
+	return -1
+
+
+func _defender_index_for_seat(seat: int) -> int:
+	for o in _defenders():
+		if _defender_option_seat(o) == seat:
+			return Card.to_int(o.get("index"), -1)
+	return -1
+
+
+func _defender_index_for_card(id: int) -> int:
+	for o in _defenders():
+		if o.get("cardId") != null and Card.to_int(o["cardId"], -2) == id:
+			return Card.to_int(o.get("index"), -1)
+	return -1
+
+
+## Freccia verso il difensore di un attaccante: {to_id, to_seat}.
+func _attack_arrow_end(attacker: int) -> Dictionary:
+	if _defenders().is_empty():
+		return {"to_id": -1, "to_seat": _defender_seat()}
+	var o := _defender_option(Card.to_int(_attack_to.get(attacker, _defender_idx), -1))
+	if o.get("cardId") != null:
+		return {"to_id": Card.to_int(o["cardId"], -1), "to_seat": -1}
+	var seat := _defender_option_seat(o)
+	return {"to_id": -1, "to_seat": seat if seat >= 0 else _defender_seat()}
 
 
 # --- disegno della decisione --------------------------------------------------------------------
@@ -518,7 +580,16 @@ func _render() -> void:
 			for id in _option_ids():
 				hl[id] = "attacking" if _attackers.has(id) else "playable"
 			for id in _attackers:
-				arrows.append({"from": id, "to_id": -1, "to_seat": _defender_seat(), "color": RED})
+				var end := _attack_arrow_end(id)
+				arrows.append({"from": id, "to_id": end["to_id"], "to_seat": end["to_seat"], "color": RED})
+			var defs := _defenders()
+			for o in defs:
+				var on := Card.to_int(o.get("index"), -1) == _defender_idx
+				var dseat := _defender_option_seat(o)
+				if o.get("cardId") != null:
+					hl[Card.to_int(o["cardId"], -1)] = "selected" if on else "target"
+				elif dseat >= 0:
+					players[dseat] = "selected" if on else "target"
 			if _confirm_empty:
 				msg = "Non attacchi con nessuna creatura?"
 				buttons.append({"label": "Indietro", "action": _back_from_confirm})
@@ -528,9 +599,13 @@ func _render() -> void:
 				msg = "Scegli gli attaccanti · %d selezionat%s" % [_attackers.size(),
 					"o" if _attackers.size() == 1 else "i"]
 				sub = "Clic su una creatura per farla attaccare. A: tutte."
+				if not defs.is_empty():
+					var cur := Card.to_str(_defender_option(_defender_idx).get("description")).trim_suffix(" (Player)")
+					msg += " · contro %s" % cur
+					sub = "Clic su un avversario (ritratto) o un planeswalker per scegliere chi attaccare, poi sulle creature. A: tutte."
 				buttons.append({"label": "Nessun attacco", "action": _no_attack})
 				buttons.append({"label": "ATTACCA", "primary": true, "disabled": _attackers.is_empty(),
-					"action": func() -> void: _send(GameActions.declare_attackers(_attackers))})
+					"action": _confirm_attack})
 		"DECLARE_BLOCKERS":
 			var n := 0
 			for id in _option_ids():
@@ -627,19 +702,50 @@ func _on_ability_chosen(index: int) -> void:
 
 # --- attaccanti ---------------------------------------------------------------------------------
 
+## Clic su un attaccante possibile. Con più difensori: se attacca già un altro difensore passa a
+## quello corrente, altrimenti si toglie.
 func _toggle_attacker(id: int) -> void:
+	var multi := not _defenders().is_empty()
 	if _attackers.has(id):
-		_attackers.erase(id)
+		if multi and Card.to_int(_attack_to.get(id, -1), -1) != _defender_idx:
+			_attack_to[id] = _defender_idx
+		else:
+			_attackers.erase(id)
+			_attack_to.erase(id)
 	elif _option_ids().has(id):
 		_attackers.append(id)
+		if multi:
+			_attack_to[id] = _defender_idx
 	_confirm_empty = false
+	_render()
+
+
+func _remove_attacker(id: int) -> void:
+	_attackers.erase(id)
+	_attack_to.erase(id)
+	_render()
+
+
+func _choose_defender(index: int) -> void:
+	_defender_idx = index
 	_render()
 
 
 func _alpha_strike() -> void:
 	_attackers = _option_ids()
+	if not _defenders().is_empty():
+		_attack_to = {}
+		for id in _attackers:
+			_attack_to[id] = _defender_idx
 	_confirm_empty = false
 	_render()
+
+
+func _confirm_attack() -> void:
+	if _defenders().is_empty():
+		_send(GameActions.declare_attackers(_attackers))
+	else:
+		_send(GameActions.declare_attackers(_attackers, _attack_to))
 
 
 func _back_from_confirm() -> void:
@@ -776,6 +882,10 @@ func _on_player_clicked(seat: int, button: int) -> void:
 			if _is_player_option(o) and _player_seat(o) == seat:
 				_toggle_target(_target_key(o))
 				return
+	elif _prompt.type == "DECLARE_ATTACKERS":
+		var idx := _defender_index_for_seat(seat)
+		if idx >= 0:
+			_choose_defender(idx)
 
 
 # --- clic sulle carte ---------------------------------------------------------------------------
@@ -791,10 +901,13 @@ func _on_card_clicked(id: int, button: int) -> void:
 			if button == MOUSE_BUTTON_LEFT and _option_ids().has(id):
 				_send(GameActions.tap_mana(id))
 		"DECLARE_ATTACKERS":
-			if button == MOUSE_BUTTON_LEFT:
+			var def_idx := _defender_index_for_card(id)
+			if button == MOUSE_BUTTON_LEFT and def_idx >= 0 and not _option_ids().has(id):
+				_choose_defender(def_idx)
+			elif button == MOUSE_BUTTON_LEFT:
 				_toggle_attacker(id)
 			elif button == MOUSE_BUTTON_RIGHT and _attackers.has(id):
-				_toggle_attacker(id)
+				_remove_attacker(id)
 		"DECLARE_BLOCKERS":
 			_block_click(id, button)
 		"CHOOSE_TARGETS":

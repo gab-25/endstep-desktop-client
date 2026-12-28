@@ -82,8 +82,13 @@ static func mulligan_special(value: String) -> Dictionary:
 
 # Combattimento e bersagli
 
-static func declare_attackers(ids: Array) -> Dictionary:
-	return {"type": "DECLARE_ATTACKERS", "attackers": _ints(ids)}
+## defenders: null (un solo difensore, campo assente) oppure {idAttaccante: index del difensore
+## in modeOptions}, che il sito manda nel campo `blockers`.
+static func declare_attackers(ids: Array, defenders: Variant = null) -> Dictionary:
+	var payload := {"type": "DECLARE_ATTACKERS", "attackers": _ints(ids)}
+	if defenders is Dictionary:
+		payload["blockers"] = _int_map(defenders)
+	return payload
 
 
 ## blocks: {idBloccante: idAttaccante}. assignments: null (campo assente) oppure

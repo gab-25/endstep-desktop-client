@@ -1,5 +1,7 @@
 extends SceneTree
-## Uso: bash scripts/godot.sh -s tools/decision_snapshot.gd -- [--kind=blockers|attackers|targets|priority|yesno|number|ability|type|mode|name|mulligan|library|scry|damage|sideboard|generic] [--wait=ms]
+## Uso: bash scripts/godot.sh -s tools/decision_snapshot.gd -- [--kind=blockers|attackers|targets|priority|yesno|number|ability|type|mode|name|mulligan|library|scry|damage|sideboard|generic|commander4p|commander4p_focus|commander3p] [--wait=ms]
+## commander4p/commander3p: tavolo a più giocatori dalla fixture reale `game_state_4p.json`
+## (con qualche creatura in più, sintetica) e una dichiarazione di attacco con più difensori.
 ## Tavolo con uno stato sintetico e una decisione sul tavolo (come il mockup "Sul tavolo:
 ## bloccanti" di `mockup-decisioni-9c34.html`), guidata dal DecisionController; mulligan,
 ## library, scry, damage, sideboard e generic sono le finestre sopra il tavolo. Salva
@@ -155,6 +157,39 @@ static func _state(kind: String) -> Dictionary:
 	return d
 
 
+## Stato reale a 4 giocatori (fixture) con qualche permanente in più per riempire il tavolo.
+static func _multiplayer_state(kind: String) -> Dictionary:
+	var d: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://tests/fixtures/game_state_4p.json"))
+	var players: Array = d["players"]
+	if kind == "commander3p":
+		players.pop_back()
+	var me: Dictionary = players[0]
+	me["battlefield"] = [_land(1, "Forest"), _land(2, "Forest", true), _land(3, "Forest", true),
+		_card(10, "Generous Ent", {"power": 5, "toughness": 7}),
+		_card(11, "Avenging Hunter", {"power": 5, "toughness": 5}),
+		_card(12, "Llanowar Elves", {"power": 1, "toughness": 1})]
+	me["commanderDamage"] = [{"fromCommanderCardId": 302, "fromCommanderName": "Marwyn, the Nurturer", "amount": 6}]
+	players[1]["battlefield"].append_array([_land(30, "Forest"), _card(31, "Elvish Mystic", {"power": 1, "toughness": 1})])
+	players[2]["battlefield"].append_array([_land(32, "Forest", true), _land(33, "Forest", true),
+		_card(34, "Craterhoof Behemoth", {"power": 5, "toughness": 5}), _card(35, "Eternal Witness", {"power": 2, "toughness": 1}),
+		_card(36, "Marwyn, the Nurturer", {"power": 3, "toughness": 3, "isCommander": true})])
+	players[2]["commandZone"] = [players[2]["commandZone"][1]]
+	d["activePlayerId"] = "0"
+	d["turnNumber"] = 7
+	d["phase"] = "COMBAT_DECLARE_ATTACKERS"
+	d["step"] = "COMBAT_DECLARE_ATTACKERS"
+	var defenders: Array = []
+	for i in range(1, players.size()):
+		defenders.append({"index": i - 1, "description": "%s (Player)" % players[i]["name"]})
+	d["pendingAction"] = null if kind == "commander4p_focus" else {"type": "DECLARE_ATTACKERS",
+		"message": "Declare attackers", "cardOptions": [
+			{"id": 10, "name": "Generous Ent", "zone": "Battlefield"},
+			{"id": 11, "name": "Avenging Hunter", "zone": "Battlefield"},
+			{"id": 12, "name": "Llanowar Elves", "zone": "Battlefield"}],
+		"modeOptions": defenders, "min": 0, "max": 3, "contextType": "combat", "promptVersion": 50}
+	return d
+
+
 func _init() -> void:
 	var kind := "blockers"
 	var wait_ms := 4000
@@ -173,10 +208,20 @@ func _init() -> void:
 	var ctl := DecisionController.new()
 	root.add_child(ctl)
 	ctl.bind(feed, table)
-	feed.push(_state(kind))
+	if kind.begins_with("commander"):
+		feed.local_seat = 0
+		feed.push(_multiplayer_state(kind))
+	else:
+		feed.push(_state(kind))
 	await process_frame
 	await process_frame
 	match kind:
+		"commander4p", "commander3p":
+			table.card_clicked.emit(10, MOUSE_BUTTON_LEFT) # contro Player B
+			table.player_clicked.emit(2, MOUSE_BUTTON_LEFT) # poi contro Player C
+			table.card_clicked.emit(11, MOUSE_BUTTON_LEFT)
+		"commander4p_focus":
+			table.toggle_focus(2)
 		"blockers": # come il mockup: Ent su Rats, Hunter su Troll, Elves non blocca
 			table.card_clicked.emit(10, MOUSE_BUTTON_LEFT)
 			table.card_clicked.emit(20, MOUSE_BUTTON_LEFT)
