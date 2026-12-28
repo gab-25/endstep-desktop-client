@@ -230,6 +230,8 @@ func test_texture_ready_when_cached_before_info() -> void:
 	_serve_cards([_entry("Elvish Mystic", "abc-1")])
 	_serve_image("/img/abc-1-n.jpg")
 	await _load_one(cat, "Elvish Mystic")
+	# Immagine su disco ma metadati non salvati (o scaduti): la texture arriva dopo il batch.
+	DirAccess.remove_absolute(CACHE + "/" + CardCatalogScript.INFO_FILE)
 	var cat2 := _make_catalog()
 	server.requests.clear()
 	watch_signals(cat2)
@@ -319,6 +321,58 @@ func test_invalid_scryfall_id_writes_nothing() -> void:
 	assert_eq(_count("/img/"), 0)
 	assert_false(FileAccess.file_exists("user://cache/x-normal.jpg"))
 	assert_false(FileAccess.file_exists(CACHE + "/../x-normal.jpg"))
+
+
+## I metadati del batch restano su disco accanto alle immagini: al riavvio la carta in cache si
+## mostra subito, senza aspettare l'API.
+func test_info_persisted_between_instances() -> void:
+	_serve_cards([_entry("Elvish Mystic", "abc-1")])
+	_serve_image("/img/abc-1-n.jpg")
+	cat.wall_clock = func() -> float: return 1000000.0
+	await _load_one(cat, "Elvish Mystic")
+	assert_true(FileAccess.file_exists(CACHE + "/" + CardCatalogScript.INFO_FILE))
+	server.requests.clear()
+	var cat2 := _make_catalog()
+	cat2.wall_clock = func() -> float: return 1000000.0 + 3 * 86400.0
+	assert_eq(cat2.info("Elvish Mystic").get("cmc"), 2, "metadati letti dal disco")
+	assert_ne(cat2.texture("Elvish Mystic"), cat2.placeholder(), "immagine subito, senza batch")
+	cat2.request(["Elvish Mystic"])
+	await wait_physics_frames(5)
+	assert_eq(_count("/api/public/v1/cards/batch"), 0)
+	assert_eq(_count("/img/"), 0)
+
+
+func test_info_expires_after_ttl() -> void:
+	_serve_cards([_entry("Elvish Mystic", "abc-1")])
+	_serve_image("/img/abc-1-n.jpg")
+	cat.wall_clock = func() -> float: return 1000000.0
+	await _load_one(cat, "Elvish Mystic")
+	server.requests.clear()
+	var cat2 := _make_catalog()
+	cat2.wall_clock = func() -> float: return 1000000.0 + cat2.info_ttl_secs + 1.0
+	assert_eq(cat2.info("Elvish Mystic"), {}, "più vecchi di 7 giorni: si richiedono")
+	cat2.request(["Elvish Mystic"])
+	await wait_until(func(): return cat2.info("Elvish Mystic") != {}, 5)
+	assert_eq(_count("/api/public/v1/cards/batch"), 1)
+	assert_almost_eq(cat2.info_ttl_secs, 7 * 86400.0, 1.0)
+
+
+## I nomi sconosciuti al server restano assenti solo per la sessione, come prima; un file
+## rovinato si ignora.
+func test_absent_names_not_persisted_and_bad_file_ignored() -> void:
+	_serve_cards([])
+	cat.request(["Ghost"])
+	await wait_until(func(): return _count("/api/public/v1/cards/batch") == 1 and not cat._in_flight, 5)
+	var cat2 := _make_catalog()
+	cat2.request(["Ghost"])
+	await wait_until(func(): return _count("/api/public/v1/cards/batch") == 2 and not cat2._in_flight, 5)
+	assert_eq(_count("/api/public/v1/cards/batch"), 2, "nuova sessione: si richiede")
+	DirAccess.make_dir_recursive_absolute(CACHE)
+	var f := FileAccess.open(CACHE + "/" + CardCatalogScript.INFO_FILE, FileAccess.WRITE)
+	f.store_string("{non json")
+	f.close()
+	var cat3 := _make_catalog()
+	assert_eq(cat3.info("Ghost"), {})
 
 
 func test_index_persists_between_instances() -> void:

@@ -2,6 +2,9 @@ extends Node
 ## Autoload `CardCatalog`: metadati delle carte (API batch di Endstep) e immagini di Scryfall con
 ## cache su disco. Le immagini si scaricano con HTTPRequest dedicati, senza cookie di Endstep.
 ## Dopo un errore (nome o immagine) non si riprova prima di `retry_secs`.
+## I metadati del batch si salvano accanto alle immagini (INFO_FILE) e valgono `info_ttl_secs`:
+## al riavvio le carte in cache si mostrano senza aspettare l'API. I nomi sconosciuti al server
+## restano assenti solo per la sessione.
 
 signal texture_ready(card_name: String, size: String)
 signal info_ready(card_name: String)
@@ -12,6 +15,8 @@ const MAX_DOWNLOADS := 4
 const SIZES := ["small", "normal", "large", "artCrop"]
 const CARD_W := 488
 const CARD_H := 680
+const INFO_FILE := "cards_info.json"
+const INFO_VERSION := 1
 
 ## Iniettabili (test).
 var api: ApiClient = null
@@ -25,8 +30,13 @@ var require_https := true
 var use_session_api := true
 var api_retry_secs: float = 1.0
 var clock: Callable = func() -> float: return Time.get_ticks_msec() / 1000.0
+## Orologio reale (secondi Unix) per la scadenza dei metadati salvati.
+var wall_clock: Callable = func() -> float: return Time.get_unix_time_from_system()
+var info_ttl_secs: float = 7.0 * 86400.0
 
 var _info: Dictionary = {} # nome -> card
+var _info_time: Dictionary = {} # nome -> secondi Unix dello scaricamento
+var _info_loaded := false
 var _queue: Array = [] # nomi da chiedere
 var _queued: Dictionary = {}
 var _name_fail: Dictionary = {} # nome -> istante dell'errore
@@ -55,6 +65,7 @@ func _exit_tree() -> void:
 
 
 func request(names: Array) -> void:
+	_ensure_info()
 	var now := _now()
 	for n in names:
 		var nm := str(n)
@@ -68,6 +79,7 @@ func request(names: Array) -> void:
 
 
 func info(card_name: String) -> Dictionary:
+	_ensure_info()
 	return _info.get(card_name, {})
 
 
@@ -86,6 +98,7 @@ func card_back() -> Texture2D:
 func texture(card_name: String, size: String = "normal") -> Texture2D:
 	if card_name == HIDDEN:
 		return card_back()
+	_ensure_info()
 	if not _info.has(card_name):
 		_wanted[card_name + "\n" + size] = true
 		request([card_name])
@@ -198,9 +211,12 @@ func _fetch(batch: Array) -> void:
 				continue
 			var nm := str(e.get("name", e["card"].get("name", "")))
 			_info[nm] = e["card"]
+			_info_time[nm] = _wall()
 			found[nm] = true
 	elif r.ok:
 		Log.warn("risposta del catalogo carte inattesa")
+	if not found.is_empty():
+		_save_info()
 	for n in batch:
 		if found.has(n):
 			info_ready.emit(n)
@@ -327,6 +343,55 @@ static func _decode(body: PackedByteArray) -> Image:
 	if err != OK or img.is_empty():
 		return null
 	return img
+
+
+# --- metadati su disco -------------------------------------------------------------------------
+
+func _wall() -> float:
+	return float(wall_clock.call())
+
+
+## Prima lettura dei metadati salvati: solo le voci valide e più giovani di `info_ttl_secs`.
+func _ensure_info() -> void:
+	if _info_loaded:
+		return
+	_info_loaded = true
+	var f := FileAccess.open(cache_dir.path_join(INFO_FILE), FileAccess.READ)
+	if f == null:
+		return
+	var d = JsonUtil.parse(f.get_as_text())
+	if not (d is Dictionary) or Card.to_int(d.get("v"), -1) != INFO_VERSION or not (d.get("cards") is Dictionary):
+		return
+	var now := _wall()
+	for nm in d["cards"]:
+		var e: Variant = d["cards"][nm]
+		if not (e is Dictionary and e.get("card") is Dictionary and (e.get("t") is float or e.get("t") is int)):
+			continue
+		var t := float(e["t"])
+		if now - t > info_ttl_secs or t > now + 86400.0:
+			continue
+		if not _info.has(nm):
+			_info[nm] = e["card"]
+			_info_time[nm] = t
+
+
+## Riscrive il file con le voci non scadute (scrittura su file temporaneo e rinomina).
+func _save_info() -> void:
+	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(cache_dir))
+	var now := _wall()
+	var cards := {}
+	for nm in _info:
+		var t := float(_info_time.get(nm, now))
+		if now - t <= info_ttl_secs:
+			cards[nm] = {"t": t, "card": _info[nm]}
+	var path := cache_dir.path_join(INFO_FILE)
+	var tmp := path + ".tmp"
+	var f := FileAccess.open(tmp, FileAccess.WRITE)
+	if f == null:
+		return
+	f.store_string(JSON.stringify({"v": INFO_VERSION, "cards": cards}))
+	f.close()
+	DirAccess.rename_absolute(tmp, path)
 
 
 # --- cache su disco ------------------------------------------------------------------------
