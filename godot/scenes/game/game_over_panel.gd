@@ -63,6 +63,9 @@ func show_result(outcome: String, score: String, reason: String) -> void:
 		"lose":
 			_title.text = "Sconfitta"
 			_title.add_theme_color_override("font_color", LOSE)
+		"aborted":
+			_title.text = "Partita interrotta"
+			_title.add_theme_color_override("font_color", LOSE)
 		_:
 			_title.text = "Partita terminata"
 			_title.add_theme_color_override("font_color", GOLD_LIGHT)
@@ -78,10 +81,11 @@ func set_reason(reason: String) -> void:
 	_reason.visible = reason != ""
 
 
-## Esito per il posto locale: dal campo `winner`/`winnerId`/`winnerIndex` del payload se c'è,
-## altrimenti dal punteggio del match se non è in parità, altrimenti dall'ultimo GAME_OUTCOME visto
+## Esito per il posto locale: dal campo `winner`/`winnerId`/... del payload se c'è; con 2 giocatori
+## e posto 0 o 1 dal punteggio del match se non è in parità; altrimenti dall'ultimo GAME_OUTCOME
 ## (`last_winner`, -1 se nessuno). "none" per lo spettatore o se non si capisce.
-static func outcome_for(info: Dictionary, local_seat: int, last_winner: int, players: Array = []) -> String:
+static func outcome_for(info: Dictionary, local_seat: int, last_winner: int, player_count: int = 2,
+		players: Array = []) -> String:
 	if local_seat < 0:
 		return "none"
 	for k in ["winner", "winnerId", "winnerIndex", "winnerSeat"]:
@@ -90,7 +94,8 @@ static func outcome_for(info: Dictionary, local_seat: int, last_winner: int, pla
 			if w >= 0:
 				return "win" if w == local_seat else "lose"
 	var s: Variant = info.get("matchScore")
-	if s is Dictionary and s.has("player0Wins") and s.has("player1Wins"):
+	if player_count <= 2 and local_seat <= 1 and s is Dictionary \
+			and s.has("player0Wins") and s.has("player1Wins"):
 		var a := Card.to_int(s["player0Wins"])
 		var b := Card.to_int(s["player1Wins"])
 		if a != b:
@@ -110,10 +115,19 @@ static func _seat_of(v: Variant, players: Array) -> int:
 	return -1
 
 
-## "2–1" (le tue vittorie prima), "" se il punteggio non c'è. Lo spettatore: giocatore 0 – 1.
-static func format_score(info: Dictionary, local_seat: int) -> String:
+## "2–1" (le tue vittorie prima) con 2 giocatori. Con più giocatori solo le tue vittorie
+## ("Vittorie: 2"), se il server le manda come `player<N>Wins`; altrimenti "". Lo spettatore di
+## un 1 contro 1: giocatore 0 – giocatore 1.
+static func format_score(info: Dictionary, local_seat: int, player_count: int = 2) -> String:
 	var s: Variant = info.get("matchScore")
-	if not (s is Dictionary) or not s.has("player0Wins") or not s.has("player1Wins"):
+	if not (s is Dictionary):
+		return ""
+	if player_count > 2:
+		var k := "player%dWins" % local_seat
+		if local_seat < 0 or not s.has(k):
+			return ""
+		return "Vittorie: %d" % Card.to_int(s[k])
+	if not s.has("player0Wins") or not s.has("player1Wins"):
 		return ""
 	var a := Card.to_int(s["player0Wins"])
 	var b := Card.to_int(s["player1Wins"])

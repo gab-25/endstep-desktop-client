@@ -21,12 +21,16 @@ class FakeFeed:
 	extends GameFeed
 	var games := 0
 	var matches := 0
+	var accept := true
 	func concede_game() -> bool:
 		games += 1
-		return true
+		return accept
 	func concede_match() -> bool:
 		matches += 1
-		return true
+		return accept
+	func push(d: Dictionary) -> void:
+		state = GameState.from_dict(d)
+		state_changed.emit(state)
 
 
 class FakeSocket:
@@ -161,3 +165,131 @@ func test_chat_hidden_in_replay_and_menu_too() -> void:
 	screen.open_feed(rf)
 	assert_false(screen.chat().visible)
 	assert_false(screen.menu().visible)
+
+
+func _gs(game: String, nplayers := 2) -> Dictionary:
+	var ps := []
+	for i in nplayers:
+		ps.append({"id": str(i), "name": "P%d" % i, "life": 20, "librarySize": 40, "handSize": 0,
+			"hand": [], "battlefield": [], "graveyard": [], "exile": []})
+	return {"gameId": game, "phase": "MAIN1", "step": "MAIN1", "turnNumber": 1, "sequenceNumber": 1,
+		"players": ps, "stack": []}
+
+
+func test_error_end_is_neutral_even_after_game_outcome() -> void:
+	feed.event_received.emit({"type": "GAME_OUTCOME", "playerIndex": 0})
+	feed.end_reason = "Connessione alla partita persa"
+	feed.connection_changed.emit("ended")
+	var p := screen.game_over_panel()
+	assert_eq(p.title_text(), "Partita interrotta")
+	assert_eq(p.reason_text(), "Connessione alla partita persa")
+
+
+func test_outcome_reset_at_game_start() -> void:
+	feed.event_received.emit({"type": "GAME_OUTCOME", "playerIndex": 0})
+	feed.event_received.emit({"type": "GAME_STARTED"})
+	feed.game_over.emit({"matchScore": {"isMatchOver": true}})
+	assert_eq(screen.game_over_panel().title_text(), "Partita terminata")
+
+
+func test_seats_2_and_3_ignore_player01_score() -> void:
+	feed.local_seat = 2
+	feed.push(_gs("g", 4))
+	var info := {"matchScore": {"isMatchOver": true, "player0Wins": 2, "player1Wins": 0}}
+	feed.game_over.emit(info)
+	assert_eq(screen.game_over_panel().title_text(), "Partita terminata")
+	assert_eq(screen.game_over_panel().score_text(), "")
+	assert_eq(GameOverPanel.outcome_for({"winnerId": "2"}, 2, -1, 4,
+		feed.state.players), "win")
+	assert_eq(GameOverPanel.outcome_for({}, 3, 3, 4), "win")
+	assert_eq(GameOverPanel.format_score({"matchScore": {"player2Wins": 1, "player0Wins": 2}}, 2, 4), "Vittorie: 1")
+
+
+func test_conceded_match_shows_defeat_note() -> void:
+	feed.push(_gs("g"))
+	var m := screen.menu()
+	m.match_button().pressed.emit()
+	m.confirm_button().pressed.emit()
+	assert_true(m.match_button().disabled)
+	assert_true(m.game_button().disabled)
+	feed.game_over.emit(_over(2, 0)) # il punteggio direbbe vittoria
+	var p := screen.game_over_panel()
+	assert_eq(p.title_text(), "Sconfitta")
+	assert_eq(p.reason_text(), "Hai abbandonato il match")
+
+
+func test_concede_game_disables_until_next_game() -> void:
+	feed.push(_gs("g1"))
+	var m := screen.menu()
+	m.game_button().pressed.emit()
+	m.confirm_button().pressed.emit()
+	assert_true(m.game_button().disabled)
+	assert_false(m.match_button().disabled)
+	feed.push(_gs("g2"))
+	assert_false(m.game_button().disabled)
+
+
+func test_concede_failure_warns_and_keeps_buttons() -> void:
+	feed.accept = false
+	var m := screen.menu()
+	m.game_button().pressed.emit()
+	m.confirm_button().pressed.emit()
+	assert_eq(m.notice_text(), "Abbandono non inviato: connessione in corso…")
+	assert_false(m.game_button().disabled)
+	assert_false(m.match_button().disabled)
+
+
+func test_double_confirm_sends_once() -> void:
+	var m := screen.menu()
+	m.game_button().pressed.emit()
+	m.confirm_button().pressed.emit()
+	m.confirm_button().pressed.emit()
+	assert_eq(feed.games, 1)
+
+
+func test_escape_closes_confirm() -> void:
+	var m := screen.menu()
+	m.game_button().pressed.emit()
+	var ev := InputEventAction.new()
+	ev.action = "ui_cancel"
+	ev.pressed = true
+	m._input(ev)
+	assert_false(m.confirm_visible())
+	assert_eq(feed.games, 0)
+
+
+func test_menu_follows_seat() -> void:
+	feed.local_seat = -1
+	feed.push(_gs("g"))
+	assert_false(screen.menu().visible)
+	feed.local_seat = 0
+	feed.push(_gs("g"))
+	assert_true(screen.menu().visible)
+
+
+func test_chat_backlog_sorted_and_refusals() -> void:
+	screen.chat().add_message({"messageId": "z", "username": "B", "message": "dopo", "ts": 3000})
+	screen.apply_backlog({"chat": [
+		{"messageId": "y", "username": "A", "message": "prima", "ts": 1000},
+		{"messageId": "z", "username": "B", "message": "dopo", "ts": 3000}]})
+	assert_eq(screen.chat().message_texts(), ["A: prima", "B: dopo"])
+	sock.envelope_received.emit({"type": "CHAT_REFUSED", "matchId": "m1", "payload": {"reason": "spectator_muted"}})
+	assert_eq(screen.chat().notice_text(), "Gli spettatori non possono scrivere in questa partita.")
+	sock.envelope_received.emit({"type": "CHAT_REFUSED", "matchId": "m1", "payload": {"reason": "boh"}})
+	assert_eq(screen.chat().notice_text(), "Messaggio rifiutato")
+	sock.envelope_received.emit({"type": "CHAT_MUTE", "payload": {"mute": {"reason": "x", "mutedUntil": "2099-01-01T00:00:00Z"}}})
+	assert_eq(screen.chat().notice_text(), "Chat silenziata")
+
+
+func test_lifecycle_after_queue_free() -> void:
+	var s2: GameScreen = load("res://scenes/game/game_screen.tscn").instantiate()
+	s2.chat_socket = sock
+	s2.match_id = "m1"
+	add_child(s2)
+	s2.open_feed(feed)
+	s2.queue_free()
+	await get_tree().process_frame
+	sock.envelope_received.emit({"type": "CHAT", "matchId": "m1", "payload": {"message": "x", "messageId": "q"}})
+	feed.connection_changed.emit("reconnecting")
+	feed.game_over.emit(_over(1, 0))
+	assert_false(is_instance_valid(s2))

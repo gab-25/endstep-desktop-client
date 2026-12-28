@@ -32,7 +32,10 @@ var _over: GameOverPanel
 var _replay_anchor: Control
 var _last_winner := -1
 var _over_shown := false
-var _owns_feed := false
+var _owned_feed: MatchService = null
+var _conceded_match := false
+var _game_id := ""
+var _was_reconnecting := false
 
 
 func _ready() -> void:
@@ -50,12 +53,21 @@ func _ready() -> void:
 	_ctl.settings = settings
 	add_child(_ctl)
 	_build_layer()
-	if chat_socket != null:
-		chat_socket.envelope_received.connect(_on_envelope)
+	_connect_socket()
 	if feed != null:
 		var f := feed
 		feed = null
 		open_feed(f)
+
+
+func _enter_tree() -> void:
+	_connect_socket()
+
+
+func _connect_socket() -> void:
+	if chat_socket != null and chat_socket.has_signal("envelope_received") \
+			and not chat_socket.envelope_received.is_connected(_on_envelope):
+		chat_socket.envelope_received.connect(_on_envelope)
 
 
 func _build_layer() -> void:
@@ -133,9 +145,9 @@ func open_match(id: String) -> void:
 		ms.jar = session.api.jar
 		ms.user_name = str(session.user.get("username", ""))
 	ms.configure(chat_socket, game_socket_factory)
-	_owns_feed = true
 	add_child(ms)
 	open_feed(ms)
+	_owned_feed = ms
 	ms.attach(id)
 	_load_backlog()
 
@@ -151,8 +163,17 @@ func open_feed(f: GameFeed) -> void:
 		feed = f
 		return
 	_unbind()
+	if _owned_feed != null and _owned_feed != f:
+		_owned_feed.queue_free()
+		_owned_feed = null
 	feed = f
 	_last_winner = -1
+	_conceded_match = false
+	_game_id = ""
+	_was_reconnecting = false
+	_menu.set_game_enabled(true)
+	_menu.set_match_enabled(true)
+	_menu.show_notice("")
 	_over_shown = false
 	_over.visible = false
 	_banner.visible = false
@@ -162,8 +183,9 @@ func open_feed(f: GameFeed) -> void:
 	f.connection_changed.connect(_on_connection)
 	f.game_over.connect(_on_game_over)
 	f.event_received.connect(_on_event)
-	_menu.visible = not f.is_replay
+	f.state_changed.connect(_on_state)
 	_chat.visible = not f.is_replay
+	_refresh_menu()
 	_on_connection(str(f.get("status")) if f.get("status") != null else "")
 
 
@@ -171,14 +193,15 @@ func _unbind() -> void:
 	if feed == null:
 		return
 	for pair in [[feed.connection_changed, _on_connection], [feed.game_over, _on_game_over],
-			[feed.event_received, _on_event]]:
+			[feed.event_received, _on_event], [feed.state_changed, _on_state]]:
 		if (pair[0] as Signal).is_connected(pair[1]):
 			(pair[0] as Signal).disconnect(pair[1])
 
 
 func _exit_tree() -> void:
 	_unbind()
-	if chat_socket != null and chat_socket.envelope_received.is_connected(_on_envelope):
+	if chat_socket != null and chat_socket.has_signal("envelope_received") \
+			and chat_socket.envelope_received.is_connected(_on_envelope):
 		chat_socket.envelope_received.disconnect(_on_envelope)
 
 
@@ -187,13 +210,34 @@ func _exit_tree() -> void:
 func _on_connection(status: String) -> void:
 	if status == "reconnecting":
 		_banner.visible = true
+		_was_reconnecting = true
 	elif status == "live" or status == "ended" or status == "connecting":
 		_banner.visible = false
-	if status == "ended":
+	if status == "live" and _was_reconnecting:
+		_was_reconnecting = false
+		if feed != null and not feed.is_replay:
+			_load_backlog()
+	if status == "ended" and feed != null:
 		if _over_shown:
-			_over.set_reason(feed.end_reason)
+			if _over.reason_text() == "" and feed.end_reason != "":
+				_over.set_reason(feed.end_reason)
 		else:
-			_show_over({}, feed.end_reason)
+			_show_over(null, feed.end_reason)
+
+
+func _on_state(s: GameState) -> void:
+	if s != null and s.game_id != _game_id:
+		if _game_id != "":
+			_last_winner = -1
+			_menu.set_game_enabled(true)
+		_game_id = s.game_id
+	_refresh_menu()
+
+
+func _refresh_menu() -> void:
+	_menu.visible = feed != null and not feed.is_replay and feed.local_seat >= 0 and not _over_shown
+	if not _menu.visible:
+		_menu.close_all()
 
 
 func _on_event(e: Dictionary) -> void:
@@ -201,27 +245,43 @@ func _on_event(e: Dictionary) -> void:
 		_last_winner = Card.to_int(e["playerIndex"], -1)
 	elif e.get("type") == "GAME_STARTED":
 		_last_winner = -1
+		_menu.set_game_enabled(true)
 
 
 func _on_game_over(info: Dictionary) -> void:
 	_show_over(info, feed.end_reason if feed != null else "")
 
 
-func _show_over(info: Dictionary, reason: String) -> void:
+## `info` null: fine per errore, senza game_over (esito neutro "Partita interrotta").
+func _show_over(info: Variant, reason: String) -> void:
 	_over_shown = true
-	_menu.close_all()
-	_menu.visible = false
+	_refresh_menu()
 	var seat := feed.local_seat if feed != null else -1
 	var players: Array = feed.state.players if feed != null and feed.state != null else []
-	_over.show_result(GameOverPanel.outcome_for(info, seat, _last_winner, players),
-			GameOverPanel.format_score(info, seat), reason)
+	if _conceded_match:
+		_over.show_result("lose", GameOverPanel.format_score(info if info is Dictionary else {}, seat, players.size()),
+				"Hai abbandonato il match")
+	elif info == null:
+		_over.show_result("aborted", "", reason)
+	else:
+		_over.show_result(GameOverPanel.outcome_for(info, seat, _last_winner, players.size(), players),
+				GameOverPanel.format_score(info, seat, players.size()), reason)
 
 
 # --- abbandono -----------------------------------------------------------------------------------
 
 func _concede(method: String) -> void:
-	if feed != null and feed.has_method(method):
-		feed.call(method)
+	if feed == null or not feed.has_method(method):
+		return
+	var ok: bool = feed.call(method)
+	if not ok:
+		_menu.show_notice("Abbandono non inviato: connessione in corso…")
+		return
+	_menu.show_notice("")
+	_menu.set_game_enabled(false)
+	if method == "concede_match":
+		_conceded_match = true
+		_menu.set_match_enabled(false)
 
 
 # --- chat ----------------------------------------------------------------------------------------
@@ -253,7 +313,29 @@ func _on_envelope(msg: Dictionary) -> void:
 	elif type == "CHAT_REFUSED":
 		var id2 := str(p.get("matchId", msg.get("matchId", "")))
 		if id2 == "" or id2 == match_id:
-			_chat.show_notice("Messaggio non inviato: " + str(p.get("reason", p.get("message", "rifiutato"))))
+			_chat.show_notice(refusal_text(str(p.get("reason", ""))))
+	elif type == "CHAT_MUTE":
+		var m: Variant = p.get("mute")
+		if m is Dictionary and not m.is_empty() and Card.to_int(m.get("remainingMs"), 1) > 0:
+			_chat.show_notice("Chat silenziata")
+		else:
+			_chat.show_notice("")
+
+
+## Motivi noti di CHAT_REFUSED (dal bundle del sito); gli altri: testo generico.
+static func refusal_text(reason: String) -> String:
+	match reason:
+		"quick_replies_only":
+			return "Puoi usare solo le risposte rapide."
+		"quick_reply_too_soon":
+			return "Risposta rapida troppo ravvicinata: attendi un momento."
+		"quick_reply_repeat":
+			return "Risposta rapida già inviata."
+		"spectator_muted":
+			return "Gli spettatori non possono scrivere in questa partita."
+		"unknown_quick_reply":
+			return "Risposta rapida sconosciuta."
+	return "Messaggio rifiutato"
 
 
 func _send_chat(text: String) -> void:

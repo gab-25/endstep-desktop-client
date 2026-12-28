@@ -117,7 +117,11 @@ func _add(it: Dictionary, live: bool) -> void:
 		_ids[id] = true
 	var who := str(it.get("username", "")) if not it.get("identityHidden", false) else "Avversario"
 	var line := ("%s: %s" % [who, text]) if who != "" else text
-	_items.append({"id": id, "text": line})
+	var ts: float = float(it["ts"]) if (it.get("ts") is float or it.get("ts") is int) else INF
+	var pos := _items.size()
+	while pos > 0 and float(_items[pos - 1]["ts"]) > ts:
+		pos -= 1
+	_items.insert(pos, {"id": id, "text": line, "ts": ts})
 	var l := Label.new()
 	l.text = line
 	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -126,6 +130,7 @@ func _add(it: Dictionary, live: bool) -> void:
 	var mine := _local_user_id != "" and str(it.get("userId", "")) == _local_user_id
 	l.add_theme_color_override("font_color", GOLD if mine else INK)
 	_list.add_child(l)
+	_list.move_child(l, pos)
 	while _items.size() > MAX_MESSAGES:
 		_items.pop_front()
 		_list.get_child(0).queue_free()
@@ -161,6 +166,10 @@ func submit(text: String) -> void:
 func show_notice(text: String) -> void:
 	_notice.text = text
 	_notice.visible = text != ""
+
+
+func notice_text() -> String:
+	return _notice.text if _notice.visible else ""
 
 
 func input_field() -> LineEdit:

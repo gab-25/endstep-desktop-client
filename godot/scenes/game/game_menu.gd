@@ -20,6 +20,7 @@ var _confirm_text: Label
 var _yes: Button
 var _no: Button
 var _pending := ""
+var _notice: Label
 
 
 func _init() -> void:
@@ -57,6 +58,15 @@ func _init() -> void:
 	_match.text = "Abbandona il match"
 	_match.pressed.connect(_ask.bind("match"))
 	col.add_child(_match)
+	_notice = Label.new()
+	_notice.visible = false
+	_notice.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	_notice.offset_left = -380
+	_notice.offset_right = -12
+	_notice.offset_top = 58
+	_notice.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_notice.add_theme_color_override("font_color", RED)
+	add_child(_notice)
 	_build_confirm()
 
 
@@ -113,6 +123,34 @@ func _ask(which: String) -> void:
 	_confirm_text.text = "Abbandonare la gara in corso? Perderai questa gara, ma il match continua." \
 		if which == "game" else "Abbandonare l'intero match? La partita finisce subito con una sconfitta."
 	_confirm.visible = true
+
+
+func _input(ev: InputEvent) -> void:
+	if _confirm.visible and ev.is_action_pressed("ui_cancel"):
+		_close_confirm()
+		get_viewport().set_input_as_handled()
+
+
+func set_game_enabled(on: bool) -> void:
+	_game.disabled = not on
+
+
+func set_match_enabled(on: bool) -> void:
+	_match.disabled = not on
+
+
+func show_notice(text: String) -> void:
+	_notice.text = text
+	_notice.visible = text != ""
+	if text != "" and is_inside_tree():
+		var t := text
+		get_tree().create_timer(6.0).timeout.connect(func() -> void:
+			if is_instance_valid(_notice) and _notice.text == t:
+				_notice.visible = false)
+
+
+func notice_text() -> String:
+	return _notice.text if _notice.visible else ""
 
 
 func _close_confirm() -> void:
