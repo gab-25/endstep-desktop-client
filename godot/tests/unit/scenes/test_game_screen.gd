@@ -38,6 +38,8 @@ class FakeSocket:
 	signal envelope_received(msg: Dictionary)
 	signal message(type: String, payload: Dictionary)
 	var sent: Array = []
+	var cell_origin := ""
+	var cell_bearer := ""
 	func send(type: String, payload: Dictionary) -> bool:
 		sent.append([type, payload])
 		return true
@@ -140,6 +142,32 @@ func test_chat_shows_backlog() -> void:
 	# Lo stesso backlog riletto non duplica.
 	screen.apply_backlog({"chat": [{"messageId": "b", "userId": "u2", "username": "Bot", "message": "gl hf", "ts": 2000}]})
 	assert_eq(screen.chat().message_texts().size(), 2)
+
+
+## Dal vivo (Task 18): il backlog sull'origine principale risponde 421 CELL_MISDIRECTED; sulla
+## cell del socket, con il Bearer, 200 {gameIndex, events, chat}.
+func test_backlog_from_cell_with_bearer() -> void:
+	var http := FakeHttpServer.new()
+	add_child_autofree(http)
+	http.start()
+	http.set_route("/api/matches/m1/backlog", 200, '{"gameIndex":0,"events":[],"chat":[' \
+		+ '{"messageId":"z","userId":"u","username":"Bot","message":"ciao","ts":1798454004160}]}',
+		["Content-Type: application/json"])
+	var api := ApiClient.new()
+	api.base_url = "http://127.0.0.1:9" # l'origine principale non deve essere usata
+	add_child_autofree(api)
+	screen.api = api
+	sock.cell_origin = http.url()
+	sock.cell_bearer = "ecb1.test"
+	feed.connection_changed.emit("reconnecting")
+	feed.connection_changed.emit("live")
+	var t := 0.0
+	while screen.chat().message_texts().is_empty() and t < 5.0:
+		await get_tree().create_timer(0.05).timeout
+		t += 0.05
+	assert_eq(screen.chat().message_texts(), ["Bot: ciao"])
+	assert_eq(http.requests.size(), 1)
+	assert_eq(http.requests[0]["headers"].get("authorization"), "Bearer ecb1.test")
 
 
 func test_chat_receives_and_sends() -> void:

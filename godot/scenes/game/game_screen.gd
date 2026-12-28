@@ -388,7 +388,16 @@ func _concede(method: String) -> void:
 func _load_backlog() -> void:
 	if api == null or match_id == "":
 		return
-	var r: ApiResult = await api.request(HTTPClient.METHOD_GET, "/api/matches/%s/backlog" % match_id)
+	# Come le rotte /lobbies: va alla cell del socket con il suo Bearer (dal vivo, Task 18:
+	# sull'origine principale 421 CELL_MISDIRECTED).
+	var path := "/api/matches/%s/backlog" % match_id.uri_encode()
+	var origin := str(chat_socket.get("cell_origin")) if chat_socket != null else ""
+	var bearer := str(chat_socket.get("cell_bearer")) if chat_socket != null else ""
+	var r: ApiResult
+	if origin not in ["", "<null>"] and bearer not in ["", "<null>"]:
+		r = await api.request(HTTPClient.METHOD_GET, origin.trim_suffix("/") + path, null, bearer)
+	else:
+		r = await api.request(HTTPClient.METHOD_GET, path)
 	if is_instance_valid(self) and r != null and r.ok:
 		apply_backlog(r.data)
 

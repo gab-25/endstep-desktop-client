@@ -7,6 +7,9 @@ extends GameFeed
 
 ## Azioni senza promptVersion.
 const EXEMPT := ["SET_PHASE_STOPS", "SET_AUTO_YIELDS", "CONCEDE", "CONCEDE_MATCH"]
+## Azioni che vanno sempre sul socket principale: dal vivo (Task 18) sul socket di partita ricevono
+## ACTION_ERROR `not_direct` (CONCEDE e CONCEDE_MATCH hanno le loro funzioni).
+const VIA_MAIN := ["SIDEBOARD_SUBMIT"]
 const RESYNC_INTERVAL_MS := 5500
 const MAX_REFUSALS := 3
 const MAX_RECONNECTS := 5
@@ -167,8 +170,9 @@ func _join_spectate() -> void:
 	if gs == null:
 		_end_with_error("Visione non riuscita")
 		return
-	# Dopo il POST la base è `stateSeq` (0 se manca), come il sito.
-	_apply_state(gs, Card.to_int(gs.raw.get("stateSeq"), 0), true)
+	# Dopo il POST la base è `stateSeq` (0 se manca), come il sito. Dal vivo (Task 18) sta accanto
+	# a `state` nella risposta; dentro lo stato solo come ripiego.
+	_apply_state(gs, Card.to_int(r.data.get("stateSeq", gs.raw.get("stateSeq")), 0), true)
 	_set_status("live")
 
 
@@ -207,11 +211,17 @@ func _request_resync(cause: String) -> void:
 		_main.send("PING", {"matchId": match_id, "seq": _last_seq, "cause": cause})
 
 
+## Sul socket principale, come il sito (dal vivo, Task 18: sul socket di partita il server risponde
+## ACTION_ERROR `not_direct`). false se non inviato o partita già finita.
 func concede_game() -> bool:
+	if _ended or _main == null or spectating:
+		return false
 	var n := 1
 	if state != null and state.raw.get("matchScore") is Dictionary:
-		n = Card.to_int(state.raw["matchScore"].get("gameNumber"))
-	return _dispatch({"type": "CONCEDE", "numberValue": n}, false)
+		n = Card.to_int(state.raw["matchScore"].get("gameNumber"), 1)
+	_last_action_pv = -1
+	var env := Messages.game_action(match_id, GameActions.concede(n))
+	return _main.send(env["type"], env["payload"])
 
 
 ## Sul socket principale, come il sito. false se non inviato o partita già finita.
@@ -258,7 +268,7 @@ func _dispatch(action: Dictionary, with_version: bool) -> bool:
 
 
 func _route(env: Dictionary) -> bool:
-	if _main_only:
+	if _main_only or VIA_MAIN.has(str(env["payload"].get("type", ""))):
 		return _main.send(env["type"], env["payload"])
 	# Come il sito: sul socket di partita solo se ATTACHED dice acts true, altrimenti sul principale.
 	# Con acts true e socket assente (riconnessione) non si ripiega sul principale.
@@ -503,6 +513,16 @@ static func _prompt_differs(a: PendingAction, b: PendingAction) -> bool:
 
 func _on_action_error(payload: Dictionary) -> void:
 	var msg := str(payload.get("message", payload.get("error", "Azione respinta")))
+	if payload.get("retryOnMain") == true:
+		# Dal vivo (Task 18): `act_expired` (gara 2 di un al meglio di 3) o `not_direct` (sideboard)
+		# sul socket di partita. L'azione non è stata applicata e non si reinvia. Da qui si usa solo
+		# il principale (azioni e stato, che il principale porta comunque con il matchId): con il
+		# socket di partita non più "diretto" la partita si bloccava.
+		if not _main_only:
+			_enter_main_only()
+		acts = false
+		if not payload.has("message"):
+			msg = "Azione non accettata: riprova."
 	# Riattiva solo se l'ultima azione rispondeva alla richiesta corrente.
 	if prompt != null and local_seat >= 0 and _last_action_pv >= 0 and _last_action_pv == prompt.prompt_version:
 		can_act = true

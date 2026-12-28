@@ -43,9 +43,8 @@ func before_each() -> void:
 	var r := ApiResult.new()
 	r.ok = true
 	r.status = 200
-	var st := _state_with_prompt()
-	st["stateSeq"] = 1000
-	r.data = {"state": st, "viewers": []}
+	# Forma osservata dal vivo (Task 18): stateSeq accanto a state, non dentro.
+	r.data = {"state": _state_with_prompt(), "stateSeq": 1000, "viewers": []}
 	api.reply = r
 	svc = MatchService.new()
 	svc.api = api

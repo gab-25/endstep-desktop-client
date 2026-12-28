@@ -20,10 +20,12 @@ class StubMain extends RefCounted:
 		return true
 
 	## Come il server: il matchId sta nell'involucro, non nel payload.
-	func emit_env(type: String, payload: Dictionary, match_id := "m1") -> void:
+	func emit_env(type: String, payload: Dictionary, match_id := "m1", seq := -1) -> void:
 		var m := {"type": type, "payload": payload}
 		if match_id != "":
 			m["matchId"] = match_id
+		if seq >= 0:
+			m["seq"] = seq
 		envelope_received.emit(m)
 
 	func count_of(type: String) -> int:
@@ -317,8 +319,11 @@ func test_send_while_reconnecting_does_not_fall_back_to_main() -> void:
 	server.drop_all()
 	assert_true(await _wait_for(func(): return svc.status == "reconnecting"))
 	assert_false(svc.send_action({"type": "PASS_PRIORITY"}))
-	svc.concede_game()
 	assert_eq(main.count_of("GAME_ACTION"), 0)
+	assert_eq(server.count_of("GAME_ACTION"), 0)
+	# L'abbandono va sempre sul principale (dal vivo: sul socket di partita `not_direct`).
+	assert_true(svc.concede_game())
+	assert_eq(main.count_of("GAME_ACTION"), 1)
 	assert_eq(server.count_of("GAME_ACTION"), 0)
 
 
@@ -386,17 +391,18 @@ func test_concede_game_uses_game_number_and_is_not_resent_after_reconnect() -> v
 	server.send_all('{"type":"GAME_STATE","payload":%s}' % JSON.stringify(d))
 	assert_true(await _wait_for(func(): return svc.state.sequence_number == 5676140))
 	svc.concede_game()
-	assert_true(await _wait_for(func(): return server.count_of("GAME_ACTION") > 0))
-	var p: Dictionary = server.received[server.received.size() - 1]["payload"]
+	assert_eq(main.count_of("GAME_ACTION"), 1, "CONCEDE sul principale, come il sito")
+	var p: Dictionary = main.sent[main.sent.size() - 1]["payload"]
 	assert_eq(p["type"], "CONCEDE")
+	assert_eq(p["matchId"], "m1")
 	assert_eq(int(p["numberValue"]), 2)
 	assert_false(p.has("promptVersion"))
 	main.ticket_replies = [_ticket()]
 	server.drop_all()
 	assert_true(await _wait_for(func(): return server.count_of("ATTACH") == 2))
 	await get_tree().create_timer(0.4).timeout
-	assert_eq(server.count_of("GAME_ACTION"), 1)
-	assert_eq(main.count_of("GAME_ACTION"), 0)
+	assert_eq(server.count_of("GAME_ACTION"), 0)
+	assert_eq(main.count_of("GAME_ACTION"), 1, "mai reinviato")
 
 
 func _enter_main_only() -> void:
@@ -489,7 +495,52 @@ func main_events_via_game(evs: Array) -> void:
 func test_concede_game_returns_bool() -> void:
 	await _go_live()
 	assert_true(svc.concede_game())
-	main.ticket_replies = []
-	server.drop_all()
-	assert_true(await _wait_for(func(): return svc.status == "reconnecting"))
-	assert_false(svc.concede_game())
+	main.open = false
+	assert_false(svc.concede_game(), "principale chiuso: non inviato")
+	main.open = true
+	main.emit_env("GAME_OVER", {"matchScore": {"isMatchOver": true}})
+	assert_false(svc.concede_game(), "partita finita")
+
+
+## Dal vivo (Task 18): SIDEBOARD_SUBMIT sul socket di partita riceve ACTION_ERROR `not_direct`
+## (retryOnMain); sul principale è accettato. Va sempre sul principale, con il promptVersion.
+func test_sideboard_submit_goes_on_main() -> void:
+	await _go_live()
+	assert_true(svc.send_action(GameActions.sideboard_submit([0, 1])))
+	assert_eq(main.count_of("GAME_ACTION"), 1)
+	var p: Dictionary = main.sent[main.sent.size() - 1]["payload"]
+	assert_eq(p["type"], "SIDEBOARD_SUBMIT")
+	assert_eq(p["matchId"], "m1")
+	assert_eq(int(p["promptVersion"]), svc.prompt.prompt_version)
+	await get_tree().create_timer(0.2).timeout
+	assert_eq(server.count_of("GAME_ACTION"), 0)
+	assert_true(svc.acts, "le altre azioni restano sul socket di partita")
+
+
+## Dal vivo (Task 18): nella gara 2 di un al meglio di 3 il socket di partita risponde a ogni azione
+## ACTION_ERROR {code: "act_expired", retryOnMain: true}. Nessun reinvio automatico: la richiesta
+## si riattiva e le azioni successive vanno sul principale.
+func test_retry_on_main_switches_route_without_resending() -> void:
+	await _go_live()
+	watch_signals(svc)
+	assert_true(svc.send_action({"type": "PASS_PRIORITY"}))
+	assert_true(await _wait_for(func(): return server.count_of("GAME_ACTION") == 1))
+	server.send_all('{"type":"ACTION_ERROR","payload":{"actionId":"a1","code":"act_expired","retryOnMain":true}}')
+	assert_true(await _wait_for(func(): return svc.can_act))
+	assert_signal_emitted(svc, "action_rejected")
+	assert_false(svc.acts)
+	await get_tree().create_timer(0.3).timeout
+	assert_eq(main.count_of("GAME_ACTION"), 0, "nessun reinvio automatico")
+	assert_eq(server.count_of("GAME_ACTION"), 1)
+	assert_true(svc.send_action({"type": "PASS_PRIORITY"}))
+	assert_eq(main.count_of("GAME_ACTION"), 1, "la nuova risposta va sul principale")
+	assert_eq(int(main.sent[main.sent.size() - 1]["payload"]["promptVersion"]), svc.prompt.prompt_version)
+	# Da qui lo stato arriva dal principale (modalità solo principale, come il sito).
+	var d: Dictionary = JSON.parse_string(_fixture())
+	d["sequenceNumber"] = 777
+	d["pendingAction"]["promptVersion"] = 50
+	main.emit_env("GAME_STATE", d, "m1", 10)
+	assert_eq(svc.state.sequence_number, 777, "stato dal principale")
+	assert_eq(svc.prompt.prompt_version, 50)
+	assert_true(svc.can_act)
+	assert_eq(svc.status, "live")
