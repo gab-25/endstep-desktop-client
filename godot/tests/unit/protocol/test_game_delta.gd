@@ -29,7 +29,7 @@ func test_hashv4_zones_stack_priv() -> void:
 	var b := _base()
 	b["players"][0]["hand"] = [{"id": "h1", "name": "A"}]
 	b["players"][0]["graveyard"] = []
-	var d := {"baseSeq": 1, "hashV": 4, "patch": {"state": {},
+	var d := {"baseSeq": 123, "hashV": 4, "patch": {"state": {},
 			"stack": {"a": [{"v": {"id": "s1", "name": "Bolt"}}]},
 			"zones": [{"i": 0, "graveyard": {"a": [{"v": {"id": "g1", "name": "Swamp"}}]}}],
 			"priv": {"players": [{"i": 0, "set": {"hand": [{"id": "h2", "name": "B"}], "life": 1},

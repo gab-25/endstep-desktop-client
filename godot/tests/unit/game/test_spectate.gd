@@ -195,3 +195,35 @@ func test_delta_without_state_asks_resync() -> void:
 	main.emit_env("GAME_DELTA", _delta(1), "m1", 10)
 	assert_eq(_pings().size(), 1)
 	assert_eq(_pings()[0]["payload"]["cause"], "delta_gap")
+
+
+func test_frame_without_seq_does_not_poison_last_seq() -> void:
+	svc.spectate("m1")
+	await wait_frames(2)
+	assert_eq(svc._last_seq, 1000)
+	# stato senza seq nell'involucro: applicato, _last_seq invariato (mai sequenceNumber)
+	main.emit_env("GAME_STATE", _state_with_prompt())
+	assert_eq(svc._last_seq, 1000)
+	# frame con seq piccoli: applicati
+	main.emit_env("GAME_DELTA", _delta(1000), "m1", 1001)
+	assert_eq(svc._last_seq, 1001)
+	assert_eq(svc.state.players[0].life, 7)
+	main.emit_env("GAME_DELTA", _delta(1001), "m1", 1002)
+	assert_eq(svc._last_seq, 1002)
+	assert_eq(_pings().size(), 0)
+
+
+func test_switch_to_main_only_resets_seq() -> void:
+	svc.spectate("m1")
+	await wait_frames(2)
+	svc._last_seq = 1798382338805017
+	svc._enter_main_only()
+	assert_eq(svc._last_seq, -1)
+	var n := []
+	svc.state_changed.connect(func(_s: GameState): n.append(1))
+	main.emit_env("GAME_STATE", _state_with_prompt(), "m1", 50)
+	assert_eq(n.size(), 1)
+	assert_eq(svc._last_seq, 50)
+	main.emit_env("GAME_DELTA", _delta(50), "m1", 51)
+	assert_eq(svc._last_seq, 51)
+	assert_eq(svc.state.players[0].life, 7)

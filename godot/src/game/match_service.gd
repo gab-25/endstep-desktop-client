@@ -188,7 +188,7 @@ func _on_delta(p: Dictionary, seq: int = -1) -> void:
 	if gs == null:
 		_request_resync("apply")
 		return
-	_apply_state(gs, seq if seq >= 0 else gs.sequence_number, false)
+	_apply_state(gs, seq, false)
 
 
 ## PING {matchId, seq, cause} sul socket principale, al massimo uno ogni RESYNC_INTERVAL_MS, con
@@ -362,7 +362,7 @@ func _handle_main(type: String, payload: Dictionary, id: String, seq: int = -1) 
 					return
 				var gs := GameState.from_dict(payload)
 				if gs != null:
-					_apply_state(gs, seq if seq >= 0 else gs.sequence_number, true)
+					_apply_state(gs, seq, true)
 		"GAME_EVENT":
 			if _main_only:
 				_on_event(payload)
@@ -401,6 +401,7 @@ func _enter_main_only() -> void:
 	Log.warn("match: modalità solo socket principale")
 	_drop_game()
 	_main_only = true
+	_last_seq = -1 # altra sorgente, altra numerazione dei seq
 	_main_state_seen = false
 	acts = false
 	var session := _session
@@ -454,13 +455,14 @@ func _on_state(gs: GameState) -> void:
 	var seq := _game.last_seq if _game != null else -1
 	if seq >= 0 and state != null and seq <= _last_seq:
 		return
-	_apply_state(gs, seq if seq >= 0 else gs.sequence_number, true)
+	_apply_state(gs, seq, true)
 
 
 ## `seq`: seq dell'involucro (o stateSeq dopo il POST di spectate). `full`: stato completo, non delta.
 func _apply_state(gs: GameState, seq: int, full := true) -> void:
 	state = gs
-	_last_seq = seq
+	if seq >= 0: # senza seq nell'involucro resta quello di prima (mai sequenceNumber)
+		_last_seq = seq
 	if full:
 		_last_resync = -1
 	if local_seat < 0 and user_name != "" and not spectating:
