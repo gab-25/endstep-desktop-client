@@ -606,6 +606,7 @@ func _build() -> void:
 	_stack_scroll.mouse_filter = Control.MOUSE_FILTER_PASS
 	right.add_child(_stack_scroll)
 	_stack = StackPanel.new()
+	_stack.catalog = catalog
 	_stack.name = "Stack"
 	_stack.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_stack.minimum_size_changed.connect(_fit_stack)
