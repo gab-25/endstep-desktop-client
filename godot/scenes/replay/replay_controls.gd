@@ -220,7 +220,12 @@ func download() -> String:
 	if dir == "" or not DirAccess.dir_exists_absolute(dir):
 		_notice.text = "Cartella Download non trovata"
 		return ""
-	var path := dir.path_join(download_filename(feed.header() if feed != null else {}))
+	var name := download_filename(feed.header() if feed != null else {})
+	var path := dir.path_join(name)
+	var n := 2
+	while FileAccess.file_exists(path):
+		path = dir.path_join("%s-%d.esreplay" % [name.trim_suffix(".esreplay"), n])
+		n += 1
 	var f := FileAccess.open(path, FileAccess.WRITE)
 	if f == null:
 		_notice.text = "Salvataggio non riuscito"

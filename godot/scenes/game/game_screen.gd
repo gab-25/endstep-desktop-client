@@ -278,6 +278,7 @@ func open_feed(f: GameFeed) -> void:
 	# Nei replay le barre dei comandi occupano il bordo alto e basso: il tavolo sta in mezzo.
 	_table.offset_top = ReplayControls.TOP_HEIGHT if f.is_replay else 0.0
 	_table.offset_bottom = -ReplayControls.BOTTOM_HEIGHT if f.is_replay else 0.0
+	_table.clip_contents = f.is_replay
 	var spectating: bool = f.get("spectating") == true
 	_chat.visible = not f.is_replay and not spectating
 	_leave.visible = spectating

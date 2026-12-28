@@ -7,6 +7,7 @@ extends GameFeed
 
 ## Azioni senza promptVersion.
 const EXEMPT := ["SET_PHASE_STOPS", "SET_AUTO_YIELDS", "CONCEDE", "CONCEDE_MATCH"]
+const RESYNC_INTERVAL_MS := 5500
 const MAX_REFUSALS := 3
 const MAX_RECONNECTS := 5
 
@@ -45,6 +46,7 @@ var _failed_reconnects := 0
 var _ended := false
 var _seen_seq: Dictionary = {}
 var _left := false
+var _last_resync := -1
 
 
 ## `main_socket`: EndstepSocket o equivalente. `factory`: se valida sostituisce la creazione
@@ -141,9 +143,15 @@ func _join_spectate() -> void:
 	if api == null:
 		_end_with_error("Visione non disponibile")
 		return
+	_session += 1
 	var session := _session
 	var r: ApiResult = await api.request(HTTPClient.METHOD_POST,
 			"/api/matches/%s/spectate" % match_id.uri_encode())
+	if _left:
+		# Uscito mentre il POST era in corso: il server ci ha comunque iscritti, si esce di nuovo.
+		if r != null and r.ok:
+			api.request(HTTPClient.METHOD_POST, "/api/matches/%s/spectate/leave" % match_id.uri_encode())
+		return
 	if session != _session or _ended or not spectating:
 		return
 	if r == null or not r.ok:
@@ -162,14 +170,28 @@ func _join_spectate() -> void:
 
 
 func _on_delta(p: Dictionary) -> void:
-	# Non provato dal vivo: applica la patch allo stato corrente; il GAME_STATE seguente risincronizza.
-	if state == null or not (p.get("patch") is Dictionary):
+	# Come il sito: vale solo se parte dallo stato che abbiamo; altrimenti si chiede lo stato.
+	if state == null:
 		return
-	var next: Variant = Patch.apply(state.raw, p["patch"])
-	if next is Dictionary:
-		var gs := GameState.from_dict(next)
-		if gs != null:
-			_apply_state(gs)
+	if Card.to_int(p.get("baseSeq"), -2) != _last_seq:
+		_request_resync("base")
+		return
+	var next: Variant = GameDelta.apply(state.raw, p)
+	var gs: GameState = GameState.from_dict(next) if next is Dictionary else null
+	if gs == null:
+		_request_resync("apply")
+		return
+	_apply_state(gs)
+
+
+## PING {matchId, seq, cause} sul socket principale, al massimo uno ogni RESYNC_INTERVAL_MS.
+func _request_resync(cause: String) -> void:
+	var now := Time.get_ticks_msec()
+	if _last_resync >= 0 and now - _last_resync < RESYNC_INTERVAL_MS:
+		return
+	_last_resync = now
+	if _main != null:
+		_main.send("PING", {"matchId": match_id, "seq": _last_seq, "cause": cause})
 
 
 func concede_game() -> bool:
@@ -318,7 +340,7 @@ func _handle_main(type: String, payload: Dictionary, id: String) -> void:
 			if spectating and not _ended:
 				_end_with_error("La partita è terminata")
 		"GAME_DELTA":
-			if spectating:
+			if spectating or _main_only:
 				_on_delta(payload)
 		"GAME_STATE":
 			if _main_only:

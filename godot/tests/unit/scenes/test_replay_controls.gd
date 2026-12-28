@@ -143,6 +143,16 @@ func test_download_writes_file() -> void:
 	assert_string_contains(ctl.notice_text(), "Salvato in")
 
 
+func test_download_does_not_overwrite() -> void:
+	var p1 := ctl.download()
+	var p2 := ctl.download()
+	var p3 := ctl.download()
+	assert_ne(p1, p2)
+	assert_true(p2.ends_with("-2.esreplay"))
+	assert_true(p3.ends_with("-3.esreplay"))
+	assert_eq(FileAccess.get_file_as_bytes(p1), bytes)
+
+
 func test_download_filename_is_safe() -> void:
 	var n := ReplayControls.download_filename({"recordedAt": "2026-01-02T03:04:05Z",
 			"players": [{"name": "../../etc/pa ss"}, {"name": "Ünï"}]})

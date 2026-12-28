@@ -85,7 +85,12 @@ func request(method: int, path: String, body: Variant = null, bearer: String = "
 
 	if bearer == "":
 		jar.store_from_headers(url, resp_headers)
-	var res := _build_result(path, code, resp_headers, raw.get_string_from_utf8())
+	var textual := true
+	for h in resp_headers:
+		var hl := h.to_lower()
+		if hl.begins_with("content-type:"):
+			textual = hl.contains("json") or hl.contains("text/")
+	var res := _build_result(path, code, resp_headers, raw.get_string_from_utf8() if textual else "")
 	res.raw = raw
 	return res
 

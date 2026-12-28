@@ -117,3 +117,37 @@ func test_leave_on_exit() -> void:
 	remove_child(svc)
 	assert_eq(api.calls.back(), [HTTPClient.METHOD_POST, "/api/matches/m1/spectate/leave"])
 	svc.free()
+
+
+func _delta(base_seq: int, extra := {}) -> Dictionary:
+	var d := {"baseSeq": base_seq, "hashV": 2, "patch": {"state": {"turnNumber": 5,
+			"sequenceNumber": base_seq + 1}, "players": [{"i": 0, "life": 7}]}}
+	d.merge(extra, true)
+	return d
+
+
+func _pings() -> Array:
+	return main.sent.filter(func(m: Dictionary) -> bool: return m["type"] == "PING")
+
+
+func test_delta_applies_and_wrong_base_pings_once() -> void:
+	svc.spectate("m1")
+	await wait_frames(2)
+	var seq: int = svc.state.sequence_number
+	main.emit_env("GAME_DELTA", _delta(seq))
+	assert_eq(svc.state.sequence_number, seq + 1)
+	assert_eq(svc.state.turn_number, 5)
+	assert_eq(svc.state.players[0].life, 7)
+	assert_null(svc.prompt)
+	assert_eq(_pings().size(), 0)
+	# base sbagliata: un PING con seq e causa
+	main.emit_env("GAME_DELTA", _delta(seq + 50))
+	assert_eq(_pings().size(), 1)
+	assert_eq(_pings()[0]["payload"], {"matchId": "m1", "seq": seq + 1, "cause": "base"})
+	# secondo delta fuori base subito dopo: nessun nuovo PING
+	main.emit_env("GAME_DELTA", _delta(seq + 60))
+	assert_eq(_pings().size(), 1)
+	# hashV sconosciuto: stesso limite
+	main.emit_env("GAME_DELTA", _delta(seq + 1, {"hashV": 99}))
+	assert_eq(_pings().size(), 1)
+	assert_eq(svc.state.sequence_number, seq + 1)
