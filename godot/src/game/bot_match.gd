@@ -15,11 +15,19 @@ static var last_error := ""
 static var resumed := false
 
 
-## Crea il tavolo contro il bot con il deck `deck_id` e lo avvia. Restituisce il `matchId`,
-## oppure "" (motivo in `last_error`). Se l'utente ha già una partita aperta, chiude il tavolo
-## appena creato e restituisce quella (`resumed`).
-static func start(deck_id: String, api: ApiClient = null, sock: Object = null) -> String:
+## formatId dei deck Commander che hanno un tavolo proprio (gameFormats-*.js del sito).
+const COMMANDER_FORMAT_IDS := ["Commander", "duel-commander"]
+## Bucket dei deck senza regole da constructed: vanno al tavolo Freeplay ("Any cards, no deck rules").
+const FREEPLAY_BUCKETS := ["freeplay", "draft", "sealed"]
+
+
+## Crea il tavolo contro il bot con il deck `deck` ({id, format, formatId, commanders} di
+## `playable_decks`) e lo avvia. Restituisce il `matchId`, oppure "" (motivo in `last_error`).
+## Se l'utente ha già una partita aperta, chiude il tavolo appena creato e restituisce quella
+## (`resumed`).
+static func start(deck: Dictionary, api: ApiClient = null, sock: Object = null) -> String:
 	last_error = ""
+	var deck_id := str(deck.get("id", ""))
 	resumed = false
 	if api == null:
 		api = _session_get("api")
@@ -31,7 +39,7 @@ static func start(deck_id: String, api: ApiClient = null, sock: Object = null) -
 		return ""
 	var creds := {}
 	var r := await _cell(api, sock, creds, HTTPClient.METHOD_POST, "/lobbies", {"name": LOBBY_NAME,
-		"config": {"podSize": 2, "formatId": "casual", "format": "constructed"}, "isPrivate": true})
+		"config": lobby_config(deck), "isPrivate": true})
 	if not r.ok or not (r.data is Dictionary) or str(r.data.get("id", "")) == "":
 		last_error = _describe(TranslationServer.translate("Couldn't create the table"), r)
 		return ""
@@ -56,7 +64,24 @@ static func start(deck_id: String, api: ApiClient = null, sock: Object = null) -
 	return ""
 
 
-## Deck con cui giocare: `GET /api/decks` → [{id, name, format}]. Un ospite senza deck riceve un
+## Config del tavolo per il deck scelto, come il tavolo "vs Bot" del sito: `podSize` 2 (contro il
+## bot non ci sono pod FFA né botSeats), constructed sempre `casual` (accetta ogni deck constructed,
+## anche Pauper o Standard: verificato dal vivo), Commander col suo bucket (un deck con comandante
+## su un tavolo constructed riceve 400 "Your deck has a commander, but this table does not use a
+## command zone…"), deck limited o freeplay al tavolo Freeplay.
+static func lobby_config(deck: Dictionary) -> Dictionary:
+	var bucket := _text(deck.get("format")).to_lower()
+	var fid := _text(deck.get("formatId"))
+	if bucket in FREEPLAY_BUCKETS:
+		return {"podSize": 2, "formatId": "casual", "format": "freeplay"}
+	if bucket == "commander" or int(deck.get("commanders", 0)) > 0:
+		return {"podSize": 2, "formatId": fid if fid in COMMANDER_FORMAT_IDS else "Commander",
+			"format": "commander"}
+	return {"podSize": 2, "formatId": "casual", "format": "constructed"}
+
+
+## Deck con cui giocare: `GET /api/decks` → [{id, name, format, formatId, commanders}]
+## (`commanders` = quanti comandanti ha il deck). Un ospite senza deck riceve un
 ## deck di prova di 60 Forest (`POST /api/decks`), come lo smoke della fase 1.
 static func playable_decks(api: ApiClient = null, guest: bool = false) -> Array:
 	last_error = ""
@@ -77,7 +102,8 @@ static func playable_decks(api: ApiClient = null, guest: bool = false) -> Array:
 	if not r.ok or not (r.data is Dictionary) or str(r.data.get("id", "")) == "":
 		last_error = _describe(TranslationServer.translate("Couldn't create the practice deck"), r)
 		return []
-	return [{"id": str(r.data["id"]), "name": TEST_DECK_NAME, "format": "constructed"}]
+	return [{"id": str(r.data["id"]), "name": TEST_DECK_NAME, "format": "constructed",
+		"formatId": "casual", "commanders": 0}]
 
 
 ## Elenco dei deck da una risposta di GET /api/decks (array, oppure oggetto con `decks`/`data`/
@@ -94,9 +120,14 @@ static func parse_decks(data: Variant) -> Array:
 		return out
 	for d in list:
 		if d is Dictionary and str(d.get("id", "")) not in ["", "<null>"]:
-			out.append({"id": str(d["id"]), "name": str(d.get("name", "")) if d.get("name") != null else "",
-				"format": str(d.get("format", "")) if d.get("format") != null else ""})
+			var cmd: Variant = d.get("commanders")
+			out.append({"id": str(d["id"]), "name": _text(d.get("name")), "format": _text(d.get("format")),
+				"formatId": _text(d.get("formatId")), "commanders": cmd.size() if cmd is Array else 0})
 	return out
+
+
+static func _text(v: Variant) -> String:
+	return "" if v == null else str(v)
 
 
 ## Gli ospiti si chiamano guest_… (/api/auth/me non ha un campo "ospite").
@@ -132,10 +163,25 @@ static func _cell(api: ApiClient, sock: Object, creds: Dictionary, method: int, 
 		str(creds["bearer"]))
 
 
+## Messaggio per la riga di stato. Il testo del server (`error`, oppure `message`) arriva com'è,
+## con i problemi del deck (`issues: [{cardName, message}]`, come il sito); senza testo resta lo
+## stato HTTP con il `code`.
 static func _describe(what: String, r: ApiResult) -> String:
 	if r.error == "network":
 		return what + TranslationServer.translate(": can't reach Endstep.")
-	var code := ""
-	if r.data is Dictionary:
-		code = str(r.data.get("message", r.data.get("code", "")))
+	var d: Dictionary = r.data if r.data is Dictionary else {}
+	var text := _text(d.get("error")) if d.get("error") is String else ""
+	if text == "" and d.get("message") is String:
+		text = d["message"]
+	if text != "":
+		var issues := []
+		if d.get("issues") is Array:
+			for i in d["issues"]:
+				if i is Dictionary and _text(i.get("message")) != "":
+					var card := _text(i.get("cardName"))
+					issues.append((card + " " if card != "" else "") + _text(i["message"]))
+		if not issues.is_empty():
+			text += " (" + "; ".join(issues) + ")"
+		return TranslationServer.translate("%s: %s") % [what, text]
+	var code := _text(d.get("code"))
 	return TranslationServer.translate("%s (error %d%s).") % [what, r.status, (": " + code) if code != "" else ""]

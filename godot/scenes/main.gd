@@ -102,6 +102,7 @@ func _show_home(notice: String = "") -> void:
 	var status := Label.new()
 	status.text = notice
 	status.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART # i messaggi del server sono lunghi
 	status.add_theme_color_override("font_color", MUTED)
 	box.add_child(status)
 
@@ -126,7 +127,7 @@ func _load_decks(home: Control, decks: OptionButton, play: Button, status: Label
 	for d in list:
 		var fmt := str(d["format"])
 		decks.add_item(str(d["name"]) + (" (%s)" % fmt if fmt != "" else ""))
-		decks.set_item_metadata(decks.item_count - 1, str(d["id"]))
+		decks.set_item_metadata(decks.item_count - 1, d)
 	if list.is_empty():
 		decks.add_item(tr("No decks yet."))
 		if status.text == "":
@@ -138,11 +139,11 @@ func _load_decks(home: Control, decks: OptionButton, play: Button, status: Label
 
 
 func _start_bot_match(home: Control, decks: OptionButton, play: Button, status: Label) -> void:
-	var deck_id := str(decks.get_item_metadata(decks.selected))
+	var deck: Variant = decks.get_item_metadata(decks.selected)
 	play.disabled = true
 	decks.disabled = true
 	status.text = tr("Creating the table vs bot…")
-	var id: String = await BotMatch.start(deck_id)
+	var id: String = await BotMatch.start(deck if deck is Dictionary else {})
 	if not is_instance_valid(home) or _current != home:
 		return
 	if id == "":

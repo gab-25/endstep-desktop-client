@@ -144,12 +144,12 @@ func _run() -> void:
 		_cleanup_and_quit(0)
 		return
 
-	_match_id = await BotMatch.start(_deck_id, _api, _sock)
+	_match_id = await BotMatch.start({"id": _deck_id, "format": "constructed"}, _api, _sock)
 	if _match_id != "" and BotMatch.resumed:
 		print("partita precedente ancora aperta: CONCEDE_MATCH e nuovo tavolo")
 		_sock.send("GAME_ACTION", Messages.game_action(_match_id, GameActions.concede_match())["payload"])
 		await _wait(func() -> bool: return false, 3.0)
-		_match_id = await BotMatch.start(_deck_id, _api, _sock)
+		_match_id = await BotMatch.start({"id": _deck_id, "format": "constructed"}, _api, _sock)
 	if _match_id == "" or BotMatch.resumed:
 		_abort("tavolo non avviato: " + BotMatch.last_error)
 		return
