@@ -374,7 +374,7 @@ func _concede(method: String) -> void:
 		return
 	var ok: bool = feed.call(method)
 	if not ok:
-		_menu.show_notice("Abbandono non inviato: connessione in corso…")
+		_menu.show_notice("Connessione in corso, riprova")
 		return
 	_menu.show_notice("")
 	_menu.set_game_enabled(false)

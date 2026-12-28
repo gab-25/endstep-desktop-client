@@ -12,6 +12,8 @@ const EXEMPT := ["SET_PHASE_STOPS", "SET_AUTO_YIELDS", "CONCEDE", "CONCEDE_MATCH
 const VIA_MAIN := ["CONCEDE", "CONCEDE_MATCH", "SIDEBOARD_SUBMIT", "SIDEBOARD_WITHDRAW", "CHEAT"]
 ## Codici di ACTION_ERROR del socket di partita che tolgono il diritto di agire da lì (sito: `Pe`).
 const ACTS_LOST := ["not_allowed", "act_expired", "not_here", "not_direct"]
+## Testo di action_rejected per un ACTION_ERROR con retryOnMain (l'azione non è stata applicata).
+const MSG_RETRY_ON_MAIN := "La connessione alla partita è stata rinnovata: ripeti la scelta"
 const RESYNC_INTERVAL_MS := 5500
 const MAX_REFUSALS := 3
 const MAX_RECONNECTS := 5
@@ -119,6 +121,7 @@ func attach(id: String) -> void:
 	prompt = null
 	can_act = false
 	spectating = false
+	_stop_refresh()
 	_set_status("connecting")
 	_request_ticket()
 
@@ -148,6 +151,7 @@ func spectate(id: String) -> void:
 	state = null
 	prompt = null
 	can_act = false
+	_stop_refresh()
 	_set_status("connecting")
 	_join_spectate()
 
@@ -215,8 +219,9 @@ func _request_resync(cause: String) -> void:
 		await get_tree().create_timer(randf() * resync_jitter_ms / 1000.0).timeout
 		if session != _session or _ended:
 			return
-	if _main != null:
-		_main.send("PING", {"matchId": match_id, "seq": _last_seq, "cause": cause})
+	# Principale non pronto: nessun invio, il limite si azzera e il prossimo delta richiede di nuovo.
+	if _main != null and not _main.send("PING", {"matchId": match_id, "seq": _last_seq, "cause": cause}):
+		_last_resync = -1
 
 
 ## Sul socket principale, come il sito (dal vivo, Task 18: sul socket di partita il server risponde
@@ -485,7 +490,8 @@ func _on_attached(info: Dictionary) -> void:
 	_refresh_asked = false
 	if audience.is_valid_int():
 		local_seat = int(audience)
-	# Come il sito: si dichiara al principale che la partita arriva dal socket diretto.
+	# Come il sito: si dichiara al principale che la partita arriva dal socket diretto. Se il
+	# principale non è pronto, lo rimanda _on_main_ready al prossimo ready_changed(true).
 	if _main != null:
 		_main.send("GAME_ATTACH_STATE", {"matchId": match_id, "attached": true})
 	_start_refresh_timer()
@@ -493,6 +499,12 @@ func _on_attached(info: Dictionary) -> void:
 
 
 # --- rinnovo di acts (sito: refreshTimer, REFRESH/REFRESHED) --------------------------
+
+func _stop_refresh() -> void:
+	_refresh_asked = false
+	if _refresh_timer != null:
+		_refresh_timer.stop()
+
 
 func _start_refresh_timer() -> void:
 	if acts_refresh_interval <= 0.0 or not is_inside_tree():
@@ -585,7 +597,7 @@ func _on_action_error(payload: Dictionary) -> void:
 	if ACTS_LOST.has(str(payload.get("code", ""))):
 		acts = false
 	if payload.get("retryOnMain") == true and not payload.has("message"):
-		msg = "Azione non accettata: riprova."
+		msg = MSG_RETRY_ON_MAIN
 	# Riattiva solo se l'ultima azione rispondeva alla richiesta corrente.
 	if prompt != null and local_seat >= 0 and _last_action_pv >= 0 and _last_action_pv == prompt.prompt_version:
 		can_act = true
@@ -605,6 +617,7 @@ static func _is_match_over(p: Dictionary) -> bool:
 
 
 func _finish_match(info: Dictionary) -> void:
+	_stop_refresh()
 	_ended = true
 	can_act = false
 	end_reason = ""
@@ -616,6 +629,7 @@ func _finish_match(info: Dictionary) -> void:
 func _on_game_closed(_reason: String, sock: GameSocket) -> void:
 	if sock != _game or _ended:
 		return
+	_refresh_asked = false
 	_game = null
 	sock.queue_free()
 	_failed_reconnects += 1
@@ -632,6 +646,7 @@ func _on_game_closed(_reason: String, sock: GameSocket) -> void:
 
 
 func _end_with_error(msg: String) -> void:
+	_stop_refresh()
 	_ended = true
 	can_act = false
 	end_reason = msg

@@ -570,7 +570,7 @@ func test_send_failure_shows_note() -> void:
 	feed.can_act = false # riconnessione in corso
 	ctl.handle_key(_key(KEY_SPACE))
 	assert_eq(feed.sent, [])
-	assert_string_contains(_bar().note_text(), "Azione non inviata")
+	assert_eq(_bar().note_text(), "Connessione in corso, riprova")
 	assert_false(_bar().button("PASSA").disabled, "si può riprovare a mano")
 
 
@@ -663,3 +663,21 @@ func test_space_presses_overlay_primary_but_not_sideboard() -> void:
 	assert_eq(ctl.overlays.kind(), "sideboard")
 	assert_false(ctl.handle_key(_key(KEY_SPACE)), "Spazio non conferma il sideboard")
 	assert_eq(feed.sent.size(), 1)
+
+
+## Fix round 2 del Task 18: un passaggio automatico respinto con retryOnMain non è una scelta
+## dell'utente: gli automatismi restano e non compare il messaggio. Un clic respinto sì.
+func test_auto_pass_rejected_retry_on_main_keeps_auto_modes() -> void:
+	feed.push(_priority_state())
+	ctl.handle_key(_key(KEY_E))
+	assert_eq(feed.sent.size(), 1)
+	feed.reject(MatchService.MSG_RETRY_ON_MAIN)
+	assert_eq(ctl.auto_pass_until, "end_turn", "auto-pass mantenuto")
+	assert_eq(_bar().note_text(), "")
+	assert_eq(feed.sent.size(), 1, "nessun reinvio")
+	# Clic dell'utente respinto: messaggio e automatismi spenti.
+	_bar().button("PASSA").pressed.emit()
+	assert_eq(feed.sent.size(), 2)
+	feed.reject(MatchService.MSG_RETRY_ON_MAIN)
+	assert_eq(_bar().note_text(), MatchService.MSG_RETRY_ON_MAIN)
+	assert_eq(ctl.auto_pass_until, "")

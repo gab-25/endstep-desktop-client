@@ -80,6 +80,8 @@ var _auto_start := {}
 var _yield_turn_number := -1
 var _yield_stack_seen := false # F3: la pila è stata vista non vuota da quando è attivo
 var _stops_sent_for := ""
+var _auto_sending := false
+var _last_auto := false # l'ultima azione inviata era un passaggio automatico
 
 
 func _ready() -> void:
@@ -244,7 +246,7 @@ func _on_prompt(p: PendingAction) -> void:
 		_family = "board"
 		_clear_board()
 		_clear_overlays()
-		_send(GameActions.pass_priority())
+		_send_auto(GameActions.pass_priority())
 		return
 	_family = family(p)
 	if _family != "overlay":
@@ -297,6 +299,14 @@ func _on_rejected(msg: String) -> void:
 	if not _active():
 		return
 	_sent = false
+	# Passaggio automatico respinto perché il socket di partita ha perso il diritto di agire: non è
+	# una scelta dell'utente. Gli automatismi restano, nessun messaggio; la richiesta torna attiva.
+	if _last_auto and msg == MatchService.MSG_RETRY_ON_MAIN:
+		_last_auto = false
+		_note = ""
+		if _family == "board":
+			_render()
+		return
 	_note = msg
 	# Niente passaggi a raffica dopo un rifiuto.
 	auto_pass_until = ""
@@ -314,12 +324,20 @@ func _on_rejected(msg: String) -> void:
 		_bar.show_note(msg)
 
 
+## Invio di un passaggio automatico (auto-pass, cessioni): come _send, ma segnato come tale.
+func _send_auto(action: Dictionary) -> bool:
+	_auto_sending = true
+	var ok := _send(action)
+	_auto_sending = false
+	return ok
+
+
 func _send(action: Dictionary) -> bool:
 	if _sent or feed == null:
 		return false
 	var ok := feed.send_action(action)
 	if not ok:
-		_note = "Azione non inviata: connessione in corso…"
+		_note = "Connessione in corso, riprova"
 		if _family == "board":
 			_render()
 		elif _overlay_shown():
@@ -329,6 +347,7 @@ func _send(action: Dictionary) -> bool:
 		return false
 	if ok:
 		_sent = true
+		_last_auto = _auto_sending
 		_note = ""
 		_pending_blocker = -1
 		if _menu != null:
@@ -1031,13 +1050,13 @@ func _set_auto_pass(mode: String) -> void:
 	}
 	# Il tasto passa subito la priorità in corso: la condizione si guarda dalle prossime.
 	if _active() and _prompt.type == "PRIORITY" and feed.can_act and not _sent:
-		_send(GameActions.pass_priority())
+		_send_auto(GameActions.pass_priority())
 	_show_auto_status()
 
 
 func _retry_auto_pass() -> void:
 	if _active() and _prompt.type == "PRIORITY" and feed.can_act and not _sent and _should_auto_pass():
-		_send(GameActions.pass_priority())
+		_send_auto(GameActions.pass_priority())
 	_show_auto_status()
 
 

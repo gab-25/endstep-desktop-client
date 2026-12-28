@@ -68,8 +68,14 @@ func close() -> void:
 	_set_ready(false)
 
 
-## false (e nessun invio) se il socket non è aperto.
+## false (e nessun invio) se il socket non è pronto (`state == "ready"`, dopo HELLO_SNAPSHOT).
+## Durante l'handshake o la riconnessione il peer può essere aperto sul gateway o sulla cell prima
+## di REAUTH_OK: un messaggio mandato lì si perderebbe senza errore (Task 18, CONCEDE perso). I
+## messaggi interni dell'handshake (HELLO, PING) usano _send_text.
 func send(type: String, payload: Dictionary) -> bool:
+	if state != "ready":
+		Log.warn("ws: non inviato %s (socket %s)" % [type, state])
+		return false
 	if not _send_text(Messages.encode(type, payload)):
 		Log.warn("ws: non inviato " + type)
 		return false

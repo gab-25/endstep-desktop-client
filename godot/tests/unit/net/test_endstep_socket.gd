@@ -280,3 +280,30 @@ func test_envelope_received_carries_match_id() -> void:
 			assert_eq(m["matchId"], "m9")
 			assert_eq(m["payload"]["type"], "E")
 	assert_true(found)
+
+
+## Fix round 2 del Task 18: durante l'handshake (peer aperto, stato "gateway") send() non scrive
+## nulla e restituisce false. Dal vivo un CONCEDE mandato così finiva sul gateway e si perdeva.
+func test_send_before_ready_returns_false_and_writes_nothing() -> void:
+	gateway.replies.erase("HELLO") # niente MOVE: si resta sul gateway con il peer aperto
+	sock.connect_gateway(CookieJar.new())
+	var t := 0.0
+	while gateway.count_of("HELLO") < 1 and t < 5.0:
+		await get_tree().create_timer(0.05).timeout
+		t += 0.05
+	assert_eq(sock.state, "gateway")
+	assert_false(sock.send("GAME_ACTION", {"type": "CONCEDE", "matchId": "m1"}))
+	await get_tree().create_timer(0.2).timeout
+	assert_eq(gateway.count_of("GAME_ACTION"), 0)
+	assert_eq(gateway.count_of("HELLO"), 1, "l'handshake interno passa ancora")
+
+
+func test_send_when_ready_writes() -> void:
+	sock.connect_gateway(CookieJar.new())
+	assert_true(await _wait_state("ready"))
+	assert_true(sock.send("CHAT", {"message": "x"}))
+	var t := 0.0
+	while cell.count_of("CHAT") < 1 and t < 5.0:
+		await get_tree().create_timer(0.05).timeout
+		t += 0.05
+	assert_eq(cell.count_of("CHAT"), 1)

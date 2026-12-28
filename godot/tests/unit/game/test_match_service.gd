@@ -595,3 +595,72 @@ func test_main_reconnect_refreshes_acts() -> void:
 	server.send_all('{"type":"REFRESHED","payload":{"acts":true}}')
 	assert_true(await _wait_for(func(): return svc.acts))
 	assert_eq(server.count_of("ATTACH"), 1)
+
+
+## Fix round 2: dopo GAME_OVER il rinnovo di acts si ferma.
+func test_no_refresh_after_game_over() -> void:
+	svc.acts_refresh_interval = 0.2
+	await _go_live()
+	main.emit_env("GAME_OVER", {"matchScore": {"isMatchOver": true}})
+	assert_eq(svc.status, "ended")
+	await get_tree().create_timer(0.6).timeout
+	assert_eq(main.count_of("GAME_ATTACH"), 1, "solo l'aggancio iniziale")
+
+
+## Un ticket di rinnovo rifiutato toglie acts e non genera altri GAME_ATTACH.
+func test_refused_refresh_ticket_stops_refresh() -> void:
+	svc.acts_refresh_interval = 0.2
+	await _go_live()
+	main.ticket_replies = [{"refused": "not_here"}]
+	assert_true(await _wait_for(func(): return main.count_of("GAME_ATTACH") == 2))
+	assert_true(await _wait_for(func(): return not svc.acts))
+	await get_tree().create_timer(0.6).timeout
+	assert_eq(main.count_of("GAME_ATTACH"), 2)
+	assert_eq(server.count_of("REFRESH"), 0)
+	assert_eq(svc.status, "live")
+
+
+## Principale non pronto: SIDEBOARD_SUBMIT non parte e la decisione resta attiva (nessun reinvio).
+func test_sideboard_submit_with_main_not_ready_keeps_decision() -> void:
+	await _go_live()
+	main.open = false
+	var pv := svc.prompt.prompt_version
+	assert_false(svc.send_action(GameActions.sideboard_submit([0])))
+	assert_true(svc.can_act)
+	assert_eq(svc.prompt.prompt_version, pv)
+	main.open = true
+	await get_tree().create_timer(0.2).timeout
+	assert_eq(main.count_of("GAME_ACTION"), 0, "nessun invio automatico al ritorno")
+
+
+## Con il socket principale reale: GAME_ATTACH chiesto durante l'handshake non si perde, parte dopo
+## il ready (punto rimandato dal Task 6).
+func test_game_attach_during_handshake_sent_after_ready() -> void:
+	var gw := FakeWsServer.new()
+	var cell := FakeWsServer.new()
+	add_child_autofree(gw)
+	add_child_autofree(cell)
+	gw.start()
+	cell.start()
+	gw.replies["HELLO"] = [JSON.stringify({"type": "MOVE", "payload": {"to": "c1", "cell": "c1",
+		"host": cell.host(), "origin": cell.origin(), "ticket": "tk1"}})]
+	cell.replies["HELLO"] = [
+		JSON.stringify({"type": "REAUTH_OK", "payload": {"expiresAt": 1, "cellCredential": {"cell": "c1", "origin": cell.origin(), "bearer": "b"}}}),
+		JSON.stringify({"type": "HELLO_SNAPSHOT", "payload": {}}),
+	]
+	var sock := EndstepSocket.new()
+	sock.base_url = gw.origin()
+	sock.ws_params = {"mv": 1, "pv": 1, "build": "b", "cap": "a", "gw": "c1"}
+	sock.backoff = [0.1]
+	add_child_autofree(sock)
+	var ms := MatchService.new()
+	ms.ticket_timeout = 0.0
+	add_child_autofree(ms)
+	ms.configure(sock)
+	sock.connect_gateway(CookieJar.new())
+	ms.attach("m1") # socket ancora in handshake: send restituisce false
+	assert_ne(sock.state, "ready")
+	assert_true(await _wait_for(func(): return cell.count_of("GAME_ATTACH") == 1))
+	assert_eq(gw.count_of("GAME_ATTACH"), 0, "niente sul gateway")
+	await get_tree().create_timer(0.3).timeout
+	assert_eq(cell.count_of("GAME_ATTACH"), 1, "una volta sola")

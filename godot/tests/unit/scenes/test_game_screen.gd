@@ -276,9 +276,41 @@ func test_concede_failure_warns_and_keeps_buttons() -> void:
 	var m := screen.menu()
 	m.game_button().pressed.emit()
 	m.confirm_button().pressed.emit()
-	assert_eq(m.notice_text(), "Abbandono non inviato: connessione in corso…")
+	assert_eq(m.notice_text(), "Connessione in corso, riprova")
 	assert_false(m.game_button().disabled)
 	assert_false(m.match_button().disabled)
+
+
+## Socket principale non pronto (handshake o riconnessione): con il vero MatchService l'abbandono
+## non parte, compare l'avviso e il bottone resta attivo. Nessun reinvio.
+class NotReadyMain:
+	extends RefCounted
+	signal message(type: String, payload: Dictionary)
+	var concedes := 0
+	func send(_type: String, payload: Dictionary) -> bool:
+		if str(payload.get("type", "")) == "CONCEDE":
+			concedes += 1
+		return false
+
+
+func test_concede_with_main_not_ready_keeps_button() -> void:
+	var main := NotReadyMain.new()
+	var ms := MatchService.new()
+	ms.configure(main)
+	ms.match_id = "m1"
+	ms.local_seat = 0
+	add_child_autofree(ms)
+	screen.open_feed(ms)
+	ms.state_changed.emit(GameState.from_dict({"gameId": "g1", "players": [], "turnNumber": 1}))
+	var m := screen.menu()
+	m.game_button().pressed.emit()
+	m.confirm_button().pressed.emit()
+	assert_eq(main.concedes, 1)
+	assert_eq(m.notice_text(), "Connessione in corso, riprova")
+	assert_false(m.game_button().disabled)
+	assert_false(m.match_button().disabled)
+	await get_tree().create_timer(0.2).timeout
+	assert_eq(main.concedes, 1, "nessun reinvio")
 
 
 func test_double_confirm_sends_once() -> void:
