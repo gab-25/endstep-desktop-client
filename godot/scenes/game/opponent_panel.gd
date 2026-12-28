@@ -16,6 +16,10 @@ const GOLD_LIGHT := Color("#ffd88a")
 const INK := Color("#f3e9d6")
 const DIM := Color("#a99a82")
 const RED := Color("#ff6a5a")
+## Valori speciali di `cmd_damage` in set_player: riga nascosta, oppure danno non attribuibile
+## (comandanti omonimi e id che non si trova): si mostra "—".
+const CMD_HIDDEN := -1
+const CMD_UNKNOWN := -2
 ## Altezza di una carta della zona di comando.
 const CMD_CARD_H := 58.0
 
@@ -44,6 +48,7 @@ var _hand: Label
 var _zones: Dictionary = {} # "library"/"graveyard"/"exile" -> Button
 var _cmd_damage_row: HBoxContainer
 var _cmd_damage: Label
+var _lethal: Label
 var _cmd_views: Array[CardView] = []
 
 
@@ -169,6 +174,9 @@ func _init() -> void:
 	_cmd_damage_row.add_child(_label(11, DIM, "Danno da comandante a te:"))
 	_cmd_damage = _label(12, GOLD_LIGHT, "0")
 	_cmd_damage_row.add_child(_cmd_damage)
+	_lethal = _label(10, RED, "Letale")
+	_lethal.visible = false
+	_cmd_damage_row.add_child(_lethal)
 
 	area = PlayerArea.new()
 	area.name = "Area"
@@ -201,8 +209,9 @@ func _restyle() -> void:
 		_turn_tag.visible = active
 
 
-## Aggiorna testi e contatori. `cmd_damage` < 0 nasconde la riga del danno da comandante.
-func set_player(p: PlayerState, cmd_damage: int) -> void:
+## Aggiorna testi e contatori. `cmd_damage`: danno da comandante verso di te, CMD_HIDDEN o
+## CMD_UNKNOWN. `lethal_at`: soglia (`commanderDamageToLose` dello stato), 0 = nessuna soglia.
+func set_player(p: PlayerState, cmd_damage: int, lethal_at: int = 21) -> void:
 	_name.text = p.name
 	_initial.text = p.name.substr(0, 1).to_upper()
 	_life.text = str(p.life)
@@ -218,9 +227,16 @@ func set_player(p: PlayerState, cmd_damage: int) -> void:
 				n = p.exile.size()
 		var b: Button = _zones[z]
 		b.text = "%s %d" % [b.get_meta("label"), n]
-	_cmd_damage_row.visible = cmd_damage >= 0
-	_cmd_damage.text = str(maxi(cmd_damage, 0))
-	_cmd_damage.add_theme_color_override("font_color", RED if cmd_damage >= 15 else GOLD_LIGHT)
+	_cmd_damage_row.visible = cmd_damage != CMD_HIDDEN
+	_cmd_damage.text = "—" if cmd_damage == CMD_UNKNOWN else str(maxi(cmd_damage, 0))
+	var lethal := lethal_at > 0 and cmd_damage >= lethal_at
+	_lethal.visible = lethal
+	_cmd_damage.add_theme_color_override("font_color", RED if lethal else GOLD_LIGHT)
+
+
+## Il danno da comandante mostrato ha raggiunto la soglia.
+func is_lethal() -> bool:
+	return _cmd_damage_row.visible and _lethal.visible
 
 
 func set_clock(text: String, col: Color) -> void:

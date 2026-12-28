@@ -168,7 +168,7 @@ static func _multiplayer_state(kind: String) -> Dictionary:
 		_card(10, "Generous Ent", {"power": 5, "toughness": 7}),
 		_card(11, "Avenging Hunter", {"power": 5, "toughness": 5}),
 		_card(12, "Llanowar Elves", {"power": 1, "toughness": 1})]
-	me["commanderDamage"] = [{"fromCommanderCardId": 302, "fromCommanderName": "Marwyn, the Nurturer", "amount": 6}]
+	me["commanderDamage"] = [{"fromCommanderCardId": 36, "fromCommanderName": "Marwyn, the Nurturer", "amount": 6}]
 	players[1]["battlefield"].append_array([_land(30, "Forest"), _card(31, "Elvish Mystic", {"power": 1, "toughness": 1})])
 	players[2]["battlefield"].append_array([_land(32, "Forest", true), _land(33, "Forest", true),
 		_card(34, "Craterhoof Behemoth", {"power": 5, "toughness": 5}), _card(35, "Eternal Witness", {"power": 2, "toughness": 1}),

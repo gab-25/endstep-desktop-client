@@ -526,9 +526,18 @@ func _defender_index_for_card(id: int) -> int:
 	return -1
 
 
-## Freccia verso il difensore di un attaccante: {to_id, to_seat}.
+## Freccia verso il difensore di un attaccante: {to_id, to_seat}. Con un solo difensore in
+## `modeOptions` la freccia va a quello (la risposta resta senza `blockers`).
 func _attack_arrow_end(attacker: int) -> Dictionary:
 	if _defenders().is_empty():
+		var only: Variant = _prompt.raw.get("modeOptions") if _prompt != null else null
+		if only is Array and (only as Array).size() == 1 and only[0] is Dictionary:
+			var o: Dictionary = only[0]
+			if o.get("cardId") != null:
+				return {"to_id": Card.to_int(o["cardId"], -1), "to_seat": -1}
+			var one := _defender_option_seat(o)
+			if one >= 0:
+				return {"to_id": -1, "to_seat": one}
 		return {"to_id": -1, "to_seat": _defender_seat()}
 	var o := _defender_option(Card.to_int(_attack_to.get(attacker, _defender_idx), -1))
 	if o.get("cardId") != null:
@@ -731,12 +740,15 @@ func _choose_defender(index: int) -> void:
 	_render()
 
 
+## Tutti all'attacco. Come il sito, il difensore corrente va solo a chi non ne ha già uno.
 func _alpha_strike() -> void:
-	_attackers = _option_ids()
+	for id in _option_ids():
+		if not _attackers.has(id):
+			_attackers.append(id)
 	if not _defenders().is_empty():
-		_attack_to = {}
 		for id in _attackers:
-			_attack_to[id] = _defender_idx
+			if not _attack_to.has(id):
+				_attack_to[id] = _defender_idx
 	_confirm_empty = false
 	_render()
 
@@ -1193,7 +1205,7 @@ class Arrows:
 			var tc := to.global_center()
 			b = tc + Vector2(0, r.size.y * (0.42 if fc.y > tc.y else -0.42))
 		else:
-			b = table.fx_point(it["to_seat"], "life")
+			b = table.arrow_point(it["to_seat"], fc)
 		var a := fc + Vector2(0, fr.size.y * (-0.42 if b.y < fc.y else 0.42))
 		return [a, b]
 

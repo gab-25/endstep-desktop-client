@@ -75,6 +75,8 @@ const PANEL_RECTS := {
 	"top_right": [0.505, 0.015, 0.87, 0.33],
 	"focus": [0.2, 0.05, 0.8, 0.66],
 }
+const PREVIEW_RECTS := {"left": [0.02, 0.21, 0.155, 0.80], "right": [0.845, 0.21, 0.98, 0.80]}
+const ARROW_GAP := 8.0
 const SLOTS_BY_COUNT := {3: ["top_left", "top_right"], 4: ["left", "top", "right"]}
 
 
@@ -352,6 +354,43 @@ func life_label(seat: int) -> Label:
 
 
 ## Punto globale per gli effetti: "life", "library", "hand" o "stack".
+## Fine di una freccia verso il giocatore `seat` che parte da `from`: sul bordo (con un margine)
+## del rettangolo della vita, dal lato di `from`, così la punta non copre il numero.
+func arrow_point(seat: int, from: Vector2) -> Vector2:
+	var g := life_label(seat).get_global_rect().grow(ARROW_GAP)
+	var c := g.get_center()
+	var d := from - c
+	if d.length() < 0.001:
+		return Vector2(g.position.x, c.y)
+	var tx := INF if is_zero_approx(d.x) else (g.size.x / 2.0) / absf(d.x)
+	var ty := INF if is_zero_approx(d.y) else (g.size.y / 2.0) / absf(d.y)
+	return c + d * minf(minf(tx, ty), 1.0)
+
+
+## Lato dell'anteprima: "left" (normale) o "right" (la carta è in un riquadro che sta sotto
+## l'anteprima a sinistra).
+func preview_side() -> String:
+	return "right" if _preview.anchor_left > 0.5 else "left"
+
+
+func _set_preview_side(side: String) -> void:
+	var r: Array = PREVIEW_RECTS[side]
+	if _preview.anchor_left != r[0]:
+		_set_rect(_preview, r[0], r[1], r[2], r[3])
+
+
+## La carta sta in un riquadro avversario che si sovrappone all'anteprima a sinistra.
+func _covers_preview(v: CardView) -> bool:
+	var pr: Array = PREVIEW_RECTS["left"]
+	var prev := Rect2(pr[0], pr[1], pr[2] - pr[0], pr[3] - pr[1])
+	for seat in _panels:
+		var panel: OpponentPanel = _panels[seat]
+		if panel.is_ancestor_of(v):
+			var r: Array = PANEL_RECTS["focus" if seat == _focus_seat else _slots.get(seat, "top")]
+			return Rect2(r[0], r[1], r[2] - r[0], r[3] - r[1]).intersects(prev)
+	return false
+
+
 func fx_point(seat: int, kind: String) -> Vector2:
 	var pos := _pos(seat)
 	var c: Control = null
@@ -524,7 +563,8 @@ func _build() -> void:
 	_preview = CARD_PREVIEW.instantiate()
 	_preview.catalog = catalog
 	_preview.name = "Preview"
-	_set_rect(_preview, 0.02, 0.21, 0.155, 0.80)
+	_set_rect(_preview, PREVIEW_RECTS["left"][0], PREVIEW_RECTS["left"][1], PREVIEW_RECTS["left"][2],
+			PREVIEW_RECTS["left"][3])
 	_preview.z_index = 30
 	add_child(_preview)
 
@@ -813,6 +853,8 @@ static func command_cards(p: PlayerState) -> Array[Card]:
 func _sync_panels(n: int) -> bool:
 	var want := {}
 	if n > 2:
+		# Il sito limita i tavoli a podSize 4 (Commander 2–4): oltre, i riquadri in più finirebbero
+		# tutti nell'ultimo posto. Non succede con i tavoli del sito.
 		var slots: Array = SLOTS_BY_COUNT.get(n, SLOTS_BY_COUNT[4])
 		for i in range(1, n):
 			var seat := (_bottom + i) % n
@@ -847,6 +889,13 @@ func _sync_panels(n: int) -> bool:
 
 
 func _place_panels() -> void:
+	# Il riquadro ingrandito va per ultimo tra i fratelli: la scelta del controllo sotto il mouse
+	# segue l'ordine dell'albero, non lo z_index.
+	if _panels.has(_focus_seat):
+		var last := 0
+		for seat in _panels:
+			last = maxi(last, (_panels[seat] as Node).get_index())
+		move_child(_panels[_focus_seat], last)
 	for seat in _panels:
 		var panel: OpponentPanel = _panels[seat]
 		var focused: bool = seat == _focus_seat
@@ -1026,7 +1075,8 @@ func _update_huds(st: GameState) -> void:
 		if seat >= st.players.size():
 			continue
 		var panel: OpponentPanel = _panels[seat]
-		panel.set_player(st.players[seat], commander_damage_from(st, me, seat) if cmd_game and me != null else -1)
+		panel.set_player(st.players[seat], commander_damage_from(st, me, seat) if cmd_game and me != null \
+				else OpponentPanel.CMD_HIDDEN, commander_damage_to_lose(st))
 		panel.active = seat == _active_seat
 	_refresh_clocks()
 
@@ -1042,41 +1092,67 @@ static func is_commander_game(st: GameState) -> bool:
 
 ## Danno da comandante che `victim` ha ricevuto dai comandanti del posto `seat`. Il sito lo manda
 ## in `players[i].commanderDamage: [{fromCommanderCardId, fromCommanderName, amount}]` (assente
-## finché è zero). Il proprietario si trova cercando la carta per id nelle zone visibili (campo,
-## zona di comando, cimitero, esilio); se manca, per nome tra i comandanti noti del posto.
+## finché è zero). Il proprietario si trova per id nelle zone visibili; se l'id non c'è, per
+## nome tra le carte con `isCommander` visibili. Se il nome è di più posti (comandanti omonimi)
+## non si attribuisce: OpponentPanel.CMD_UNKNOWN ("—") per i posti candidati.
 static func commander_damage_from(st: GameState, victim: PlayerState, seat: int) -> int:
 	var list: Variant = victim.raw.get("commanderDamage")
 	if not (list is Array) or seat < 0 or seat >= st.players.size():
 		return 0
 	var total := 0
+	var unknown := false
 	for e in list:
 		if not (e is Dictionary):
 			continue
-		var cid := Card.to_int(e.get("fromCommanderCardId"), -1)
-		var nm := Card.to_str(e.get("fromCommanderName"))
-		if _commander_owner(st, cid, nm) == seat:
+		var cands := _commander_owners(st, Card.to_int(e.get("fromCommanderCardId"), -1),
+				Card.to_str(e.get("fromCommanderName")))
+		if cands.size() == 1 and cands[0] == seat:
 			total += Card.to_int(e.get("amount"))
-	return total
+		elif cands.size() > 1 and cands.has(seat):
+			unknown = true
+	return OpponentPanel.CMD_UNKNOWN if unknown else total
 
 
-static func _commander_owner(st: GameState, card_id: int, name: String) -> int:
+## Soglia del danno da comandante: `commanderDamageToLose` dello stato, 21 se manca, 0 = nessuna.
+static func commander_damage_to_lose(st: GameState) -> int:
+	var v: Variant = st.raw.get("commanderDamageToLose")
+	return 21 if v == null else maxi(Card.to_int(v, 21), 0)
+
+
+## Zone visibili di un giocatore dove può stare un comandante.
+static func _visible_zones(p: PlayerState) -> Array:
+	var cz: Array[Card] = Card.list_from(p.raw.get("commandZone"))
+	return [p.battlefield, cz, p.graveyard, p.exile, p.hand]
+
+
+## Posti a cui può appartenere un comandante: [posto] se l'id si trova, altrimenti i posti con
+## una carta `isCommander` visibile con quel nome (più di uno = ambiguo).
+static func _commander_owners(st: GameState, card_id: int, name: String) -> Array:
 	if card_id >= 0:
 		for i in st.players.size():
-			var p: PlayerState = st.players[i]
-			for zone in [p.battlefield, command_cards(p), p.graveyard, p.exile]:
+			for zone in _visible_zones(st.players[i]):
 				for c: Card in zone:
 					if c.id == card_id:
-						var owner := Card.to_str(c.raw.get("ownerId"))
-						for j in st.players.size():
-							if owner != "" and st.players[j].id == owner:
-								return j
-						return i
-	if name != "":
-		for i in st.players.size():
-			for c in command_cards(st.players[i]):
-				if c.name == name:
-					return i
-	return -1
+						return [_owner_seat(st, c, i)]
+	var out: Array = []
+	if name == "":
+		return out
+	for i in st.players.size():
+		for zone in _visible_zones(st.players[i]):
+			for c: Card in zone:
+				if c.name == name and c.raw.get("isCommander") == true:
+					var o := _owner_seat(st, c, i)
+					if not out.has(o):
+						out.append(o)
+	return out
+
+
+static func _owner_seat(st: GameState, c: Card, fallback: int) -> int:
+	var owner := Card.to_str(c.raw.get("ownerId"))
+	for j in st.players.size():
+		if owner != "" and st.players[j].id == owner:
+			return j
+	return fallback
 
 
 static func _set_zone(b: Button, n: int) -> void:
@@ -1144,6 +1220,7 @@ func _on_card_hovered(card_id: int, inside: bool) -> void:
 		return
 	var v := view_for(card_id)
 	if inside and v != null:
+		_set_preview_side("right" if _covers_preview(v) else "left")
 		_preview.show_card(v.card)
 	elif not inside and _preview.card != null and _preview.card.id == card_id:
 		_preview.show_card(null)

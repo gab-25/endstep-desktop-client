@@ -382,19 +382,21 @@ func _fx_cast(ev: Dictionary, dur: float) -> void:
 ## dell'evento (oggi il server non lo manda), `attackingDefenderId` della carta nello stato
 ## (negativo = giocatore al posto -(id+1), altrimenti id del planeswalker o della battaglia,
 ## come nel sito), infine il difensore più probabile secondo il tavolo.
+## Per un giocatore la punta si ferma accanto alla sua vita (Table.arrow_point).
 func attack_target(ev: Dictionary, attacker_id: int) -> Vector2:
+	var v := table.view_for(attacker_id)
+	var from := v.global_center() if v != null else table.get_global_rect().get_center()
 	var d := Card.to_int(ev.get("defenderIndex"), -1) if ev.get("defenderIndex") != null else -1
 	if d >= 0:
-		return table.fx_point(d, "life")
-	var v := table.view_for(attacker_id)
+		return table.arrow_point(d, from)
 	if v != null and v.card != null and v.card.raw.get("attackingDefenderId") != null:
 		var did := Card.to_int(v.card.raw["attackingDefenderId"], 0)
 		if did < 0:
-			return table.fx_point(-did - 1, "life")
+			return table.arrow_point(-did - 1, from)
 		var target := table.view_for(did)
 		if target != null:
 			return target.global_center()
-	return table.fx_point(table.default_defender(Card.to_int(ev.get("playerIndex"), -1)), "life")
+	return table.arrow_point(table.default_defender(Card.to_int(ev.get("playerIndex"), -1)), from)
 
 
 func _fx_attack(ev: Dictionary, dur: float) -> void:
