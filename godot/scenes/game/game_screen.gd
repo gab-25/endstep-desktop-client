@@ -10,6 +10,8 @@ signal closed()
 const TABLE := preload("res://scenes/game/table.tscn")
 const GOLD := Color("#e0a84a")
 const INK := Color("#f3e9d6")
+## Margine minimo dai bordi della finestra per la chat (come i riquadri dei giocatori).
+const EDGE_MARGIN := 24.0
 
 ## Iniettabili (test); di default gli autoload.
 var catalog: Node = null
@@ -114,11 +116,17 @@ func _build_layer() -> void:
 
 	_chat = GameChat.new()
 	_chat.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
-	_chat.offset_left = 12
+	_chat.offset_left = EDGE_MARGIN
+	_chat.offset_right = EDGE_MARGIN
+	_chat.offset_top = -190
 	_chat.offset_bottom = -190
+	_chat.grow_horizontal = Control.GROW_DIRECTION_END
 	_chat.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	_chat.send_requested.connect(_send_chat)
 	root.add_child(_chat)
+	# Aperta o chiusa, con qualunque finestra: la chat resta tutta dentro.
+	_chat.resized.connect(_fit_chat)
+	root.resized.connect(_fit_chat)
 	var session := get_node_or_null("/root/Session")
 	if session != null:
 		_chat.set_local_user_id(str(session.user.get("id", "")))
@@ -487,6 +495,18 @@ func game_over_panel() -> GameOverPanel:
 
 func menu() -> GameMenu:
 	return _menu
+
+
+## Tiene la chat dentro la finestra: a sinistra almeno EDGE_MARGIN, in alto e in basso dentro.
+func _fit_chat() -> void:
+	if _chat == null or not _chat.is_inside_tree():
+		return
+	var vp := _chat.get_viewport_rect().size
+	var p := _chat.position
+	p.x = maxf(EDGE_MARGIN, minf(p.x, vp.x - _chat.size.x - EDGE_MARGIN))
+	p.y = clampf(p.y, 0.0, maxf(0.0, vp.y - _chat.size.y))
+	if p != _chat.position:
+		_chat.position = p
 
 
 func chat() -> GameChat:

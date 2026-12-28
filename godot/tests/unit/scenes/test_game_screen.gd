@@ -66,6 +66,28 @@ func before_each() -> void:
 	screen.open_feed(feed)
 
 
+## La chat in basso a sinistra resta tutta dentro la finestra, con lo stesso margine dei riquadri
+## dei giocatori, chiusa e aperta, con finestre di misure diverse.
+func test_chat_stays_inside_window() -> void:
+	var vp := SubViewport.new()
+	add_child_autofree(vp)
+	var s: GameScreen = load("res://scenes/game/game_screen.tscn").instantiate()
+	s.match_id = "m2"
+	vp.add_child(s)
+	var c := s.chat()
+	for sz in [Vector2i(1280, 720), Vector2i(800, 600), Vector2i(2400, 1300)]:
+		vp.size = sz
+		for open in [false, true, false]:
+			c.set_open(open)
+			await wait_process_frames(3)
+			var r := c.get_global_rect()
+			var why := "%s, aperta: %s" % [sz, open]
+			assert_gte(r.position.x, GameScreen.EDGE_MARGIN, "margine a sinistra " + why)
+			assert_lte(r.end.x, sz.x - GameScreen.EDGE_MARGIN, "dentro a destra " + why)
+			assert_gte(r.position.y, 0.0, "dentro in alto " + why)
+			assert_lte(r.end.y, float(sz.y), "dentro in basso " + why)
+
+
 func test_reconnecting_banner() -> void:
 	assert_false(screen.banner_visible())
 	feed.connection_changed.emit("reconnecting")
