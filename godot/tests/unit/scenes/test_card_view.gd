@@ -93,6 +93,22 @@ func test_creature_pt_damage_counters() -> void:
 	assert_false(land._pt_panel.visible)
 
 
+## P/T solo se la carta ha forza e costituzione: i dati reali mandano power/toughness 0 anche per
+## terre e stregonerie.
+func test_pt_only_for_cards_with_power_toughness() -> void:
+	var land := _make({"id": 5, "name": "Forest", "types": ["Land"], "power": 0, "toughness": 0})
+	assert_false(land._pt_panel.visible, "terra con 0/0 dal server")
+	var sorcery := _make({"id": 6, "name": "Lead the Stampede", "types": ["Sorcery"], "power": "0", "toughness": "0"})
+	assert_false(sorcery._pt_panel.visible, "stregoneria con 0/0 dal server")
+	var no_stats := _make({"id": 7, "name": "Bear", "types": ["Creature"]})
+	assert_false(no_stats._pt_panel.visible, "creatura senza forza e costituzione")
+	var zero := _make({"id": 8, "name": "Tarmogoyf", "types": ["Creature"], "power": 0, "toughness": 1})
+	assert_true(zero._pt_panel.visible)
+	assert_eq(zero._pt_label.text, "0/1")
+	assert_true(CardView.shows_pt(Card.from_dict({"name": "Bear", "types": ["Creature"], "power": 2, "toughness": 2})))
+	assert_false(CardView.shows_pt(Card.from_dict({"name": "Forest", "types": ["Land"], "power": 0, "toughness": 0})))
+
+
 func test_preview_hides_on_null() -> void:
 	var p: CardPreview = load("res://scenes/game/card_preview.tscn").instantiate()
 	p.catalog = cat

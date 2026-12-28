@@ -215,6 +215,14 @@ func _is_sick() -> bool:
 	return summoning_sick or (card != null and card.summoning_sick and not _is_hidden() and card.types.has("Creature"))
 
 
+## P/T solo per le creature con forza e costituzione nei dati: il server manda power/toughness
+## 0 anche per terre e stregonerie, quindi lo 0/0 da solo non basta. Stessa regola sul tavolo e
+## nelle finestre (mulligan, scelte, scry).
+static func shows_pt(c: Card) -> bool:
+	return c != null and not c.is_hidden() and c.types.has("Creature") \
+		and c.raw.get("power") != null and c.raw.get("toughness") != null
+
+
 func _is_hidden() -> bool:
 	return card != null and card.is_hidden()
 
@@ -229,9 +237,9 @@ func _refresh() -> void:
 	_cost_label.visible = _is_placeholder and not hidden and card.mana_cost != ""
 	_name_label.text = card.name
 	_cost_label.text = card.mana_cost
-	var is_creature := not hidden and card.types.has("Creature")
-	_pt_panel.visible = is_creature
-	if is_creature:
+	var has_pt := shows_pt(card)
+	_pt_panel.visible = has_pt
+	if has_pt:
 		_pt_label.text = "%d/%d" % [card.power, card.toughness]
 		if card.damage > 0:
 			_pt_label.text += " -%d" % card.damage
