@@ -66,6 +66,7 @@ var _turn_order: HBoxContainer
 var _turn_names: Array = []
 var _turn_active := -1
 var _preview_side := "left"
+var _field_tapped: Dictionary = {} # id carta sul campo -> tappata, nello stato precedente
 ## Controlli fuori dal tavolo che l'anteprima non deve coprire (la chat di GameScreen).
 var preview_obstacles: Array = []
 
@@ -362,7 +363,6 @@ func life_label(seat: int) -> Label:
 	return _huds[_pos(seat)]["life"] as Label
 
 
-## Punto globale per gli effetti: "life", "library", "hand" o "stack".
 ## Fine di una freccia verso il giocatore `seat` che parte da `from`: sul bordo (con un margine)
 ## del rettangolo della vita, dal lato di `from`, così la punta non copre il numero.
 func arrow_point(seat: int, from: Vector2) -> Vector2:
@@ -464,6 +464,7 @@ func _place_preview(v: CardView) -> void:
 	_preview.fit_to(Rect2(r.position - get_global_rect().position, r.size))
 
 
+## Punto globale per gli effetti: "life", "library", "graveyard", "hand" o "stack".
 func fx_point(seat: int, kind: String) -> Vector2:
 	var pos := _pos(seat)
 	var c: Control = null
@@ -472,16 +473,16 @@ func fx_point(seat: int, kind: String) -> Vector2:
 		match kind:
 			"life":
 				c = panel.life_label()
-			"library":
-				c = panel.zone_button("library")
+			"library", "graveyard":
+				c = panel.zone_button(kind)
 			"hand":
 				c = panel.hand_label()
 		return (c if c != null else panel as Control).get_global_rect().get_center()
 	match kind:
 		"life":
 			c = _huds[pos]["life"]
-		"library":
-			c = _huds[pos]["library"]
+		"library", "graveyard":
+			c = _huds[pos][kind]
 		"hand":
 			c = _hands[pos]
 		"stack":
@@ -881,6 +882,14 @@ func _apply_state(st: GameState) -> void:
 			panel.set_commanders(cmds[seat])
 		else:
 			OpponentPanel.place_small(cmds[seat], _huds[_pos(seat)]["cmd"], 70.0)
+	# Tappare e stappare: rotazione animata delle carte che erano già sul campo.
+	var tapped_now := {}
+	for key in fields:
+		for v: CardView in fields[key]:
+			tapped_now[v.card.id] = v.tapped
+			if _field_tapped.has(v.card.id) and _field_tapped[v.card.id] != v.tapped:
+				_animator.animate_tap(v)
+	_field_tapped = tapped_now
 	for pos in ["top", "bottom"]:
 		var seat := _bottom if pos == "bottom" else _top
 		if not cmds.has(seat) or (pos == "top" and (_top == _bottom or not _panels.is_empty())):

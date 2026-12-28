@@ -4,6 +4,8 @@ shader_type canvas_item;
 
 uniform float radius = 0.045;
 uniform float aspect = 0.716;
+// Solo per gli effetti (carta che muore): 0 = colori normali, 1 = scala di grigi scurita.
+uniform float gray = 0.0;
 
 void fragment() {
 	// COLOR contiene già il colore della texture (filtro e mipmap del CanvasItem).
@@ -14,4 +16,6 @@ void fragment() {
 	float d = length(max(q, vec2(0.0))) + min(max(q.x, q.y), 0.0) - radius;
 	float aa = max(fwidth(d), 1e-5);
 	COLOR.a *= clamp(0.5 - d / aa, 0.0, 1.0);
+	float l = dot(COLOR.rgb, vec3(0.299, 0.587, 0.114));
+	COLOR.rgb = mix(COLOR.rgb, vec3(l * 0.6), gray);
 }

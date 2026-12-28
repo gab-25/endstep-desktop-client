@@ -4,6 +4,11 @@ extends Node
 ## stato: qui ci sono solo effetti passeggeri (carta fantasma, impulsi, frecce, banner del turno),
 ## disegnati sul livello `overlay_layer()` del tavolo con `mouse_filter` ignorato, quindi non
 ## bloccano mai l'input né ritardano il rendering dello stato.
+## Animazioni del mockup `mockup-carte-mano-anim-a7.html`: lanciare (la carta cresce al centro con
+## un bagliore dorato e si posa sulla pila), attaccare (slancio, bordo rosso, freccia), danno
+## (scossa, lampo rosso, "−N" che sale), pescare (dal grimorio, si gira, vola in mano), morire
+## (grigia e inclinata, scivola nel cimitero e svanisce). Tappare e stappare non hanno un evento:
+## le avvia il tavolo quando lo stato cambia (`animate_tap`), fuori dalla coda.
 
 signal drained()
 
@@ -16,6 +21,11 @@ const BLUE := Color("#5fb4ff")
 const GOLD := Color("#e0a84a")
 const GOLD_LIGHT := Color("#ffd88a")
 const INK := Color("#f3e9d6")
+const CINZEL := preload("res://assets/fonts/Cinzel.ttf")
+## Tappare: durata della rotazione di 90° (con un piccolo rimbalzo) e intervallo minimo tra due
+## suoni (lo stappare di tutte le terre a inizio turno fa un suono solo).
+const TAP_TIME := 0.26
+const TAP_SOUND_GAP_MS := 150
 
 ## Iniettabili (test); di default gli autoload.
 var sfx: Node = null
@@ -35,6 +45,8 @@ var _fx: Array[Node] = []
 var _fx_tweens: Array[Tween] = []
 var _tinted: Array[Control] = []
 var _prop_tweens: Dictionary = {}
+var _shaken: Array[CardView] = []
+var _last_tap_sound := -100000
 
 
 func attach_table(t: Table) -> void:
@@ -78,16 +90,23 @@ func duration_for(ev: Dictionary) -> float:
 	var fx := _effects()
 	if fx == "off":
 		return 0.0
-	var d := BASE_DURATION * _weight(str(ev.get("type", ""))) / _speed()
+	var w := _weight(str(ev.get("type", "")))
+	if _is_draw(ev):
+		w = 1.4
+	elif _is_death(ev):
+		w = 1.8
+	var d := BASE_DURATION * w / _speed()
 	return d * 0.5 if fx == "subtle" else d
 
 
 static func _weight(type: String) -> float:
 	match type:
 		"SPELL_CAST":
-			return 1.4
+			return 2.0
 		"ATTACKERS_DECLARED":
 			return 1.4
+		"PLAYER_DAMAGED", "CARD_DAMAGED":
+			return 1.6
 		"TURN_BEGAN":
 			return 2.2
 	return 1.0
@@ -98,7 +117,9 @@ static func _weight(type: String) -> float:
 func sound_for(ev: Dictionary) -> String:
 	match str(ev.get("type", "")):
 		"CARD_ZONE_CHANGE":
-			return "draw" if _is_draw(ev) else ""
+			if _is_draw(ev):
+				return "draw"
+			return "die" if _is_death(ev) else ""
 		"LAND_PLAYED":
 			return "land"
 		"SPELL_CAST":
@@ -131,7 +152,14 @@ func sound_for(ev: Dictionary) -> String:
 
 
 static func _is_draw(ev: Dictionary) -> bool:
-	return str(ev.get("fromZone", "")) == "Library" and str(ev.get("toZone", "")) == "Hand"
+	return str(ev.get("type", "")) == "CARD_ZONE_CHANGE" and str(ev.get("fromZone", "")) == "Library" \
+			and str(ev.get("toZone", "")) == "Hand"
+
+
+## Un permanente che va dal campo al cimitero (muore, è distrutto o sacrificato).
+static func _is_death(ev: Dictionary) -> bool:
+	return str(ev.get("type", "")) == "CARD_ZONE_CHANGE" and str(ev.get("fromZone", "")) == "Battlefield" \
+			and str(ev.get("toZone", "")) == "Graveyard"
 
 
 static func _attackers(ev: Dictionary) -> Array:
@@ -144,7 +172,7 @@ static func _attackers(ev: Dictionary) -> Array:
 func enqueue(ev: Dictionary) -> void:
 	if sound_for(ev) == "" and not _animates(ev):
 		return
-	_queue.append({"event": ev, "dur": duration_for(ev)})
+	_queue.append(_snapshot({"event": ev, "dur": duration_for(ev)}))
 	if _queue.size() > MAX_PENDING:
 		# Come il flush: gli effetti più vecchi si scartano, dei loro suoni resta il più recente.
 		var dropped: Array = _queue.slice(0, _queue.size() - MAX_PENDING)
@@ -156,7 +184,33 @@ func enqueue(ev: Dictionary) -> void:
 
 
 func _animates(ev: Dictionary) -> bool:
-	return str(ev.get("type", "")) in ["TURN_BEGAN", "SPELL_CAST", "PLAYER_DAMAGED", "CARD_DAMAGED"]
+	return str(ev.get("type", "")) in ["TURN_BEGAN", "SPELL_CAST", "PLAYER_DAMAGED", "CARD_DAMAGED"] \
+			or _is_draw(ev) or _is_death(ev)
+
+
+## Quello che serve all'effetto e che lo stato successivo può cancellare, preso all'arrivo
+## dell'evento (gli eventi arrivano prima dello stato): dove si vedeva la carta che muore o che si
+## lancia dalla mano, e quali carte c'erano in mano prima di pescare.
+func _snapshot(item: Dictionary) -> Dictionary:
+	if table == null or not is_instance_valid(table):
+		return item
+	var ev: Dictionary = item["event"]
+	var id := -1
+	if _is_death(ev) or str(ev.get("type", "")) == "SPELL_CAST":
+		id = Card.to_int(ev.get("cardId"), -1)
+	var v := table.view_for(id) if id >= 0 else null
+	if v != null and v.is_visible_in_tree():
+		item["center"] = v.global_center()
+		item["width"] = v.size.x * v.get_global_transform().get_scale().x
+		item["rot"] = v.get_global_transform().get_rotation()
+		item["view_id"] = v.get_instance_id()
+	if _is_draw(ev):
+		var ids := {}
+		for hv in table.hand_views(Card.to_int(ev.get("zoneOwnerIndex"), -1)):
+			if hv.card != null:
+				ids[hv.card.id] = true
+		item["hand_before"] = ids
+	return item
 
 
 func _refresh_pending() -> void:
@@ -208,7 +262,7 @@ func _start_next() -> void:
 	var ev: Dictionary = item["event"]
 	_play(sound_for(ev))
 	if _left > 0.0:
-		_run_effect(ev, _left)
+		_run_effect(item, _left)
 	if _left <= 0.0:
 		# Durata zero (effetti spenti): passa subito al prossimo.
 		_busy = false
@@ -278,6 +332,11 @@ func _cleanup_fx() -> void:
 		if is_instance_valid(c):
 			c.modulate = Color.WHITE
 	_tinted.clear()
+	for v in _shaken:
+		if is_instance_valid(v):
+			v.fx_offset = Vector2.ZERO
+			v.fx_rotation = 0.0
+	_shaken.clear()
 	if table != null:
 		# Riporta i nodi toccati dagli impulsi allo stato neutro.
 		for seat in table.player_count():
@@ -300,18 +359,21 @@ func _add_fx(n: Control) -> Control:
 	return n
 
 
-func _run_effect(ev: Dictionary, dur: float) -> void:
+func _run_effect(item: Dictionary, dur: float) -> void:
 	if table == null or not is_instance_valid(table) or not table.is_inside_tree():
 		return
+	var ev: Dictionary = item["event"]
 	var full := _effects() == "full"
 	match str(ev.get("type", "")):
 		"CARD_ZONE_CHANGE":
 			if _is_draw(ev):
-				_fx_draw(Card.to_int(ev.get("zoneOwnerIndex"), -1), dur)
+				_fx_draw(item, dur)
+			elif _is_death(ev):
+				_fx_death(item, dur)
 		"LAND_PLAYED":
 			_flash_card(Card.to_int(ev.get("cardId"), -1), GOLD_LIGHT, dur)
 		"SPELL_CAST":
-			_fx_cast(ev, dur)
+			_fx_cast(item, dur)
 		"SPELL_RESOLVED", "CARD_COUNTERS", "CARD_REVEALED":
 			_flash_card(Card.to_int(ev.get("cardId"), -1), GOLD_LIGHT, dur)
 		"ATTACKERS_DECLARED":
@@ -319,9 +381,31 @@ func _run_effect(ev: Dictionary, dur: float) -> void:
 		"PLAYER_DAMAGED":
 			_fx_player_hit(Card.to_int(ev.get("playerIndex"), -1), Card.to_int(ev.get("amount")), dur, full)
 		"CARD_DAMAGED":
-			_flash_card(Card.to_int(ev.get("targetCardId"), -1), RED, dur)
+			_fx_card_hit(Card.to_int(ev.get("targetCardId"), -1), Card.to_int(ev.get("amount")), dur, full)
 		"TURN_BEGAN":
 			_fx_banner(ev, dur)
+
+
+## Tappare o stappare una carta già sul campo: rotazione di 90° con un piccolo rimbalzo (circa
+## 97° e poi 90°). Fuori dalla coda: lo stato è già applicato, qui si anima solo il passaggio. Il
+## suono parte anche con gli effetti spenti, come per gli eventi.
+func animate_tap(v: CardView) -> void:
+	if v == null or not is_instance_valid(v):
+		return
+	var now := Time.get_ticks_msec()
+	if now - _last_tap_sound >= TAP_SOUND_GAP_MS:
+		_last_tap_sound = now
+		_play("tap")
+	var fx := _effects()
+	if fx == "off" or not v.is_inside_tree():
+		return
+	var to := 90.0 if v.tapped else 0.0
+	var from := 0.0 if v.tapped else 90.0
+	var d := TAP_TIME / _speed() * (0.5 if fx == "subtle" else 1.0)
+	tweens_created += 1
+	v.rotation_degrees = from
+	var tw := v.create_tween().set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	tw.tween_property(v, "rotation_degrees", to, d)
 
 
 func _flash_card(card_id: int, col: Color, dur: float) -> void:
@@ -333,49 +417,204 @@ func _flash_card(card_id: int, col: Color, dur: float) -> void:
 	_tween(v, "modulate").tween_property(v, "modulate", Color.WHITE, dur * 1.5)
 
 
-func _ghost(text: String, size: Vector2) -> Control:
-	var p := Panel.new()
-	p.size = size
-	p.pivot_offset = size / 2.0
+## Carta fantasma con l'immagine (o il dorso), angoli arrotondati e ombra, grande come una
+## carta del tavolo (126×176) e centrata in `center`. Il materiale è suo (per la scala di grigi).
+func _card_ghost(tex: Texture2D, center: Vector2) -> Control:
+	var root := Control.new()
+	root.size = CardView.DEFAULT_SIZE
+	root.pivot_offset = CardView.DEFAULT_SIZE / 2.0
+	root.position = center - CardView.DEFAULT_SIZE / 2.0
+	var shadow := Panel.new()
+	shadow.name = "Shadow"
+	shadow.set_anchors_preset(Control.PRESET_FULL_RECT)
+	shadow.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var sb := StyleBoxFlat.new()
-	sb.bg_color = Color("#1d1712")
-	sb.border_color = GOLD
-	sb.set_border_width_all(2)
-	sb.set_corner_radius_all(6)
-	p.add_theme_stylebox_override("panel", sb)
-	if text != "":
-		var l := Label.new()
-		l.text = text
-		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-		l.set_anchors_preset(Control.PRESET_FULL_RECT)
-		l.add_theme_font_size_override("font_size", 12)
-		l.add_theme_color_override("font_color", INK)
-		p.add_child(l)
-	return _add_fx(p) as Control
+	sb.bg_color = Color("#0a0806")
+	sb.set_corner_radius_all(int(CardView.DEFAULT_SIZE.x * CardView.CORNER))
+	sb.shadow_color = Color(0, 0, 0, 0.55)
+	sb.shadow_size = 10
+	sb.shadow_offset = Vector2(0, 5)
+	shadow.add_theme_stylebox_override("panel", sb)
+	root.add_child(shadow)
+	var art := TextureRect.new()
+	art.name = "Art"
+	art.set_anchors_preset(Control.PRESET_FULL_RECT)
+	art.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	art.stretch_mode = TextureRect.STRETCH_SCALE
+	art.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+	art.material = CardView.rounded_material().duplicate()
+	art.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	art.texture = tex
+	root.add_child(art)
+	return _add_fx(root)
 
 
-func _fly(g: Control, from: Vector2, to: Vector2, dur: float, end_scale: float) -> void:
-	g.position = from - g.size / 2.0
+func _catalog() -> Node:
+	return table.catalog if table != null and table.catalog != null else get_node_or_null("/root/CardCatalog")
+
+
+func _card_texture(card_name: String) -> Texture2D:
+	var cat := _catalog()
+	if cat == null:
+		return null
+	return cat.texture(card_name, "normal") if card_name != "" else cat.card_back()
+
+
+## Pescare: il dorso parte piccolo dal grimorio, si gira a metà strada e vola in mano. Se pesca il
+## giocatore locale e lo stato è già arrivato, si gira sulla carta nuova della sua mano (il server
+## non dice quale carta nell'evento); altrimenti resta il dorso.
+func _fx_draw(item: Dictionary, dur: float) -> void:
+	var ev: Dictionary = item["event"]
+	var seat := Card.to_int(ev.get("zoneOwnerIndex"), -1)
+	if seat < 0:
+		return
+	var cat := _catalog()
+	var g := _card_ghost(cat.card_back() if cat != null else null, table.fx_point(seat, "library"))
+	var art: TextureRect = g.get_node("Art")
+	var to := table.fx_point(seat, "hand")
+	g.scale = Vector2(0.45, 0.45)
 	var tw := _tween()
 	tw.set_parallel(true)
 	tw.tween_property(g, "position", to - g.size / 2.0, dur).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
-	tw.tween_property(g, "scale", Vector2(end_scale, end_scale), dur)
-	tw.tween_property(g, "modulate:a", 0.0, dur * 0.4).set_delay(dur * 0.6)
+	tw.tween_property(g, "scale:y", 1.1, dur * 0.55)
+	tw.tween_property(g, "scale:x", 0.0, dur * 0.25)
+	var before: Dictionary = item.get("hand_before", {})
+	tw.tween_callback(func() -> void:
+		var drawn := _drawn_card(seat, before)
+		if drawn != null and cat != null:
+			art.texture = cat.texture(drawn.name, "normal")).set_delay(dur * 0.25)
+	tw.tween_property(g, "scale:x", 1.1, dur * 0.3).set_delay(dur * 0.25)
+	tw.tween_property(g, "scale", Vector2.ONE, dur * 0.2).set_delay(dur * 0.55)
+	tw.tween_property(g, "modulate:a", 0.0, dur * 0.2).set_delay(dur * 0.8)
 
 
-func _fx_draw(seat: int, dur: float) -> void:
-	if seat < 0:
-		return
-	var g := _ghost("", Vector2(46, 64))
-	_fly(g, table.fx_point(seat, "library"), table.fx_point(seat, "hand"), dur, 1.0)
+## La carta comparsa nella mano di `seat` dopo l'evento (solo carte scoperte), o null.
+func _drawn_card(seat: int, before: Dictionary) -> Card:
+	if table == null or not is_instance_valid(table):
+		return null
+	for hv in table.hand_views(seat):
+		if hv.card != null and not hv.card.is_hidden() and not before.has(hv.card.id):
+			return hv.card
+	return null
 
 
-func _fx_cast(ev: Dictionary, dur: float) -> void:
+## Lanciare: la carta parte dalla mano (dalla sua posizione, se era nella tua), si ingrandisce
+## al centro (×1,5) con un bagliore dorato, resta un attimo e si posa sulla pila.
+func _fx_cast(item: Dictionary, dur: float) -> void:
+	var ev: Dictionary = item["event"]
 	var seat := Card.to_int(ev.get("playerIndex"), -1)
-	var g := _ghost(str(ev.get("cardName", "")), Vector2(84, 118))
-	_fly(g, table.fx_point(seat, "hand"), table.fx_point(seat, "stack"), dur, 0.8)
+	var from: Vector2 = item.get("center", table.fx_point(seat, "hand"))
+	var g := _card_ghost(_card_texture(str(ev.get("cardName", ""))), from)
+	var glow := Panel.new()
+	glow.name = "Glow"
+	glow.set_anchors_preset(Control.PRESET_FULL_RECT)
+	glow.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(GOLD_LIGHT, 0.0)
+	sb.set_corner_radius_all(int(CardView.DEFAULT_SIZE.x * CardView.CORNER))
+	sb.shadow_color = Color(GOLD_LIGHT, 0.6)
+	sb.shadow_size = 30
+	glow.add_theme_stylebox_override("panel", sb)
+	glow.modulate.a = 0.0
+	g.add_child(glow)
+	g.move_child(glow, 0)
+	var s0 := float(item.get("width", CardView.DEFAULT_SIZE.x * 0.8)) / CardView.DEFAULT_SIZE.x
+	g.scale = Vector2(s0, s0)
+	g.rotation_degrees = -8.0
+	var mid := table.get_global_rect().get_center() - Vector2(0, 40)
+	var stack := table.stack_panel()
+	var to := table.fx_point(seat, "stack") if stack.is_visible_in_tree() else mid
+	var tw := _tween()
+	tw.set_parallel(true)
+	var grow := dur * 0.4
+	tw.tween_property(g, "position", mid - g.size / 2.0, grow).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	tw.tween_property(g, "scale", Vector2(1.5, 1.5), grow).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	tw.tween_property(g, "rotation_degrees", 0.0, grow)
+	tw.tween_property(glow, "modulate:a", 1.0, grow)
+	var settle := dur * 0.65
+	tw.tween_property(glow, "modulate:a", 0.0, dur * 0.3).set_delay(settle)
+	tw.tween_property(g, "position", to - g.size / 2.0, dur * 0.3).set_delay(settle) \
+			.set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN_OUT)
+	tw.tween_property(g, "scale", Vector2(0.4, 0.4), dur * 0.3).set_delay(settle)
+	tw.tween_property(g, "modulate:a", 0.0, dur * 0.15).set_delay(dur * 0.85)
+
+
+## Morire: la carta diventa grigia e si inclina, poi scivola rimpicciolendo verso il cimitero e
+## svanisce. Parte da dove si vedeva la carta all'arrivo dell'evento.
+func _fx_death(item: Dictionary, dur: float) -> void:
+	if not item.has("center"):
+		return
+	var ev: Dictionary = item["event"]
+	var seat := Card.to_int(ev.get("zoneOwnerIndex"), -1)
+	# La carta può essere già stata liberata dallo stato arrivato nel frattempo.
+	var v := instance_from_id(int(item.get("view_id", 0))) as CardView
+	var tex: Texture2D = _card_texture(str(ev.get("cardName", "")))
+	if v != null and v.card != null and not v.is_queued_for_deletion():
+		tex = _card_texture(v.card.name)
+		_tinted.append(v)
+		v.modulate.a = 0.0
+	var g := _card_ghost(tex, item["center"])
+	var s0 := float(item["width"]) / CardView.DEFAULT_SIZE.x
+	g.scale = Vector2(s0, s0)
+	g.rotation = float(item.get("rot", 0.0))
+	var mat := (g.get_node("Art") as TextureRect).material as ShaderMaterial
+	var to: Vector2 = table.fx_point(seat, "graveyard") if seat >= 0 else item["center"] + Vector2(110, 40)
+	var tw := _tween()
+	tw.set_parallel(true)
+	var tilt := dur * 0.4
+	tw.tween_method(func(x: float) -> void: mat.set_shader_parameter("gray", x), 0.0, 1.0, tilt)
+	tw.tween_property(g, "scale", Vector2(s0 * 0.9, s0 * 0.9), tilt)
+	tw.tween_property(g, "rotation_degrees", g.rotation_degrees + 4.0, tilt)
+	tw.tween_property(g, "position", to - g.size / 2.0, dur * 0.5).set_delay(tilt) \
+			.set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+	tw.tween_property(g, "scale", Vector2(s0 * 0.45, s0 * 0.45), dur * 0.5).set_delay(tilt)
+	tw.tween_property(g, "rotation_degrees", g.rotation_degrees + 10.0, dur * 0.5).set_delay(tilt)
+	tw.tween_property(g, "modulate:a", 0.0, dur * 0.35).set_delay(dur * 0.6)
+
+
+## Numero del danno ("−5") che sale e svanisce sopra `at`.
+func _damage_number(amount: int, at: Vector2, dur: float, tw: Tween) -> void:
+	var f := Label.new()
+	f.text = "\u2212%d" % amount
+	f.add_theme_font_override("font", CINZEL)
+	f.add_theme_font_size_override("font_size", 30)
+	f.add_theme_color_override("font_color", RED)
+	f.add_theme_color_override("font_outline_color", Color.BLACK)
+	f.add_theme_constant_override("outline_size", 6)
+	f.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.8))
+	f.add_theme_constant_override("shadow_offset_y", 2)
+	_add_fx(f)
+	f.reset_size()
+	f.pivot_offset = f.size / 2.0
+	f.position = at - f.size / 2.0
+	f.scale = Vector2(0.6, 0.6)
+	tw.tween_property(f, "scale", Vector2(1.25, 1.25), dur * 0.15)
+	tw.tween_property(f, "scale", Vector2.ONE, dur * 0.4).set_delay(dur * 0.15)
+	tw.tween_property(f, "position:y", f.position.y - 44.0, dur)
+	tw.tween_property(f, "modulate:a", 0.0, dur * 0.3).set_delay(dur * 0.7)
+
+
+## Danno a una carta: scossa, lampo rosso e il numero che sale.
+func _fx_card_hit(card_id: int, amount: int, dur: float, full: bool) -> void:
+	var v := table.view_for(card_id)
+	if v == null:
+		return
+	_flash_card(card_id, RED, dur)
+	_shaken.append(v)
+	var tw := _tween(v, "shake")
+	var k := dur * 0.1
+	tw.tween_property(v, "fx_offset", Vector2(-7, 0), k)
+	tw.parallel().tween_property(v, "fx_rotation", -2.0, k)
+	tw.tween_property(v, "fx_offset", Vector2(6, 0), k)
+	tw.parallel().tween_property(v, "fx_rotation", 2.0, k)
+	tw.tween_property(v, "fx_offset", Vector2(-4, 0), k)
+	tw.parallel().tween_property(v, "fx_rotation", 0.0, k)
+	tw.tween_property(v, "fx_offset", Vector2.ZERO, k)
+	if full and amount > 0:
+		var b := v.global_bounds()
+		var tn := _tween()
+		tn.set_parallel(true)
+		_damage_number(amount, Vector2(b.get_center().x + b.size.x * 0.2, b.position.y + b.size.y * 0.3), dur, tn)
 
 
 ## Punto globale verso cui punta la freccia di un attaccante. Nell'ordine: `defenderIndex`
@@ -412,6 +651,12 @@ func _fx_attack(ev: Dictionary, dur: float) -> void:
 		tw.tween_interval(dur * 0.4)
 		tw.tween_property(arrow, "modulate:a", 0.0, dur * 0.3)
 		_flash_card(v.card.id if v.card != null else -1, RED, dur)
+		# Slancio verso l'avversario (l'avanzata vera la fa il campo quando arriva lo stato).
+		_shaken.append(v)
+		var lean := _tween(v, "lean")
+		lean.tween_property(v, "fx_rotation", -3.0, dur * 0.3).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+		lean.tween_interval(dur * 0.4)
+		lean.tween_property(v, "fx_rotation", 0.0, dur * 0.3)
 
 
 func _arrow(from: Vector2, to: Vector2) -> Control:
@@ -443,17 +688,7 @@ func _fx_player_hit(seat: int, amount: int, dur: float, full: bool) -> void:
 	tw.tween_property(l, "scale", Vector2.ONE, dur * 0.7).set_delay(dur * 0.3)
 	tw.tween_property(l, "modulate", Color.WHITE, dur * 1.5)
 	if full and amount > 0:
-		var f := Label.new()
-		f.text = "-%d" % amount
-		f.add_theme_font_size_override("font_size", 26)
-		f.add_theme_color_override("font_color", RED)
-		f.add_theme_color_override("font_outline_color", Color.BLACK)
-		f.add_theme_constant_override("outline_size", 6)
-		_add_fx(f)
-		var start := table.fx_point(seat, "life") + Vector2(40, -30)
-		f.position = start
-		tw.tween_property(f, "position:y", start.y - 36.0, dur)
-		tw.tween_property(f, "modulate:a", 0.0, dur * 0.4).set_delay(dur * 0.6)
+		_damage_number(amount, table.fx_point(seat, "life") + Vector2(60, -20), dur, tw)
 
 
 func _fx_banner(ev: Dictionary, dur: float) -> void:

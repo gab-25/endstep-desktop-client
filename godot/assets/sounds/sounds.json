@@ -12,6 +12,7 @@
   "shuffle": "card-shuffle.ogg",
   "reveal": "card-fan-1.ogg",
   "tap": "card-slide-5.ogg",
+  "die": "card-slide-1.ogg",
   "turn_start": "bong_001.ogg",
   "your_priority": "pluck_002.ogg",
   "win": "confirmation_004.ogg",
