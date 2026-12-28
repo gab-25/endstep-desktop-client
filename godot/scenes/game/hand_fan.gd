@@ -45,6 +45,14 @@ var _base: Dictionary = {} # CardView -> {pos, rot, scale}
 var _hovered: CardView = null
 var _tweens: Dictionary = {}
 var _hover_serial := 0
+## Metà larghezza massima del ventaglio attorno al centro (pixel del controllo): il tavolo la
+## riduce quando la barra delle decisioni entra nello spazio della mano. INF = tutto il controllo.
+var max_half: float = INF:
+	set(v):
+		if is_equal_approx(v, max_half):
+			return
+		max_half = v
+		_layout(false)
 
 
 func _init() -> void:
@@ -90,7 +98,7 @@ func hovered_card() -> CardView:
 ## un controllo `area`; `hovered` è l'indice della carta sotto il mouse (-1 nessuna). Per ogni
 ## carta: `center` (coordinate del controllo), `rot` in gradi, `width` in pixel (già ingrandita),
 ## `dim` (true se va scurita).
-static func fan_slots(n: int, area: Vector2, hovered := -1) -> Array:
+static func fan_slots(n: int, area: Vector2, hovered := -1, half_limit := INF) -> Array:
 	var out: Array = []
 	if n <= 0:
 		return out
@@ -104,7 +112,12 @@ static func fan_slots(n: int, area: Vector2, hovered := -1) -> Array:
 		# decisioni): spostamento della rotazione più mezza carta ruotata.
 		var edge := deg_to_rad(step * mid)
 		var extra := PIVOT_BELOW * h * sin(edge) + w / 2.0 * cos(edge) + h / 2.0 * sin(edge)
-		spacing = minf(spacing, (area.x / 2.0 - extra) / mid)
+		var half := area.x / 2.0
+		if half_limit < half:
+			# Spazio ridotto (barra delle decisioni): anche le vicine scostate restano fuori.
+			half = half_limit
+			extra += NEIGHBOUR_SHIFT * w
+		spacing = minf(spacing, (half - extra) / mid)
 	spacing = maxf(spacing, w * 0.15)
 	var y0 := area.y + HIDDEN * w - h / 2.0
 	var shift := NEIGHBOUR_SHIFT * w
@@ -134,9 +147,9 @@ func _layout(animate := false) -> void:
 	if flipped:
 		_layout_backs()
 		return
-	var rest := fan_slots(n, size)
+	var rest := fan_slots(n, size, -1, max_half)
 	var hi := _views.find(_hovered) if _hovered != null else -1
-	var now := fan_slots(n, size, hi) if hi >= 0 else rest
+	var now := fan_slots(n, size, hi, max_half) if hi >= 0 else rest
 	for i in n:
 		var v := _views[i]
 		var b: Dictionary = rest[i]
@@ -216,7 +229,7 @@ func _update_hit_area() -> void:
 	if _hovered == null or not _base.has(_hovered):
 		return
 	var i := _views.find(_hovered)
-	var slot: Dictionary = fan_slots(_views.size(), size, i)[i]
+	var slot: Dictionary = fan_slots(_views.size(), size, i, max_half)[i]
 	var s := float(slot["width"]) / CardView.DEFAULT_SIZE.x
 	var center: Vector2 = slot["center"]
 	var w := float(_base[_hovered]["scale"]) * CardView.DEFAULT_SIZE.x

@@ -87,6 +87,8 @@ const PREVIEW_MAX_W := 460.0
 const PREVIEW_GAP := 12.0
 const PREVIEW_EDGE := 0.02
 const ARROW_GAP := 8.0
+## Distanza minima tra il ventaglio della mano e la barra delle decisioni.
+const HAND_BAR_GAP := 16.0
 const SLOTS_BY_COUNT := {3: ["top_left", "top_right"], 4: ["left", "top", "right"]}
 
 
@@ -1260,6 +1262,31 @@ static func _set_zone(b: Button, n: int) -> void:
 func _process(_delta: float) -> void:
 	if _clock_running >= 0 and feed != null and not feed.is_replay:
 		_refresh_clocks()
+	_fit_hand()
+
+
+## Il ventaglio della mano resta sempre a sinistra della barra delle decisioni: se la barra entra
+## nello spazio della mano, il ventaglio si stringe (meno apertura e più sovrapposizione).
+func _fit_hand() -> void:
+	var fan: HandFan = _hands["bottom"]
+	var hr := fan.get_global_rect()
+	var limit := INF
+	for c in _decision.get_children():
+		if not (c is Control) or not (c as Control).is_visible_in_tree():
+			continue
+		var rects: Array = c.content_rects() if c.has_method("content_rects") else [(c as Control).get_global_rect()]
+		for r: Rect2 in rects:
+			if r.has_area() and r.end.y > hr.position.y and r.position.y < hr.end.y:
+				limit = minf(limit, r.position.x - HAND_BAR_GAP)
+	var half := INF
+	if limit < hr.end.x:
+		half = maxf(limit - hr.get_center().x, 0.0) / maxf(fan.get_global_transform().get_scale().x, 0.001)
+	if absf(half - fan.max_half) > 1.0 or (half == INF) != (fan.max_half == INF):
+		fan.max_half = half
+
+
+func hand_fan() -> HandFan:
+	return _hands["bottom"]
 
 
 func _refresh_clocks() -> void:

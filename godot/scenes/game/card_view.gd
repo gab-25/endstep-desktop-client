@@ -40,6 +40,7 @@ var highlight: String = "":
 		highlight = v
 		_breath_t = 0.0
 		set_process(highlight == "playable" and breathing_enabled())
+		_update_glow()
 		if _frame != null:
 			_frame.queue_redraw()
 ## Scurita (brightness 0.7) mentre un'altra carta della mano è sollevata.
@@ -91,6 +92,8 @@ static var _rounded: ShaderMaterial
 
 var _visual: Control
 var _shadow: Panel
+var _glow: Panel
+var _glow_box: StyleBoxFlat
 var _art: TextureRect
 var _counters_text := ""
 var _sick_override := false
@@ -147,7 +150,7 @@ func _process(delta: float) -> void:
 		set_process(false)
 		return
 	_breath_t = fmod(_breath_t + delta, BREATH_PERIOD)
-	_frame.queue_redraw()
+	_update_glow()
 
 
 ## 0..1: fase del respiro del bordo verde (0 a riposo, 1 al massimo).
@@ -190,6 +193,19 @@ func _build() -> void:
 	_shadow.add_theme_stylebox_override("panel", _shadow_box())
 	_visual.add_child(_shadow)
 	resized.connect(func() -> void: _shadow.add_theme_stylebox_override("panel", _shadow_box()))
+	# Alone dell'evidenziazione: bagliore morbido e continuo (ombra sfumata di uno StyleBoxFlat
+	# arrotondato) sopra l'ombra e sotto l'immagine, come il box-shadow del mockup.
+	_glow = Panel.new()
+	_glow.name = "Glow"
+	_glow.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_glow.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_glow_box = StyleBoxFlat.new()
+	_glow_box.bg_color = Color(0, 0, 0, 0)
+	_glow_box.anti_aliasing = true
+	_glow.add_theme_stylebox_override("panel", _glow_box)
+	_glow.visible = false
+	_visual.add_child(_glow)
+	resized.connect(_update_glow)
 	_art = TextureRect.new()
 	_art.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_art.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
@@ -272,6 +288,7 @@ func _build() -> void:
 	_frame.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_frame.draw.connect(_draw_frame)
 	_visual.add_child(_frame)
+	_update_glow()
 
 
 ## Materiale condiviso degli angoli arrotondati (shader, niente lavoro sulla CPU).
@@ -450,17 +467,37 @@ func highlight_color() -> Color:
 func _draw_frame() -> void:
 	var r := Rect2(Vector2.ZERO, size)
 	if highlight != "" and COLORS.has(highlight):
-		var col: Color = COLORS[highlight]
-		# Alone e bordo seguono gli angoli arrotondati della carta. Il verde delle giocabili
-		# respira: alone da 8 a 20 px, opacità da 0,35 a 0,7 (mockup a7).
-		var b := breath() if highlight == "playable" and is_processing() else 0.0
-		var spread := lerpf(3.0, 6.5, b)
-		var alpha := lerpf(0.14, 0.22, b)
-		for i in range(3, 0, -1):
-			_frame.draw_style_box(_ring(col * Color(1, 1, 1, alpha), float(i) * spread, 3), r)
-		_frame.draw_style_box(_ring(col, 1.0, 2), r)
+		# Bordo netto di 2 px attorno alla carta; il bagliore è `_glow`, sotto l'immagine.
+		_frame.draw_style_box(_ring(COLORS[highlight], 2.0, 2), r)
 	if _is_sick():
 		_dashed_rect(r.grow(2.0), Color(1, 1, 1, 0.6))
+
+
+## Alone sfumato dell'evidenziazione (mockup a7: `0 0 14px 3px`, opacità 0,55). Il verde delle
+## giocabili respira: sfumatura da 8 a 20 px, opacità da 0,35 a 0,7.
+func glow_params() -> Dictionary:
+	if highlight == "" or not COLORS.has(highlight):
+		return {}
+	var col: Color = COLORS[highlight]
+	if highlight == "playable" and is_processing():
+		var b := breath()
+		return {"color": Color(col, lerpf(0.35, 0.7, b)), "size": lerpf(8.0, 20.0, b), "spread": 2.0}
+	return {"color": Color(col, 0.55), "size": 14.0, "spread": 3.0}
+
+
+func _update_glow() -> void:
+	if _glow == null:
+		return
+	var g := glow_params()
+	_glow.visible = not g.is_empty()
+	if g.is_empty():
+		return
+	var spread: float = g["spread"]
+	_glow_box.set_expand_margin_all(spread)
+	_glow_box.set_corner_radius_all(int(round(corner_radius() + spread)))
+	_glow_box.shadow_color = g["color"]
+	_glow_box.shadow_size = int(round(float(g["size"])))
+	_glow.queue_redraw()
 
 
 ## Bordo arrotondato (senza riempimento) allargato di `grow` pixel attorno alla carta.

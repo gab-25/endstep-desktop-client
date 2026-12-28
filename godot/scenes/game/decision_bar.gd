@@ -119,6 +119,20 @@ func _init() -> void:
 	visible = false
 
 
+## Rettangoli (globali) delle parti visibili della barra: il riquadro del messaggio e i
+## pulsanti. La barra occupa tutto l'ancoraggio, ma si vede solo a destra.
+func content_rects() -> Array[Rect2]:
+	var out: Array[Rect2] = []
+	if not is_visible_in_tree():
+		return out
+	for c in _box.get_children():
+		if c is Control and (c as Control).visible:
+			var r := (c as Control).get_global_rect()
+			if r.has_area():
+				out.append(r)
+	return out
+
+
 static func _label(font_size: int, col: Color) -> Label:
 	var l := Label.new()
 	l.mouse_filter = Control.MOUSE_FILTER_IGNORE

@@ -143,3 +143,15 @@ func test_hand_cards_reset_when_they_leave_the_hand() -> void:
 	assert_false(gone.hit_extra.has_area())
 	assert_null(fan.hovered_card())
 	gone.free()
+
+
+func test_limited_half_width_keeps_fan_and_shifted_neighbours_inside() -> void:
+	var half := 260.0
+	var rest := HandFan.fan_slots(8, AREA, -1, half)
+	var w: float = rest[0]["width"]
+	var r := deg_to_rad(absf(float(rest[7]["rot"])))
+	var reach := w / 2.0 * cos(r) + _h(w) / 2.0 * sin(r)
+	assert_lte((rest[7]["center"] as Vector2).x + reach, AREA.x / 2.0 + half + 0.5, "a riposo")
+	var hov := HandFan.fan_slots(8, AREA, 3, half)
+	assert_lte((hov[7]["center"] as Vector2).x + reach, AREA.x / 2.0 + half + 0.5, "con le vicine scostate")
+	assert_eq(float(rest[0]["width"]), float(HandFan.fan_slots(8, AREA)[0]["width"]), "carte della stessa misura")

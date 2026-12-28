@@ -217,3 +217,42 @@ func test_hand_cards_150px_and_no_side_preview() -> void:
 	assert_null(t.preview().card, "la carta sollevata basta: niente anteprima di lato")
 	t.view_for(10).hovered.emit(10, true)
 	assert_not_null(t.preview().card, "sul campo l'anteprima resta")
+
+
+func test_hand_stays_left_of_the_decision_bar() -> void:
+	var hand: Array = []
+	for i in 8:
+		hand.append(_card(20 + i, "Forest", {"zone": "Hand", "types": ["Land"]}))
+	var r: Array = await _table_with([], hand)
+	var t: Table = r[0]
+	var bar := PanelContainer.new()
+	bar.custom_minimum_size = Vector2(450, 140)
+	t.decision_anchor().add_child(bar)
+	bar.position = Vector2(0, t.decision_anchor().size.y - 140)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var right := 0.0
+	for v in t.hand_views(1):
+		right = maxf(right, v.global_bounds().end.x)
+	assert_lt(right, bar.get_global_rect().position.x, "l'ultima carta resta a sinistra della barra")
+	bar.free()
+	await get_tree().process_frame
+	await get_tree().process_frame
+	assert_eq(t.hand_fan().max_half, INF, "senza barra il ventaglio torna largo")
+
+
+func test_highlight_glow_is_soft_and_breathes() -> void:
+	var v := _view(_card(1, "Bear"))
+	assert_false(v._glow.visible)
+	v.highlight = "attacking"
+	assert_true(v._glow.visible)
+	var sb := v._glow.get_theme_stylebox("panel") as StyleBoxFlat
+	assert_eq(sb.shadow_size, 14, "bagliore sfumato di 14 px")
+	assert_eq(sb.bg_color.a, 0.0, "nessun riempimento sopra la carta")
+	assert_eq(sb.shadow_color, Color(CardView.COLORS["attacking"], 0.55))
+	v.highlight = "playable"
+	var s0 := sb.shadow_size
+	await wait_seconds(0.5)
+	assert_gt(sb.shadow_size, s0, "il verde respira")
+	v.highlight = ""
+	assert_false(v._glow.visible)
