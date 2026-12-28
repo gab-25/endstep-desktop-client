@@ -164,22 +164,26 @@ func test_stack_shows_items() -> void:
 	assert_eq(table.stack_panel().row_count(), 2)
 
 
-func test_phase_strip_maps_steps() -> void:
-	assert_eq(PhaseStrip.LABELS.size(), 12)
-	assert_eq(PhaseStrip.step_index("UNTAP", "UNTAP"), 0)
-	assert_eq(PhaseStrip.step_index("MAIN1", "MAIN1"), 3)
-	assert_eq(PhaseStrip.step_index("BEGIN_COMBAT", "COMBAT_BEGIN"), 4)
-	assert_eq(PhaseStrip.step_index("DECLARE_ATTACKERS", "COMBAT_DECLARE_ATTACKERS"), 5)
-	assert_eq(PhaseStrip.step_index("DECLARE_BLOCKERS", "COMBAT_DECLARE_BLOCKERS"), 6)
-	assert_eq(PhaseStrip.step_index("COMBAT_DAMAGE", "COMBAT_DAMAGE"), 7)
-	assert_eq(PhaseStrip.step_index("END_COMBAT", "COMBAT_END"), 8)
-	assert_eq(PhaseStrip.step_index("MAIN2", "MAIN2"), 9)
-	assert_eq(PhaseStrip.step_index("END_STEP", "END_OF_TURN"), 10)
-	assert_eq(PhaseStrip.step_index("CLEANUP", "CLEANUP"), 11)
-	assert_eq(PhaseStrip.step_index("UNKNOWN", "UNKNOWN"), -1)
+func test_phase_rows_map_steps() -> void:
+	assert_eq(PhaseRow.LABELS.size(), 12)
+	assert_eq(PhaseRow.step_index("UNTAP", "UNTAP"), 0)
+	assert_eq(PhaseRow.step_index("MAIN1", "MAIN1"), 3)
+	assert_eq(PhaseRow.step_index("BEGIN_COMBAT", "COMBAT_BEGIN"), 4)
+	assert_eq(PhaseRow.step_index("DECLARE_ATTACKERS", "COMBAT_DECLARE_ATTACKERS"), 5)
+	assert_eq(PhaseRow.step_index("DECLARE_BLOCKERS", "COMBAT_DECLARE_BLOCKERS"), 6)
+	assert_eq(PhaseRow.step_index("COMBAT_DAMAGE", "COMBAT_DAMAGE"), 7)
+	assert_eq(PhaseRow.step_index("END_COMBAT", "COMBAT_END"), 8)
+	assert_eq(PhaseRow.step_index("MAIN2", "MAIN2"), 9)
+	assert_eq(PhaseRow.step_index("END_STEP", "END_OF_TURN"), 10)
+	assert_eq(PhaseRow.step_index("CLEANUP", "CLEANUP"), 11)
+	assert_eq(PhaseRow.step_index("UNKNOWN", "UNKNOWN"), -1)
 	var feed := _replay()
 	_goto(feed, 545)
-	assert_eq(table.phase_strip().current, 6)
+	var currents: Array = []
+	for seat in 2:
+		currents.append(table.phase_row(seat).current)
+	assert_true(currents.has(6), "bloccanti sulla fila del giocatore di turno: %s" % [currents])
+	assert_true(currents.has(-1), "l'altra fila non mostra la fase")
 
 
 func test_game_log_keeps_last_200() -> void:
@@ -282,13 +286,18 @@ func _sized() -> void:
 	table.size = Vector2(1600, 900)
 
 
-func test_phases_do_not_cover_board() -> void:
+func test_phase_rows_sit_by_the_portraits() -> void:
 	_sized()
+	var feed := _replay()
+	_goto(feed, 113)
 	await wait_physics_frames(2)
-	var board := table._board.get_global_rect()
-	var phases := table.phase_strip().get_global_rect()
-	assert_gt(phases.size.x, 0.0)
-	assert_lte(board.end.x, phases.position.x, "le fasi stanno a destra del campo")
+	var bottom := table.phase_row(table.bottom_seat()).global_row_rect()
+	var top := table.phase_row(table.top_seat()).global_row_rect()
+	assert_gt(bottom.size.x, 0.0)
+	assert_lte(bottom.end.y, table.hud_root("bottom").get_global_rect().position.y, "la tua sopra il ritratto")
+	assert_gte(top.position.y, table.hud_root("top").get_global_rect().end.y, "l'altra sotto il ritratto")
+	assert_lt(bottom.position.x, 60.0, "in basso a sinistra")
+	assert_lt(top.position.x, 60.0, "in alto a sinistra")
 
 
 func test_log_toggle_sits_under_stack() -> void:

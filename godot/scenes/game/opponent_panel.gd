@@ -2,9 +2,10 @@ class_name OpponentPanel
 extends PanelContainer
 ## Riquadro compatto di un avversario nel tavolo a più giocatori (`mockup-multigiocatore-7b21.html`):
 ## ritratto, nome, orologio, vita, comandante nella zona di comando, mano, grimorio, cimitero,
-## esilio, danno da comandante verso di te e il suo campo in piccolo. Le CardView arrivano dal
-## tavolo, che le possiede e le riusa: qui si dispongono soltanto. Clic sul ritratto = clic sul
-## giocatore (bersagli, difensore); clic sul resto del riquadro = ingrandisci o rimetti a posto.
+## esilio, la fila piccola delle fasi, danno da comandante verso di te e il suo campo in piccolo.
+## Le CardView arrivano dal tavolo, che le possiede e le riusa: qui si dispongono soltanto. Clic
+## sul ritratto = clic sul giocatore (bersagli, difensore); clic sul resto del riquadro =
+## ingrandisci o rimetti a posto.
 
 signal focus_toggled(seat: int)
 signal avatar_clicked(seat: int, button: int)
@@ -36,6 +37,8 @@ var focused: bool = false:
 		_restyle()
 
 var area: PlayerArea
+## Fila piccola delle fasi sotto il ritratto (gli stop valgono per tutti gli avversari).
+var phase_row: PhaseRow
 var _sb: StyleBoxFlat
 var _avatar_sb: StyleBoxFlat
 var _initial: Label
@@ -166,6 +169,11 @@ func _init() -> void:
 		b.pressed.connect(func() -> void: zone_requested.emit(seat, zone))
 		info.add_child(b)
 		_zones[zone] = b
+	phase_row = PhaseRow.new()
+	phase_row.name = "PhaseRow"
+	phase_row.compact = true
+	phase_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	col.add_child(phase_row)
 	_cmd_damage_row = HBoxContainer.new()
 	_cmd_damage_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_cmd_damage_row.add_theme_constant_override("separation", 4)

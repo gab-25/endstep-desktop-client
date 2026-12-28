@@ -29,7 +29,10 @@ extends Node
 ##
 ## Stop di fase: dal vivo invia MatchService.set_phase_stops con `gameplay.stops_my_turn` e
 ## `gameplay.stops_opp_turn` di Settings al primo stato e a ogni GAME_STARTED di una gara nuova
-## (PhaseStopsPolicy: il gameId resta lo stesso in tutte le gare di un Bo3).
+## (PhaseStopsPolicy: il gameId resta lo stesso in tutte le gare di un Bo3). Un clic su un'icona
+## delle file delle fasi (Table.phase_stop_toggled) aggiunge o toglie lo stop, lo salva in
+## Settings e invia una volta SET_PHASE_STOPS con le due liste (senza promptVersion). Spettatori e
+## replay: file in sola lettura, senza puntini.
 
 const DECISION_BAR := preload("res://scenes/game/decision_bar.tscn")
 const BOARD_TYPES := ["PRIORITY", "PAY_MANA", "DECLARE_ATTACKERS", "DECLARE_BLOCKERS", "CHOOSE_TARGETS"]
@@ -82,6 +85,7 @@ var _auto_start := {}
 var _yield_turn_number := -1
 var _yield_stack_seen := false # F3: la pila è stata vista non vuota da quando è attivo
 var _stops := PhaseStopsPolicy.new()
+var _local_stops: Dictionary = {} # "stops_my_turn"/"stops_opp_turn" -> Array, se Settings manca
 var _auto_sending := false
 var _last_auto := false # l'ultima azione inviata era un passaggio automatico
 
@@ -100,7 +104,7 @@ func bind(f: GameFeed, t: Table) -> void:
 				(pair[0] as Signal).disconnect(pair[1])
 	if table != null and table != t:
 		for pair in [[table.card_clicked, _on_card_clicked], [table.card_drag_started, _on_drag_started],
-				[table.player_clicked, _on_player_clicked]]:
+				[table.player_clicked, _on_player_clicked], [table.phase_stop_toggled, _on_stop_toggled]]:
 			if (pair[0] as Signal).is_connected(pair[1]):
 				(pair[0] as Signal).disconnect(pair[1])
 		_free_ui()
@@ -111,6 +115,7 @@ func bind(f: GameFeed, t: Table) -> void:
 		table.card_clicked.connect(_on_card_clicked)
 		table.card_drag_started.connect(_on_drag_started)
 		table.player_clicked.connect(_on_player_clicked)
+		table.phase_stop_toggled.connect(_on_stop_toggled)
 		_bar = DECISION_BAR.instantiate()
 		_bar.send = _send
 		table.decision_anchor().add_child(_bar)
@@ -132,6 +137,7 @@ func bind(f: GameFeed, t: Table) -> void:
 	feed.game_over.connect(_on_game_over)
 	feed.connection_changed.connect(_on_connection)
 	feed.event_received.connect(_on_feed_event)
+	_show_stops()
 	if feed.state != null:
 		_on_state(feed.state)
 	_on_prompt(feed.prompt)
@@ -204,6 +210,7 @@ func _on_state(st: GameState) -> void:
 	if st == null:
 		return
 	_send_phase_stops(st)
+	_show_stops()
 	# Stato nuovo con la stessa richiesta (stesso tipo e promptVersion, nessun prompt_changed):
 	# si tengono le scelte in corso e si aggiornano solo i dati della richiesta.
 	var p := feed.prompt
@@ -1171,10 +1178,53 @@ func _stops_live() -> bool:
 
 
 func _do_send_stops() -> void:
-	var my: Variant = _setting("gameplay", "stops_my_turn", DEFAULT_STOPS_MY)
-	var opp: Variant = _setting("gameplay", "stops_opp_turn", DEFAULT_STOPS_OPP)
-	feed.set_phase_stops((my if my is Array else DEFAULT_STOPS_MY).duplicate(),
-		(opp if opp is Array else DEFAULT_STOPS_OPP).duplicate())
+	var lists := _stop_lists()
+	feed.set_phase_stops(lists[0], lists[1])
+
+
+## [stop del tuo turno, stop dei turni avversari] da Settings (o, senza Settings scrivibile, dalle
+## modifiche fatte in questa partita).
+func _stop_lists() -> Array:
+	var my: Variant = _local_stops.get("stops_my_turn", _setting("gameplay", "stops_my_turn", DEFAULT_STOPS_MY))
+	var opp: Variant = _local_stops.get("stops_opp_turn", _setting("gameplay", "stops_opp_turn", DEFAULT_STOPS_OPP))
+	return [(my if my is Array else DEFAULT_STOPS_MY).duplicate(),
+		(opp if opp is Array else DEFAULT_STOPS_OPP).duplicate()]
+
+
+## Puntini degli stop e clic sulle file: solo per il giocatore dal vivo.
+func _show_stops() -> void:
+	if table == null or not is_instance_valid(table):
+		return
+	if _stops_live():
+		var lists := _stop_lists()
+		table.set_phase_stops(lists[0], lists[1], true)
+	else:
+		table.set_phase_stops([], [], false)
+
+
+## Clic su un'icona: aggiunge o toglie lo stop `key` (in ordine di turno), lo salva e lo invia.
+func _on_stop_toggled(my_turn: bool, key: String) -> void:
+	var i := PhaseRow.KEYS.find(key)
+	if not _stops_live() or not PhaseRow.stoppable(i):
+		return
+	var lists := _stop_lists()
+	var list: Array = lists[0 if my_turn else 1]
+	if list.has(key):
+		list.erase(key)
+	else:
+		list.append(key)
+	var ordered: Array = []
+	for k in PhaseRow.KEYS:
+		if list.has(k):
+			ordered.append(k)
+	lists[0 if my_turn else 1] = ordered
+	var setting_key := "stops_my_turn" if my_turn else "stops_opp_turn"
+	if settings != null and is_instance_valid(settings) and settings.has_method("set_value"):
+		settings.set_value("gameplay", setting_key, ordered.duplicate())
+	else:
+		_local_stops[setting_key] = ordered.duplicate()
+	feed.set_phase_stops(lists[0].duplicate(), lists[1].duplicate())
+	table.set_phase_stops(lists[0], lists[1], true)
 
 
 func _setting(section: String, key: String, def: Variant) -> Variant:

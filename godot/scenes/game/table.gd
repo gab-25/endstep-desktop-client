@@ -1,8 +1,9 @@
 class_name Table
 extends Control
 ## Tavolo di gioco guidato solo da un GameFeed. Con 2 giocatori disposizione come il mockup
-## `mockup-partita-a1f3.html`: avversario in alto, tu in basso, pila e fasi a destra, anteprima a
-## sinistra, mano a ventaglio in basso. Con 3 o 4 giocatori come `mockup-multigiocatore-7b21.html`:
+## `mockup-partita-a1f3.html`: avversario in alto, tu in basso, pila e registro a destra, anteprima a
+## sinistra, mano a ventaglio in basso. Le fasi sono due file di icone accanto ai ritratti
+## (`mockup-partita-fasi-f7.html`, PhaseRow): sopra il tuo, sotto quello dell'avversario. Con 3 o 4 giocatori come `mockup-multigiocatore-7b21.html`:
 ## tu in basso con il campo completo, gli avversari in riquadri compatti (OpponentPanel) attorno,
 ## l'ordine dei turni al centro; un clic su un riquadro lo ingrandisce al centro. Le carte sono CardView riusate per id tra uno stato e il
 ## successivo: si ricollegano ai dati nuovi, si creano solo le nuove e si liberano le sparite.
@@ -12,6 +13,9 @@ signal card_clicked(card_id: int, button: int)
 signal card_drag_started(card_id: int)
 ## Clic sul ritratto di un giocatore (bersagli giocatore).
 signal player_clicked(seat: int, button: int)
+## Clic su un'icona di una fila delle fasi: `my_turn` true per la tua fila (phaseStopsMyTurn),
+## false per quelle degli avversari (phaseStopsOppTurn, una lista per tutti).
+signal phase_stop_toggled(my_turn: bool, key: String)
 
 const CARD_VIEW := preload("res://scenes/game/card_view.tscn")
 const CARD_PREVIEW := preload("res://scenes/game/card_preview.tscn")
@@ -41,7 +45,11 @@ var _board: Control
 var _areas: Dictionary = {} # "top"/"bottom" -> PlayerArea
 var _hands: Dictionary = {} # "top"/"bottom" -> HandFan
 var _huds: Dictionary = {} # "top"/"bottom" -> {name, clock, life, library, graveyard, exile}
-var _phases: PhaseStrip
+var _rows: Dictionary = {} # "top"/"bottom" -> PhaseRow (le file dei riquadri sono dei riquadri)
+var _stops_my: Array = []
+var _stops_opp: Array = []
+var _stops_editable := false
+var _step := -1
 var _stack: StackPanel
 var _log: GameLog
 var _preview: CardPreview
@@ -89,6 +97,8 @@ const PREVIEW_EDGE := 0.02
 const ARROW_GAP := 8.0
 ## Distanza minima tra il ventaglio della mano e la barra delle decisioni.
 const HAND_BAR_GAP := 16.0
+## Distanza tra una fila delle fasi e il suo ritratto.
+const ROW_GAP := 8.0
 const SLOTS_BY_COUNT := {3: ["top_left", "top_right"], 4: ["left", "top", "right"]}
 
 
@@ -131,23 +141,16 @@ func layout_for(player_count: int) -> void:
 	(_hands["top"] as Control).visible = not mp
 	_opp_count.visible = not mp
 	(_huds["top"]["root"] as Control).visible = not mp
+	(_rows["top"] as Control).visible = not mp
 	_turn_order.visible = mp
 	if mp:
 		# Il tuo campo occupa tutta l'area tra i riquadri di sinistra e di destra.
 		_set_rect(_board, 0.215, 0.375, 0.715, 0.78)
 		_set_rect(bottom_area, 0, 0, 1, 1)
-		_phases.anchor_left = 0.785
-		_phases.anchor_right = 0.785
-		_phases.anchor_top = 0.58
-		_phases.anchor_bottom = 0.58
 		_set_rect(_right, 0.805, 0.645, 0.99, 0.8)
 	else:
 		_set_rect(_board, 0.17, 0.075, 0.745, 0.79)
 		_set_rect(bottom_area, 0, 0.5, 1, 1)
-		_phases.anchor_left = 0.835
-		_phases.anchor_right = 0.835
-		_phases.anchor_top = 0.5
-		_phases.anchor_bottom = 0.5
 		_set_rect(_right, 0.85, 0.14, 0.98, 0.77)
 	_place_panels()
 	for k in _areas:
@@ -328,8 +331,65 @@ func stack_panel() -> StackPanel:
 	return _stack
 
 
-func phase_strip() -> PhaseStrip:
-	return _phases
+## Fila delle fasi del posto `seat`: la tua in basso, quella dell'avversario in alto (1 contro 1)
+## o quella del suo riquadro (3–4 giocatori). null se il posto non è al tavolo.
+func phase_row(seat: int) -> PhaseRow:
+	if _panels.has(seat):
+		return (_panels[seat] as OpponentPanel).phase_row
+	if seat == _bottom:
+		return _rows["bottom"]
+	if seat == _top:
+		return _rows["top"]
+	return null
+
+
+## Stop di fase da mostrare (puntini) e se i clic sono attivi (giocatore dal vivo).
+func set_phase_stops(my_turn: Array, opp_turn: Array, editable: bool) -> void:
+	_stops_my = my_turn.duplicate()
+	_stops_opp = opp_turn.duplicate()
+	_stops_editable = editable
+	_update_rows()
+
+
+## Fase corrente e stop sulle file: accesa quella del giocatore di turno.
+func _update_rows() -> void:
+	var rows := {_bottom: _rows["bottom"]}
+	if _panels.is_empty():
+		if _top != _bottom:
+			rows[_top] = _rows["top"]
+	else:
+		for seat in _panels:
+			rows[seat] = (_panels[seat] as OpponentPanel).phase_row
+	for seat in rows:
+		var row: PhaseRow = rows[seat]
+		var mine: bool = seat == _bottom
+		row.lit = seat == _active_seat
+		row.current = _step if row.lit else -1
+		row.editable = _stops_editable
+		row.note = "" if mine or _panels.is_empty() else tr("Stops apply to all opponents' turns")
+		row.stops = (_stops_my if mine else _stops_opp) if _stops_editable else []
+	if _top == _bottom:
+		(_rows["top"] as PhaseRow).lit = false
+		(_rows["top"] as PhaseRow).current = -1
+
+
+## Le file stanno accanto ai ritratti: la tua sopra, quella dell'avversario sotto. Nelle finestre
+## basse le misure si riducono (fino al 75% a 675 px di altezza) per lasciare spazio alla mano.
+func _place_rows() -> void:
+	var u := clampf(size.y / 900.0, 0.75, 1.0)
+	for pos in ["bottom", "top"]:
+		var row: PhaseRow = _rows[pos]
+		row.unit_scale = u
+		var hud: Control = _huds[pos]["root"]
+		var p := Vector2(hud.position.x, 0.0)
+		if pos == "bottom":
+			p.y = hud.position.y - ROW_GAP - row.get_combined_minimum_size().y
+		else:
+			p.y = hud.position.y + hud.size.y + ROW_GAP * 0.5
+		if not row.position.is_equal_approx(p):
+			row.position = p
+		if not row.size.is_equal_approx(row.get_combined_minimum_size()):
+			row.size = row.get_combined_minimum_size()
 
 
 func game_log() -> GameLog:
@@ -401,7 +461,7 @@ func hud_root(pos: String) -> Control:
 ## Rettangoli (globali) che l'anteprima non deve coprire: ritratti, barra delle decisioni, chat.
 func _preview_blockers() -> Array[Rect2]:
 	var out: Array[Rect2] = []
-	var cs: Array = [_huds["top"]["root"], _huds["bottom"]["root"]]
+	var cs: Array = [_huds["top"]["root"], _huds["bottom"]["root"], _rows["top"], _rows["bottom"]]
 	cs.append_array(_decision.get_children())
 	cs.append_array(preview_obstacles)
 	for c in cs:
@@ -521,7 +581,7 @@ func _build() -> void:
 	_board = Control.new()
 	_board.name = "Board"
 	_board.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	# A destra si ferma prima della PhaseStrip (bordo destro 83,5%, larga circa 8%).
+	# A destra si ferma prima della colonna della pila e del registro.
 	_set_rect(_board, 0.17, 0.075, 0.745, 0.79)
 	add_child(_board)
 	var top_area := PlayerArea.new()
@@ -583,16 +643,14 @@ func _build() -> void:
 	_huds["top"] = _make_hud("top")
 	_huds["bottom"] = _make_hud("bottom")
 
-	_phases = PhaseStrip.new()
-	_phases.name = "Phases"
-	_phases.anchor_left = 0.835
-	_phases.anchor_right = 0.835
-	_phases.anchor_top = 0.5
-	_phases.anchor_bottom = 0.5
-	_phases.grow_horizontal = Control.GROW_DIRECTION_BEGIN
-	_phases.grow_vertical = Control.GROW_DIRECTION_BOTH
-	_phases.z_index = 5
-	add_child(_phases)
+	for pos in ["top", "bottom"]:
+		var row := PhaseRow.new()
+		row.name = "PhaseRow" + pos.capitalize()
+		row.z_index = 5
+		var mine: bool = pos == "bottom"
+		row.stop_toggled.connect(func(key: String) -> void: phase_stop_toggled.emit(mine, key))
+		add_child(row)
+		_rows[pos] = row
 
 	# Colonna destra: la pila (alta quanto il contenuto, al massimo metà colonna) e, subito
 	# sotto, il registro.
@@ -903,7 +961,8 @@ func _apply_state(st: GameState) -> void:
 	_update_turn_order(st)
 	if not _player_hl.is_empty():
 		set_player_highlights(_player_hl)
-	_phases.set_step(st.phase, st.step)
+	_step = PhaseRow.step_index(st.phase, st.step)
+	_update_rows()
 	_stack.set_stack(st.raw.get("stack") if st.raw.get("stack") is Array else [], _player_names(st))
 	_prefetch(st)
 
@@ -963,6 +1022,7 @@ func _sync_panels(n: int) -> bool:
 			panel.focus_toggled.connect(toggle_focus)
 			panel.avatar_clicked.connect(func(s: int, button: int) -> void: player_clicked.emit(s, button))
 			panel.zone_requested.connect(open_zone)
+			panel.phase_row.stop_toggled.connect(func(key: String) -> void: phase_stop_toggled.emit(false, key))
 			add_child(panel)
 			move_child(panel, _board.get_index() + 1)
 			_panels[seat] = panel
@@ -1262,25 +1322,34 @@ static func _set_zone(b: Button, n: int) -> void:
 func _process(_delta: float) -> void:
 	if _clock_running >= 0 and feed != null and not feed.is_replay:
 		_refresh_clocks()
+	_place_rows()
 	_fit_hand()
 
 
-## Il ventaglio della mano resta sempre a sinistra della barra delle decisioni: se la barra entra
-## nello spazio della mano, il ventaglio si stringe (meno apertura e più sovrapposizione).
+## Il ventaglio della mano resta sempre a sinistra della barra delle decisioni e a destra della
+## tua fila delle fasi: se la barra o la fila entrano nello spazio della mano, il ventaglio si
+## stringe (meno apertura e più sovrapposizione).
 func _fit_hand() -> void:
 	var fan: HandFan = _hands["bottom"]
 	var hr := fan.get_global_rect()
-	var limit := INF
+	var cx := hr.get_center().x
+	var half := INF
 	for c in _decision.get_children():
 		if not (c is Control) or not (c as Control).is_visible_in_tree():
 			continue
 		var rects: Array = c.content_rects() if c.has_method("content_rects") else [(c as Control).get_global_rect()]
 		for r: Rect2 in rects:
-			if r.has_area() and r.end.y > hr.position.y and r.position.y < hr.end.y:
-				limit = minf(limit, r.position.x - HAND_BAR_GAP)
-	var half := INF
-	if limit < hr.end.x:
-		half = maxf(limit - hr.get_center().x, 0.0) / maxf(fan.get_global_transform().get_scale().x, 0.001)
+			if r.has_area() and r.end.y > hr.position.y and r.position.y < hr.end.y \
+					and r.position.x - HAND_BAR_GAP < hr.end.x:
+				half = minf(half, maxf(r.position.x - HAND_BAR_GAP - cx, 0.0))
+	var row: PhaseRow = _rows["bottom"]
+	if row.is_visible_in_tree():
+		var r := row.global_row_rect()
+		if r.has_area() and r.end.y > hr.position.y and r.position.y < hr.end.y \
+				and r.end.x + HAND_BAR_GAP > hr.position.x:
+			half = minf(half, maxf(cx - r.end.x - HAND_BAR_GAP, 0.0))
+	if half < INF:
+		half /= maxf(fan.get_global_transform().get_scale().x, 0.001)
 	if absf(half - fan.max_half) > 1.0 or (half == INF) != (fan.max_half == INF):
 		fan.max_half = half
 
