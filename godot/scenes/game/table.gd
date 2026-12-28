@@ -1085,11 +1085,26 @@ func _update_highlights() -> void:
 			if o is Dictionary:
 				playable[Card.to_int(o.get("id"), -1)] = true
 	var my_hand := (_hands["bottom"] as HandFan).views()
+	var regroup := false
 	for id in _views:
 		var v: CardView = _views[id]
 		if not is_instance_valid(v) or v.card == null:
 			continue
-		v.highlight = _highlight_for(v, my_hand.has(v), playable)
+		var hl := _highlight_for(v, my_hand.has(v), playable)
+		if hl != v.highlight and PlayerArea.is_land(v.card):
+			regroup = true
+		v.highlight = hl
+	# Le pile di terre dipendono dall'evidenziazione (una terra scelta esce dalla pila).
+	if regroup:
+		for a in _all_areas():
+			(a as PlayerArea).relayout()
+
+
+func _all_areas() -> Array:
+	var out: Array = [_areas["top"], _areas["bottom"]]
+	for seat in _panels:
+		out.append((_panels[seat] as OpponentPanel).area)
+	return out
 
 
 func _highlight_for(v: CardView, in_my_hand: bool, playable: Dictionary) -> String:
