@@ -638,3 +638,18 @@ func test_bar_refusal_falls_back_with_ok_decline() -> void:
 	ok.pressed.emit()
 	ok.pressed.emit()
 	assert_eq(feed.sent, [{"type": "DECLINE"}], "un invio solo")
+
+
+func test_space_presses_overlay_primary_but_not_sideboard() -> void:
+	feed.push(_state([], [], [], {"type": "ARRANGE_CARDS", "message": "Scry", "contextType": "scry",
+		"cardOptions": [{"id": 5, "name": "Forest", "zone": "Library"}], "promptVersion": 70}))
+	assert_eq(ctl.overlays.kind(), "arrange")
+	assert_true(ctl.handle_key(_key(KEY_SPACE)))
+	assert_eq(feed.sent, [{"type": "ARRANGE_CARDS", "orderedCards": [5]}])
+	feed.can_act = true
+	feed.push(_state([], [], [], {"type": "CHOOSE_CARDS", "message": "Sideboard", "contextType": "sideboard",
+		"min": 1, "max": 2, "cardOptions": [{"id": 0, "name": "Forest"}, {"id": 1, "name": "Lignify"}],
+		"sideboardState": {"self": "EDITING", "opponent": "EDITING", "mainCount": 1}, "promptVersion": 71}))
+	assert_eq(ctl.overlays.kind(), "sideboard")
+	assert_false(ctl.handle_key(_key(KEY_SPACE)), "Spazio non conferma il sideboard")
+	assert_eq(feed.sent.size(), 1)

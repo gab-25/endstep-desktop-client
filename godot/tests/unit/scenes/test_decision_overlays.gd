@@ -370,12 +370,14 @@ func test_sideboard_swap_and_submit() -> void:
 	assert_eq(body.main_indices(), [0, 2, 4])
 	assert_string_contains(ov.button("CONFERMA MAZZO").get_parent().get_parent().get_node("Info").text,
 		"avversario pronto")
-	# Senza modifiche "Mantieni il mazzo" rinuncia subito.
+	# Senza modifiche "Mantieni il mazzo" rinuncia subito (finestra nuova: si chiude prima).
+	ov.clear()
 	_show(_sideboard(), [], _sb_extra())
 	sent.clear()
 	_press("Mantieni il mazzo")
 	assert_eq(sent, [{"type": "DECLINE"}])
 	# Con modifiche chiede prima conferma.
+	ov.clear()
 	_show(_sideboard(), [], _sb_extra())
 	sent.clear()
 	ov.body().swap(0)
@@ -384,6 +386,7 @@ func test_sideboard_swap_and_submit() -> void:
 	_press("Scarta le modifiche")
 	assert_eq(sent, [{"type": "DECLINE"}])
 	# Già inviato: mazzo in sola lettura dagli id inviati, si può ritirare.
+	ov.clear()
 	_show(_sideboard("SUBMITTED", {"submittedMainIds": [0, 2, 4]}), [], _sb_extra())
 	sent.clear()
 	ov.body().swap(0)
@@ -438,6 +441,13 @@ func test_generic_missing_fields_no_crash() -> void:
 		{"type": "CHOOSE_CARDS", "contextType": "sideboard", "sideboardState": "x", "cardOptions": [{"id": 0}]},
 		{"type": "MULLIGAN", "stringOptions": "x"},
 		{"type": 42, "message": null, "stringOptions": [null, 3], "modeOptions": [null, {"index": "a"}]},
+		{"type": "CHOOSE_CARDS", "min": 2, "max": 2, "cardOptions": [{"id": 1, "name": "A"}]},
+		{"type": "CHOOSE_TARGETS", "min": 2, "max": 2, "cardOptions": [{"id": 1, "name": "A", "zone": "Library"}, {"name": "no id"}]},
+		{"type": "MYSTERY", "min": 3, "cardOptions": [{"id": 1, "name": "A"}]},
+		{"type": "CHOOSE_WHATEVER", "min": 2, "modeOptions": [{"index": 0, "description": "x"}]},
+		{"type": "DECLARE_ATTACKERS", "cardOptions": [{"name": "no id"}]},
+		{"type": "DECLARE_BLOCKERS", "cardOptions": [{"name": "no id"}]},
+		{"type": "PAY_MANA", "cardOptions": [{"name": "no id"}]},
 	]
 	for d in bad:
 		ov.show_prompt(PendingAction.from_dict(d), null)
@@ -515,8 +525,119 @@ func test_controller_routes_overlays_single_send() -> void:
 	feed.reject("Not allowed")
 	assert_false(o.button("CONFERMA").disabled, "rifiuto: la finestra si riattiva")
 	assert_eq(o.note_text(), "Not allowed")
+	# Rifiuto con la finestra ridotta: si riapre.
+	o.button("CONFERMA").pressed.emit()
+	o.minimize()
+	feed.reject("Again")
+	assert_false(o.is_minimized(), "il rifiuto riapre la finestra")
+	assert_eq(o.note_text(), "Again")
 	# Richiesta del tavolo: la finestra si chiude.
 	d["pendingAction"] = {"type": "PRIORITY", "message": "p", "cardOptions": [], "promptVersion": 424}
 	feed.can_act = true
 	feed.push(d)
 	assert_false(o.is_open())
+	# Fine partita e connessione chiusa chiudono la finestra.
+	d["pendingAction"] = _scry()
+	d["pendingAction"]["promptVersion"] = 500
+	feed.can_act = true
+	feed.push(d)
+	assert_true(o.is_open())
+	feed.game_over.emit({})
+	assert_false(o.is_open(), "game_over chiude")
+	d["pendingAction"]["promptVersion"] = 501
+	feed.push(d)
+	assert_true(o.is_open())
+	feed.connection_changed.emit("ended")
+	assert_false(o.is_open(), "connessione finita chiude")
+
+
+func test_choose_unreachable_min_goes_generic_with_exit() -> void:
+	# Una sola opzione valida per un minimo di 2: la griglia non potrebbe mai confermare.
+	_show({"type": "CHOOSE_CARDS", "message": "Choose two", "min": 2, "max": 2, "promptVersion": 20,
+		"cardOptions": [{"id": 1, "name": "Forest", "zone": "Library"}]})
+	assert_eq(ov.kind(), "generic")
+	assert_true(ov.button("CONFERMA").disabled)
+	_press("Rinuncia")
+	assert_eq(sent, [{"type": "DECLINE"}])
+	# Opzioni senza id scartate: generica; qui la conferma è raggiungibile con l'opzione valida.
+	_show({"type": "CHOOSE_TARGETS", "message": "Choose", "min": 1, "max": 1, "promptVersion": 21,
+		"cardOptions": [{"id": 1, "name": "Forest", "zone": "Library"}, {"name": "senza id", "zone": "Library"}]})
+	assert_eq(ov.kind(), "generic")
+	sent.clear()
+	ov.body().toggle_card(1)
+	_press("CONFERMA")
+	assert_eq(sent, [{"type": "CHOOSE_TARGETS", "targets": [1]}])
+
+
+func test_generic_board_types_use_their_format() -> void:
+	_show({"type": "DECLARE_ATTACKERS", "message": "Declare attackers", "promptVersion": 30,
+		"cardOptions": [{"name": "senza id"}]})
+	assert_eq(ov.kind(), "generic")
+	assert_null(ov.button("CONFERMA"), "mai orderedCards per i tipi del tavolo")
+	_press("Nessun attacco")
+	assert_eq(sent, [{"type": "DECLARE_ATTACKERS", "attackers": []}])
+	_show({"type": "DECLARE_BLOCKERS", "message": "Declare blockers", "promptVersion": 31,
+		"cardOptions": [{"name": "senza id"}]})
+	sent.clear()
+	assert_null(ov.button("CONFERMA"))
+	_press("Nessun blocco")
+	assert_eq(sent, [{"type": "DECLARE_BLOCKERS", "blockers": {}}])
+	_show({"type": "PAY_MANA", "message": "Pay {1}", "promptVersion": 32, "cardOptions": [{"name": "senza id"}]})
+	sent.clear()
+	assert_null(ov.button("CONFERMA"))
+	_press("Paga in automatico")
+	_press("Rinuncia")
+	assert_eq(sent, [{"type": "AUTO_PAY"}, {"type": "DECLINE"}])
+
+
+func test_generic_unknown_strings_have_no() -> void:
+	_show({"type": "VOTE", "message": "Vote", "stringOptions": ["Grace"], "promptVersion": 40})
+	_press("No")
+	assert_eq(sent, [{"type": "NO"}], "tipo sconosciuto: rinuncia con NO, come il sito")
+	# Tipo noto al sito: la rinuncia è DECLINE.
+	_show({"type": "CHOOSE_TYPE", "message": "Type", "stringOptions": ["Elf"], "promptVersion": 41})
+	assert_eq(ov.kind(), "generic")
+	sent.clear()
+	_press("Rinuncia")
+	assert_eq(sent, [{"type": "DECLINE"}])
+
+
+func test_sideboard_keeps_edits_on_new_prompt_version() -> void:
+	_show(_sideboard(), [], _sb_extra())
+	var body := ov.body()
+	body.swap(0)
+	var p2 := _sideboard()
+	p2["promptVersion"] = 442
+	_show(p2, [], _sb_extra())
+	assert_eq(ov.body(), body, "stessa finestra")
+	assert_eq(body.main_indices(), [1, 2], "modifiche conservate")
+	_press("Mantieni il mazzo")
+	_press("Scarta le modifiche")
+	assert_eq(sent, [{"type": "DECLINE"}])
+	# Inviato: il mazzo diventa quello inviato e compare Ritira.
+	var p3 := _sideboard("SUBMITTED", {"submittedMainIds": [0, 1, 4]})
+	p3["promptVersion"] = 443
+	_show(p3, [], _sb_extra())
+	assert_eq(ov.body(), body)
+	assert_eq(body.main_indices(), [0, 1, 4])
+	assert_not_null(ov.button("Ritira"))
+	# Altra gara: finestra nuova.
+	var extra := _sb_extra()
+	extra["matchScore"] = {"gamesPlayed": 2}
+	_show(_sideboard(), [], extra)
+	assert_ne(ov.body(), body)
+	assert_eq(ov.title_text(), "Sideboard · gara 3")
+
+
+func test_footer_buttons_right_aligned_without_info() -> void:
+	_show(_mulligan(), _hand7())
+	var row: HBoxContainer = ov.button("Mulligan").get_parent()
+	assert_true(row.size_flags_horizontal & Control.SIZE_EXPAND != 0, "senza testo i bottoni restano a destra")
+
+
+func test_fit_width_follows_resize() -> void:
+	_show(_mulligan(), _hand7())
+	ov.set_anchors_preset(Control.PRESET_TOP_LEFT)
+	ov.size = Vector2(2000, 1000)
+	var w := (ov.get_node("Veil").get_parent().get_child(1).get_child(0) as Control).custom_minimum_size.x
+	assert_almost_eq(w, 2000 * 0.7, 1.0)

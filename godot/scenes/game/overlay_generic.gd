@@ -6,8 +6,21 @@ extends VBoxContainer
 ##   {targets} o {type, orderedCards}; per PRIORITY ogni carta è un "Gioca …" (PLAY_CARD);
 ## - `modeOptions` (senza carte): si scelgono e "CONFERMA" invia {type, orderedCards: indici}.
 ## Senza carte né modalità da confermare, "OK" invia PASS_PRIORITY per PRIORITY e DECLINE negli
-## altri casi (con `stringOptions` niente "OK": si risponde con un valore); con una scelta da
-## confermare, "Rinuncia" (DECLINE) se `min` è 0.
+## altri casi; con `stringOptions` niente "OK" ma una rinuncia secondaria. Con una scelta da
+## confermare, la rinuncia compare se `min` è 0 o se la conferma non è raggiungibile (meno
+## opzioni del minimo). La rinuncia è DECLINE per i tipi noti al sito e NO per gli sconosciuti,
+## come il sito. C'è quindi sempre un bottone attivo per rispondere (Review Focus 4).
+## I tipi del tavolo arrivati qui malformati usano il loro formato, mai `orderedCards`:
+## DECLARE_ATTACKERS {attackers: []}, DECLARE_BLOCKERS {blockers: {}}, PAY_MANA AUTO_PAY o DECLINE.
+
+## Tipi di richiesta che il sito conosce (mappa API): la rinuncia è DECLINE; per gli altri NO.
+const KNOWN_TYPES := ["PRIORITY", "YES_NO", "MULLIGAN", "DECLARE_ATTACKERS", "DECLARE_BLOCKERS",
+	"CHOOSE_TARGETS", "CHOOSE_CARDS", "CHOOSE_NUMBER", "CHOOSE_COLOR", "CHOOSE_TYPE",
+	"CHOOSE_CARD_NAME", "CHOOSE_MODE", "CHOOSE_MANA", "CHOOSE_PILE", "CHOOSE_ABILITY",
+	"ARRANGE_CARDS", "ASSIGN_DAMAGE", "DIVIDE_SHIELD", "ORDER_BLOCKERS", "ORDER_ATTACKERS",
+	"ORDER_ABILITIES", "PAY_MANA"]
+## Tipi del tavolo: niente scelta di carte qui, solo la risposta "vuota" nel loro formato.
+const BOARD_TYPES := ["DECLARE_ATTACKERS", "DECLARE_BLOCKERS", "PAY_MANA"]
 
 var host: DecisionOverlays
 var _p: PendingAction
@@ -42,9 +55,9 @@ func setup(p: PendingAction, _st: GameState) -> bool:
 			playable.append(["Gioca %s" % c["name"], c["id"]])
 		if not playable.is_empty():
 			add_child(_flow_of(playable, "play"))
-	elif not _cards.is_empty():
+	elif not _cards.is_empty() and not BOARD_TYPES.has(p.type):
 		add_child(_flow_of(_cards.map(func(c: Dictionary) -> Array: return [c["name"], c["id"]]), "card"))
-	elif not _modes.is_empty():
+	elif not _modes.is_empty() and not BOARD_TYPES.has(p.type):
 		var col := VBoxContainer.new()
 		col.add_theme_constant_override("separation", 6)
 		for m in _modes:
@@ -85,7 +98,19 @@ func _send(action: Dictionary) -> void:
 
 
 func _confirmable() -> bool:
-	return _p.type != "PRIORITY" and (not _cards.is_empty() or not _modes.is_empty())
+	return _p.type != "PRIORITY" and not BOARD_TYPES.has(_p.type) \
+		and (not _cards.is_empty() or not _modes.is_empty())
+
+
+func _choices() -> int:
+	return _cards.size() if not _cards.is_empty() else _modes.size()
+
+
+## Rinuncia secondaria: DECLINE per i tipi noti, NO per gli sconosciuti.
+func _escape() -> Dictionary:
+	var act := GameActions.decline() if KNOWN_TYPES.has(_p.type) else GameActions.no()
+	return {"label": "Rinuncia" if act["type"] == "DECLINE" else "No",
+		"action": func() -> void: _send(act)}
 
 
 func _max() -> int:
@@ -144,14 +169,26 @@ func info() -> String:
 
 
 func buttons() -> Array:
+	match _p.type:
+		"DECLARE_ATTACKERS":
+			return [{"label": "Nessun attacco", "primary": true,
+				"action": func() -> void: _send(GameActions.declare_attackers([]))}]
+		"DECLARE_BLOCKERS":
+			return [{"label": "Nessun blocco", "primary": true,
+				"action": func() -> void: _send(GameActions.declare_blockers({}))}]
+		"PAY_MANA":
+			return [{"label": "Rinuncia", "action": func() -> void: _send(GameActions.decline())},
+				{"label": "Paga in automatico", "primary": true,
+					"action": func() -> void: _send(GameActions.auto_pay())}]
 	if not _confirmable():
 		if _p.type != "PRIORITY" and not _strings.is_empty():
-			return [] # si risponde con uno dei valori: un "OK" che rinuncia sarebbe ambiguo
+			return [_escape()] # si risponde con uno dei valori; "OK" sarebbe ambiguo
 		var act := GameActions.pass_priority() if _p.type == "PRIORITY" else GameActions.decline()
 		return [{"label": "OK", "primary": true, "action": func() -> void: _send(act)}]
 	var out: Array = []
-	if _p.min_count == 0 or _p.raw.get("mandatory") == false:
-		out.append({"label": "Rinuncia", "action": func() -> void: _send(GameActions.decline())})
+	var reachable := _choices() >= _p.min_count and _p.min_count <= _max()
+	if _p.min_count == 0 or _p.raw.get("mandatory") == false or not reachable:
+		out.append(_escape())
 	var ids := _sel.duplicate()
 	var act: Dictionary
 	if _p.type == "CHOOSE_TARGETS" and not _cards.is_empty():

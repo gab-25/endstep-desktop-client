@@ -65,14 +65,21 @@ func setup(p: PendingAction, st: GameState) -> bool:
 	_read_clock(st)
 	if st != null:
 		_others = maxi(1, st.players.size() - 1)
-	if st != null and st.raw.get("matchScore") is Dictionary:
-		var ms: Dictionary = st.raw["matchScore"]
-		if ms.get("gamesPlayed") != null:
-			_game = Card.to_int(ms["gamesPlayed"]) + 1
-		elif ms.get("player0Wins") != null and ms.get("player1Wins") != null:
-			_game = Card.to_int(ms["player0Wins"]) + Card.to_int(ms["player1Wins"]) + 1
+	_game = _game_number(st)
 	_build()
 	return true
+
+
+## Numero della gara che sta per iniziare (0 se non si sa).
+static func _game_number(st: GameState) -> int:
+	if st == null or not (st.raw.get("matchScore") is Dictionary):
+		return 0
+	var ms: Dictionary = st.raw["matchScore"]
+	if ms.get("gamesPlayed") != null:
+		return Card.to_int(ms["gamesPlayed"]) + 1
+	if ms.get("player0Wins") != null and ms.get("player1Wins") != null:
+		return Card.to_int(ms["player0Wins"]) + Card.to_int(ms["player1Wins"]) + 1
+	return 0
 
 
 func _read_clock(st: GameState) -> void:
@@ -83,16 +90,36 @@ func _read_clock(st: GameState) -> void:
 	_t0 = Time.get_ticks_msec()
 
 
-## Stato nuovo con la stessa richiesta (stesso promptVersion): si aggiornano solo lo stato
-## dell'avversario e il timer, le modifiche in corso restano.
+## Stessa sessione di sideboard: stessa gara e stesse carte (nomi nello stesso ordine).
+func same_session(p: PendingAction, st: GameState) -> bool:
+	var raw: Variant = p.raw.get("cardOptions")
+	if not (raw is Array) or (raw as Array).size() != _names.size() or _game_number(st) != _game:
+		return false
+	for i in _names.size():
+		var o: Variant = raw[i]
+		if not (o is Dictionary) or (Card.to_str(o.get("name")) if o.get("name") != null else "?") != _names[i]:
+			return false
+	return true
+
+
+## Richiesta nuova (o stato nuovo) della stessa sessione: si aggiornano stato dei giocatori,
+## timer e rifiuto. Le modifiche in corso restano; dopo l'invio il mazzo è quello inviato.
 func update(p: PendingAction, st: GameState) -> void:
 	_p = p
 	if p.raw.get("sideboardState") is Dictionary:
-		var sb: Dictionary = p.raw["sideboardState"]
-		_sb["opponent"] = sb.get("opponent", _sb.get("opponent"))
-		if sb.has("deadlineMs"):
-			_sb["deadlineMs"] = sb["deadlineMs"]
+		_sb = p.raw["sideboardState"]
+	var was := _submitted
+	_submitted = str(_sb.get("self", "EDITING")) == "SUBMITTED"
+	if _submitted and _sb.get("submittedMainIds") is Array:
+		_main = {}
+		for v in _sb["submittedMainIds"]:
+			var i := Card.to_int(v, -1)
+			if i >= 0 and i < _names.size():
+				_main[i] = true
+	_confirm_discard = false
 	_read_clock(st)
+	if _submitted != was or _submitted:
+		_rebuild()
 
 
 func _build() -> void:

@@ -36,7 +36,10 @@ func setup(p: PendingAction, _st: GameState) -> bool:
 			continue
 		var c := Card.from_dict(o)
 		_opts.append({"id": c.id, "name": c.name, "type": main_type(c.types), "card": c})
-	if _opts.is_empty():
+	# Opzioni scartate (senza id) o meno del minimo: la griglia non potrebbe confermare, quindi
+	# finestra generica, che ha sempre un'uscita.
+	var raw_count := (p.raw["cardOptions"] as Array).size() if p.raw.get("cardOptions") is Array else 0
+	if _opts.is_empty() or _opts.size() < raw_count or _opts.size() < p.min_count:
 		return false
 	var mandatory: Variant = p.raw.get("mandatory")
 	_declinable = (not mandatory) if mandatory is bool else p.min_count == 0

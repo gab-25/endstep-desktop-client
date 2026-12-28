@@ -139,6 +139,7 @@ func _init() -> void:
 	_pill.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	_pill.pressed.connect(restore)
 	add_child(_pill)
+	resized.connect(_fit_width)
 	_set_open(false)
 
 
@@ -154,6 +155,20 @@ static func _label(font_size: int, col: Color) -> Label:
 
 ## Mostra la finestra per la richiesta. `st` può essere null. null chiude.
 func show_prompt(prompt: PendingAction, st: GameState) -> void:
+	# Stessa finestra di sideboard (stessa gara, stesse carte) con un promptVersion nuovo: si
+	# aggiorna senza perdere le modifiche; i bottoni si rifanno, quelli vecchi non valgono più.
+	if prompt != null and _body != null and _kind == "sideboard" and kind_for(prompt) == "sideboard" \
+			and _body.same_session(prompt, st):
+		_body.update(prompt, st)
+		_gen += 1
+		_free_buttons()
+		_specs = []
+		_set_text(_src, _body.subtitle())
+		show_note(_body.initial_note())
+		_enabled = true
+		restore()
+		refresh()
+		return
 	_drop_body()
 	if prompt == null:
 		_set_open(false)
@@ -258,6 +273,7 @@ func minimize() -> void:
 func restore() -> void:
 	_minimized = false
 	_set_open(_body != null)
+	_fit_width()
 
 
 ## Nota in rosso (azione respinta, mazzo non valido); vuota = nascosta.
@@ -312,6 +328,8 @@ func refresh() -> void:
 	if _body == null:
 		return
 	_set_text(_info, _body.info())
+	# Senza testo informativo i bottoni restano comunque a destra.
+	_row.size_flags_horizontal = Control.SIZE_FILL if _info.visible else Control.SIZE_EXPAND_FILL
 	var specs: Array = []
 	for b in _body.buttons():
 		if b is Dictionary and not b.get("primary", false):

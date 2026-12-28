@@ -88,7 +88,8 @@ func _ready() -> void:
 func bind(f: GameFeed, t: Table) -> void:
 	if feed != null:
 		for pair in [[feed.prompt_changed, _on_prompt], [feed.state_changed, _on_state],
-				[feed.action_rejected, _on_rejected]]:
+				[feed.action_rejected, _on_rejected], [feed.game_over, _on_game_over],
+				[feed.connection_changed, _on_connection]]:
 			if (pair[0] as Signal).is_connected(pair[1]):
 				(pair[0] as Signal).disconnect(pair[1])
 	if table != null and table != t:
@@ -122,6 +123,8 @@ func bind(f: GameFeed, t: Table) -> void:
 	feed.prompt_changed.connect(_on_prompt)
 	feed.state_changed.connect(_on_state)
 	feed.action_rejected.connect(_on_rejected)
+	feed.game_over.connect(_on_game_over)
+	feed.connection_changed.connect(_on_connection)
 	if feed.state != null:
 		_on_state(feed.state)
 	_on_prompt(feed.prompt)
@@ -266,6 +269,15 @@ func _show_fallback(p: PendingAction) -> void:
 	overlays.set_enabled(not _sent)
 
 
+func _on_game_over(_info: Dictionary) -> void:
+	_clear_overlays()
+
+
+func _on_connection(status: String) -> void:
+	if status == "ended":
+		_clear_overlays()
+
+
 func _clear_overlays() -> void:
 	if overlays != null and is_instance_valid(overlays):
 		overlays.clear()
@@ -291,6 +303,7 @@ func _on_rejected(msg: String) -> void:
 	elif _overlay_shown():
 		overlays.set_enabled(true)
 		overlays.show_note(msg)
+		overlays.restore()
 	elif _bar != null:
 		_bar.set_enabled(true)
 		_bar.show_note(msg)
