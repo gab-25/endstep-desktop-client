@@ -271,7 +271,7 @@ func test_hand_cards_have_no_inner_hover_zoom() -> void:
 	assert_false(hv.hover_zoom, "nella mano ingrandisce solo HandFan")
 	assert_true(table.view_for(2).hover_zoom, "sul campo resta l'hover di CardView")
 	hv._on_mouse_entered()
-	await wait_frames(20)
+	await wait_physics_frames(20)
 	assert_eq(hv._visual.scale, Vector2.ONE)
 	assert_almost_eq(hv.scale.x, (table._hands["bottom"] as HandFan)._base[hv]["scale"] * HandFan.HOVER_SCALE, 0.001)
 
@@ -284,7 +284,7 @@ func _sized() -> void:
 
 func test_phases_do_not_cover_board() -> void:
 	_sized()
-	await wait_frames(2)
+	await wait_physics_frames(2)
 	var board := table._board.get_global_rect()
 	var phases := table.phase_strip().get_global_rect()
 	assert_gt(phases.size.x, 0.0)
@@ -295,7 +295,7 @@ func test_log_toggle_sits_under_stack() -> void:
 	_sized()
 	var feed := _replay()
 	_goto(feed, 840)
-	await wait_frames(2)
+	await wait_physics_frames(2)
 	var stack_rect := table.stack_panel().get_global_rect()
 	var log_rect := table.game_log().get_global_rect()
 	assert_gt(log_rect.position.y, stack_rect.end.y - 1.0)
@@ -306,7 +306,7 @@ func test_opponent_backs_are_small_and_spread() -> void:
 	_sized()
 	var feed := _replay()
 	_goto(feed, 113)
-	await wait_frames(2)
+	await wait_physics_frames(2)
 	var backs := table.hand_views(0)
 	assert_eq(backs.size(), 7)
 	var w := CardView.DEFAULT_SIZE.x * backs[0].scale.x

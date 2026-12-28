@@ -863,6 +863,7 @@ func _sync_panels(n: int) -> bool:
 		if not want.has(seat):
 			var old: OpponentPanel = _panels[seat]
 			_panels.erase(seat)
+			_clock_text.erase(old.clock_label()) # chiave di un Label che sta per essere liberato
 			# Le CardView sono del tavolo: tornano al tavolo prima di liberare il riquadro (subito
 			# dopo vengono ridisposte o liberate da _apply_state).
 			for v in old.area.lands() + old.area.front() + old.commander_views():

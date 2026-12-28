@@ -30,6 +30,7 @@ var _info: Dictionary = {} # nome -> card
 var _queue: Array = [] # nomi da chiedere
 var _queued: Dictionary = {}
 var _name_fail: Dictionary = {} # nome -> istante dell'errore
+var _absent: Dictionary = {} # nomi che il server non conosce (token, "Commander Effect"): mai più chiesti
 var _in_flight := false
 var _wanted: Dictionary = {} # "nome\nsize" -> true (texture chiesta prima delle info)
 var _tex: Dictionary = {} # chiave file -> Texture2D
@@ -57,7 +58,7 @@ func request(names: Array) -> void:
 	var now := _now()
 	for n in names:
 		var nm := str(n)
-		if nm == "" or nm == HIDDEN or _info.has(nm) or _queued.has(nm):
+		if nm == "" or nm == HIDDEN or _info.has(nm) or _queued.has(nm) or _absent.has(nm):
 			continue
 		if _name_fail.has(nm) and now - float(_name_fail[nm]) < retry_secs:
 			continue
@@ -189,7 +190,9 @@ func _fetch(batch: Array) -> void:
 	var r: ApiResult = await client.request(HTTPClient.METHOD_GET, "/api/public/v1/cards/batch?" + "&".join(parts))
 	var now := _now()
 	var found := {}
+	var answered := false # risposta valida: i nomi mancanti sono sconosciuti al server
 	if r.ok and r.data is Dictionary and r.data.get("cards") is Array:
+		answered = true
 		for e in r.data["cards"]:
 			if not (e is Dictionary and e.get("card") is Dictionary):
 				continue
@@ -203,7 +206,10 @@ func _fetch(batch: Array) -> void:
 			info_ready.emit(n)
 			_resume_wanted(n)
 		else:
-			_name_fail[n] = now
+			if answered:
+				_absent[n] = true
+			else:
+				_name_fail[n] = now
 			if not _info.has(n):
 				_drop_wanted(n)
 
@@ -278,6 +284,7 @@ func _pump_downloads() -> void:
 func _download(key: String, url: String) -> void:
 	var http := HTTPRequest.new()
 	http.timeout = 30.0
+	http.max_redirects = 0 # un redirect aggirerebbe allowed_hosts
 	http.body_size_limit = 8 * 1024 * 1024
 	add_child(http)
 	var ok := false

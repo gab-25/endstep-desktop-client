@@ -152,10 +152,7 @@ func _handle_text(text: String) -> void:
 		return
 	var type: String = m["type"]
 	var payload: Dictionary = m["payload"]
-	if type == "GAME_STATE":
-		Log.info("game ws << GAME_STATE", {"gameId": payload.get("gameId"), "sequenceNumber": payload.get("sequenceNumber")})
-	else:
-		Log.debug("game ws << " + type, payload)
+	Messages.log_received("game ws << ", m, true)
 	match type:
 		"PONG":
 			_pong_wait = -1.0

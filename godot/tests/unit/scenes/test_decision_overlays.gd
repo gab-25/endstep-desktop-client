@@ -418,11 +418,17 @@ func test_generic_unknown_type() -> void:
 	ov.body().toggle_mode(4)
 	_press("CONFERMA")
 	assert_eq(sent, [{"type": "CHOOSE_WHATEVER", "orderedCards": [4]}])
-	# Senza opzioni: OK rinuncia; per PRIORITY passa.
+	# Tipo sconosciuto senza opzioni: come il sito, Accetta (YES) e Rifiuta (NO); niente OK.
 	_show({"type": "MYSTERY", "message": "?", "promptVersion": 8})
 	sent.clear()
-	_press("OK")
-	assert_eq(sent, [{"type": "DECLINE"}])
+	assert_null(ov.button("OK"))
+	_press("Accetta")
+	assert_eq(sent, [{"type": "YES"}])
+	_show({"type": "MYSTERY", "message": "?", "promptVersion": 10})
+	sent.clear()
+	_press("Rifiuta")
+	assert_eq(sent, [{"type": "NO"}])
+	# Per PRIORITY passa.
 	_show({"type": "PRIORITY", "message": "Your priority", "promptVersion": 9})
 	sent.clear()
 	_press("OK")

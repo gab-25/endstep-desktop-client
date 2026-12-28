@@ -664,3 +664,182 @@ func test_game_attach_during_handshake_sent_after_ready() -> void:
 	assert_eq(gw.count_of("GAME_ATTACH"), 0, "niente sul gateway")
 	await get_tree().create_timer(0.3).timeout
 	assert_eq(cell.count_of("GAME_ATTACH"), 1, "una volta sola")
+
+
+# --- review finale ------------------------------------------------------------------------------
+
+## I1: dopo il riaggancio il server rimanda lo stesso seq (stato ignorato): can_act va ricalcolato
+## all'ATTACHED, altrimenti ogni clic resta bloccato.
+func test_reattach_with_same_seq_restores_can_act() -> void:
+	await _go_live()
+	assert_true(svc.can_act)
+	main.ticket_replies = [_ticket()]
+	server.drop_all()
+	assert_true(await _wait_for(func(): return svc.status == "reconnecting"))
+	assert_false(svc.can_act)
+	assert_true(await _wait_for(func(): return svc.status == "live"))
+	assert_true(await _wait_for(func(): return server.count_of("ATTACH") == 2))
+	await get_tree().create_timer(0.2).timeout
+	assert_true(svc.can_act, "stesso seq: stato scartato ma diritto di agire ripristinato")
+
+
+## I1: se la richiesta era già stata risposta, il riaggancio non la riattiva (niente doppio invio).
+func test_reattach_does_not_reenable_answered_prompt() -> void:
+	await _go_live()
+	assert_true(svc.send_action({"type": "PASS_PRIORITY"}))
+	assert_true(await _wait_for(func(): return server.count_of("GAME_ACTION") == 1))
+	main.ticket_replies = [_ticket()]
+	server.drop_all()
+	assert_true(await _wait_for(func(): return server.count_of("ATTACH") == 2))
+	assert_true(await _wait_for(func(): return svc.status == "live"))
+	await get_tree().create_timer(0.2).timeout
+	assert_false(svc.can_act)
+	assert_false(svc.send_action({"type": "PASS_PRIORITY"}))
+	assert_eq(server.count_of("GAME_ACTION"), 1)
+
+
+func _attach_states() -> Array:
+	return main.sent.filter(func(s): return s["type"] == "GAME_ATTACH_STATE") \
+		.map(func(s): return s["payload"]["attached"])
+
+
+## I2: come il sito, GAME_ATTACH_STATE attached:false quando il socket di partita si chiude.
+func test_game_socket_close_sends_attached_false() -> void:
+	await _go_live()
+	main.ticket_replies = [_ticket()]
+	server.drop_all()
+	assert_true(await _wait_for(func(): return svc.status == "reconnecting"))
+	assert_eq(_attach_states(), [true, false])
+	assert_true(await _wait_for(func(): return _attach_states().size() == 3))
+	assert_eq(_attach_states(), [true, false, true], "di nuovo agganciato")
+
+
+## I2: GAME_OVER di fine match: socket di partita chiuso e attached:false, come il sito.
+func test_match_end_sends_attached_false() -> void:
+	await _go_live()
+	main.emit_env("GAME_OVER", {"matchScore": {"isMatchOver": true}})
+	assert_eq(_attach_states(), [true, false])
+
+
+## I2: passando al solo principale si chiede subito lo stato (PING di risincronizzazione).
+func test_main_only_requests_resync() -> void:
+	svc.resync_jitter_ms = 0
+	await _enter_main_only()
+	assert_true(await _wait_for(func(): return main.count_of("PING") == 1))
+	var p: Dictionary = main.sent.filter(func(s): return s["type"] == "PING")[0]["payload"]
+	assert_eq(p["matchId"], "m1")
+	assert_eq(p["cause"], "main_only")
+
+
+## I3: ATTACH del principale (dopo la sua riconnessione) con un GAME_OVER tra i frames.
+func test_main_attach_frames_deliver_game_over() -> void:
+	await _go_live()
+	watch_signals(svc)
+	main.emit_env("ATTACH", {"matchId": "m1", "fromSeq": 1, "headSeq": 5, "frames": [
+		{"type": "GAME_STATE", "matchId": "m1", "seq": 4, "payload": JSON.parse_string(_fixture())},
+		{"type": "GAME_OVER", "matchId": "m1", "seq": 5,
+			"payload": {"winnerId": "1", "matchScore": {"isMatchOver": true}}},
+	]})
+	assert_eq(get_signal_emit_count(svc, "game_over"), 1)
+	assert_eq(get_signal_parameters(svc, "game_over")[0]["winnerId"], "1")
+	assert_eq(svc.status, "ended")
+	assert_eq(svc.end_reason, "")
+
+
+## I3: in solo principale gli stati dei frames si applicano col filtro sul seq.
+func test_main_attach_frames_apply_states_in_main_only() -> void:
+	await _enter_main_only()
+	svc.local_seat = 0
+	watch_signals(svc)
+	var d: Dictionary = JSON.parse_string(_fixture())
+	main.emit_env("ATTACH", {"matchId": "m1", "frames": [
+		{"type": "GAME_STATE", "matchId": "m1", "seq": 7, "payload": d},
+		{"type": "GAME_STATE", "matchId": "m1", "seq": 6, "payload": d},
+		{"type": "GAME_STATE", "matchId": "altro", "seq": 9, "payload": d},
+	]})
+	assert_eq(get_signal_emit_count(svc, "state_changed"), 1)
+	assert_eq(svc.status, "live")
+
+
+## I3: chiusura 1001 (gameEnded) del socket di partita: non è una perdita di connessione. Niente
+## "Riconnessione…" né nuovo GAME_ATTACH; si passa al principale e la fine arriva da lì.
+func test_game_socket_close_1001_waits_for_game_over() -> void:
+	await _close_waits_for_game_over(1001)
+
+
+## Come il sito anche 1000 (chiusura normale): nessun riaggancio.
+func test_game_socket_close_1000_waits_for_game_over() -> void:
+	await _close_waits_for_game_over(1000)
+
+
+func _close_waits_for_game_over(code: int) -> void:
+	svc.resync_jitter_ms = 0
+	await _go_live()
+	watch_signals(svc)
+	server.drop_all(code)
+	assert_true(await _wait_for(func(): return main.count_of("PING") == 1))
+	assert_ne(svc.status, "reconnecting")
+	assert_eq(main.count_of("GAME_ATTACH"), 1, "nessun nuovo aggancio")
+	assert_eq(_attach_states(), [true, false])
+	main.emit_env("GAME_OVER", {"winnerId": "0", "matchScore": {"isMatchOver": true}})
+	assert_eq(get_signal_emit_count(svc, "game_over"), 1)
+	assert_eq(svc.end_reason, "")
+
+
+## I3: REPLAY_READY della partita senza GAME_OVER visto: il match è finito.
+func test_replay_ready_ends_match() -> void:
+	await _go_live()
+	watch_signals(svc)
+	main.emit_env("REPLAY_READY", {"matchId": "altro", "replayId": "r0"}, "")
+	assert_signal_not_emitted(svc, "game_over")
+	main.emit_env("REPLAY_READY", {"matchId": "m1", "replayId": "r1"}, "")
+	assert_eq(get_signal_emit_count(svc, "game_over"), 1)
+	assert_eq(get_signal_parameters(svc, "game_over")[0]["replayId"], "r1")
+	assert_eq(svc.status, "ended")
+	assert_eq(svc.end_reason, "")
+	main.emit_env("REPLAY_READY", {"matchId": "m1", "replayId": "r1"}, "")
+	assert_eq(get_signal_emit_count(svc, "game_over"), 1)
+
+
+## I3: GAME_OVER senza matchId sul principale: vale solo se è la stessa partita (gameId).
+func test_game_over_without_id_checks_game_id() -> void:
+	await _go_live()
+	watch_signals(svc)
+	main.emit_env("GAME_OVER", {"gameId": "un-altro", "matchScore": {"isMatchOver": true}}, "")
+	assert_signal_not_emitted(svc, "game_over")
+	main.emit_env("GAME_OVER", {"gameId": svc.state.game_id, "matchScore": {"isMatchOver": true}}, "")
+	assert_eq(get_signal_emit_count(svc, "game_over"), 1)
+
+
+## I3: GAME_GONE (il sito lo ricava dall'header x-endstep-game-gone di /me/live): fine con il motivo.
+func test_game_gone_ends_with_reason() -> void:
+	await _go_live()
+	main.emit_env("GAME_GONE", {"matchId": "altro"}, "")
+	assert_eq(svc.status, "live")
+	main.emit_env("GAME_GONE", {"matchId": "m1"}, "")
+	assert_eq(svc.status, "ended")
+	assert_ne(svc.end_reason, "")
+
+
+## M1: un'azione esente (SET_PHASE_STOPS) non cancella la versione dell'ultima risposta: il suo
+## rifiuto riattiva la richiesta.
+func test_exempt_action_keeps_last_action_version() -> void:
+	await _go_live(false)
+	assert_true(svc.send_action({"type": "PASS_PRIORITY"}))
+	svc.set_phase_stops(["MAIN1"], [])
+	main.emit_env("ACTION_ERROR", {"message": "Respinta"})
+	assert_true(svc.can_act)
+
+
+## M2: il socket principale liberato prima del servizio (logout) non fa cadere _exit_tree.
+func test_exit_tree_with_freed_main() -> void:
+	var node_main := Node.new()
+	node_main.add_user_signal("message", [{"name": "type"}, {"name": "payload"}])
+	var ms := MatchService.new()
+	add_child(ms)
+	ms._main = node_main
+	ms.match_id = "m1"
+	node_main.free()
+	remove_child(ms)
+	ms.free()
+	assert_true(true, "nessun errore")

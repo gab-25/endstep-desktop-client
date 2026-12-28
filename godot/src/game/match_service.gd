@@ -15,6 +15,9 @@ const ACTS_LOST := ["not_allowed", "act_expired", "not_here", "not_direct"]
 ## Testo di action_rejected per un ACTION_ERROR con retryOnMain (l'azione non è stata applicata).
 const MSG_RETRY_ON_MAIN := "La connessione alla partita è stata rinnovata: ripeti la scelta"
 const RESYNC_INTERVAL_MS := 5500
+## Codice di chiusura del socket di partita a fine partita (sito: `gameEnded`).
+const CLOSE_GAME_ENDED := 1001
+const CLOSE_NORMAL := 1000
 const MAX_REFUSALS := 3
 const MAX_RECONNECTS := 5
 
@@ -82,6 +85,9 @@ func configure(main_socket: Object, factory: Callable = Callable()) -> void:
 func _disconnect_main() -> void:
 	if _main == null:
 		return
+	if not is_instance_valid(_main): # già liberato (logout, chiusura fatale)
+		_main = null
+		return
 	if _main.message.is_connected(_on_main_message):
 		_main.message.disconnect(_on_main_message)
 	if _main.has_signal("envelope_received") and _main.envelope_received.is_connected(_on_main_envelope):
@@ -93,7 +99,7 @@ func _disconnect_main() -> void:
 func _exit_tree() -> void:
 	_session += 1
 	_attach_gen += 1
-	if spectating and not _left and api != null and match_id != "":
+	if spectating and not _left and api != null and is_instance_valid(api) and match_id != "":
 		_left = true
 		api.request(HTTPClient.METHOD_POST, "/api/matches/%s/spectate/leave" % match_id.uri_encode())
 	_drop_game()
@@ -276,9 +282,11 @@ func _dispatch(action: Dictionary, with_version: bool) -> bool:
 	if spectating:
 		return false
 	var pv := prompt.prompt_version if (with_version and prompt != null) else -1
-	_last_action_pv = pv
+	# Le azioni esenti (SET_PHASE_STOPS, …) non toccano la versione dell'ultima risposta.
+	if with_version:
+		_last_action_pv = pv
 	var ok := _route(Messages.game_action(match_id, action, pv))
-	if not ok:
+	if not ok and with_version:
 		_last_action_pv = -1
 	return ok
 
@@ -358,6 +366,15 @@ func _on_main_ready(is_ready: bool) -> void:
 
 func _on_main_envelope(msg: Dictionary) -> void:
 	var payload: Dictionary = msg.get("payload") if msg.get("payload") is Dictionary else {}
+	if str(msg.get("type", "")) == "ATTACH":
+		# Come il sito (`ATTACH` → frames uno per uno, poi onMainFrame): dopo la riconnessione del
+		# principale i frames possono contenere GAME_OVER, che altrimenti andrebbe perso.
+		var frames: Variant = payload.get("frames")
+		if frames is Array:
+			for f in frames:
+				if f is Dictionary and f.get("type") is String and f["type"] != "ATTACH":
+					_on_main_envelope(f)
+		return
 	_handle_main(str(msg.get("type", "")), payload, str(msg.get("matchId", payload.get("matchId", ""))),
 			Card.to_int(msg.get("seq"), -1))
 
@@ -372,7 +389,13 @@ func _on_main_message(type: String, payload: Dictionary) -> void:
 func _handle_main(type: String, payload: Dictionary, id: String, seq: int = -1) -> void:
 	if id != "" and id != match_id:
 		return
-	if _main_only and id == "" and type in ["GAME_STATE", "GAME_EVENT", "GAME_DELTA", "ACTION_ERROR", "GAME_OVER"]:
+	if _main_only and id == "" and type in ["GAME_STATE", "GAME_EVENT", "GAME_DELTA", "ACTION_ERROR"]:
+		return
+	# GAME_OVER senza matchId: solo se è la stessa partita (gameId del payload = stato completo).
+	if type == "GAME_OVER" and id == "" and (state == null or str(payload.get("gameId", "")) != state.game_id):
+		return
+	# REPLAY_READY e GAME_GONE portano il matchId nel payload.
+	if type in ["REPLAY_READY", "GAME_GONE"] and str(payload.get("matchId", id)) != match_id:
 		return
 	match type:
 		"GAME_ATTACH_TICKET":
@@ -392,6 +415,18 @@ func _handle_main(type: String, payload: Dictionary, id: String, seq: int = -1) 
 		"SPECTATE_ENDED":
 			if spectating and not _ended:
 				_end_with_error("La partita è terminata")
+		"REPLAY_READY":
+			# Arriva solo a match finito (circa 5 s dopo GAME_OVER; in FFA dopo l'abbandono anche
+			# senza GAME_OVER). Se GAME_OVER è andato perso, chiude qui; l'esito lo decide l'ultimo
+			# GAME_OUTCOME visto.
+			if not _ended and not spectating:
+				_finish_match({"matchId": match_id, "replayId": str(payload.get("replayId", ""))})
+			elif spectating and not _ended:
+				_end_with_error("La partita è terminata")
+		"GAME_GONE":
+			# Il sito lo ricava dall'header `x-endstep-game-gone` di /me/live: partita non riprendibile.
+			if not _ended:
+				_end_with_error(str(payload.get("reason", "La partita è finita e non si può più riprendere")))
 		"GAME_DELTA":
 			if spectating or _main_only:
 				_on_delta(payload, seq)
@@ -443,11 +478,15 @@ func _enter_main_only() -> void:
 	_last_seq = -1 # altra sorgente, altra numerazione dei seq
 	_main_state_seen = false
 	acts = false
+	_stop_refresh()
 	var session := _session
 	if is_inside_tree():
 		get_tree().create_timer(main_wait_timeout).timeout.connect(func() -> void:
 			if session == _session and _main_only and not _main_state_seen and not _ended:
 				_end_with_error("Nessuno stato dal socket principale"))
+	# Il principale non ripete gli stati da solo: si chiede subito lo stato.
+	_last_resync = -1
+	_request_resync("main_only")
 
 
 func _delay() -> void:
@@ -480,6 +519,13 @@ func _drop_game() -> void:
 		_game = null
 		g.close()
 		g.queue_free()
+		_send_detached()
+
+
+## Come il sito, a ogni chiusura del socket di partita: il principale torna a ripetere gli stati.
+func _send_detached() -> void:
+	if _main != null and is_instance_valid(_main) and match_id != "":
+		_main.send("GAME_ATTACH_STATE", {"matchId": match_id, "attached": false})
 
 
 func _on_attached(info: Dictionary) -> void:
@@ -490,6 +536,10 @@ func _on_attached(info: Dictionary) -> void:
 	_refresh_asked = false
 	if audience.is_valid_int():
 		local_seat = int(audience)
+	# Il server può rimandare lo stesso seq (stato scartato): il diritto di agire tolto alla
+	# chiusura si ricalcola qui, tranne per una richiesta già risposta (nessun doppio invio).
+	can_act = prompt != null and local_seat >= 0 and not spectating \
+			and _last_action_pv != prompt.prompt_version
 	# Come il sito: si dichiara al principale che la partita arriva dal socket diretto. Se il
 	# principale non è pronto, lo rimanda _on_main_ready al prossimo ready_changed(true).
 	if _main != null:
@@ -626,12 +676,20 @@ func _finish_match(info: Dictionary) -> void:
 	_drop_game()
 
 
-func _on_game_closed(_reason: String, sock: GameSocket) -> void:
+func _on_game_closed(reason: String, sock: GameSocket) -> void:
 	if sock != _game or _ended:
 		return
 	_refresh_asked = false
 	_game = null
 	sock.queue_free()
+	_send_detached()
+	Log.info("match: socket di partita chiuso (%s)" % reason)
+	if reason in ["closed:%d" % CLOSE_GAME_ENDED, "closed:%d" % CLOSE_NORMAL]:
+		# Chiusura voluta dal server (fine partita), non una perdita di connessione: come il sito,
+		# nessun riaggancio con 1000 e 1001. Il GAME_OVER arriva sul principale; intanto lo stato
+		# si chiede lì.
+		_enter_main_only()
+		return
 	_failed_reconnects += 1
 	if _failed_reconnects > MAX_RECONNECTS:
 		_end_with_error("Connessione alla partita persa")

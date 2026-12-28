@@ -57,7 +57,7 @@ func test_spectate_cannot_act() -> void:
 	var live := []
 	svc.connection_changed.connect(func(s: String): live.append(s))
 	svc.spectate("m1")
-	await wait_frames(2)
+	await wait_physics_frames(2)
 	assert_eq(api.calls[0], [HTTPClient.METHOD_POST, "/api/matches/m1/spectate"])
 	assert_true(svc.spectating)
 	assert_not_null(svc.state)
@@ -75,7 +75,7 @@ func test_spectate_cannot_act() -> void:
 
 func test_spectate_follows_main_socket_and_prompt_stays_hidden() -> void:
 	svc.spectate("m1")
-	await wait_frames(2)
+	await wait_physics_frames(2)
 	var s2 := _state_with_prompt()
 	s2["sequenceNumber"] = Card.to_int(s2.get("sequenceNumber")) + 5
 	s2["pendingAction"] = {"type": "PRIORITY", "promptVersion": 3, "message": "x"}
@@ -98,7 +98,7 @@ func test_spectate_follows_main_socket_and_prompt_stays_hidden() -> void:
 
 func test_spectate_ended_and_errors() -> void:
 	svc.spectate("m1")
-	await wait_frames(2)
+	await wait_physics_frames(2)
 	main.emit_env("SPECTATE_ENDED", {"matchId": "m1"})
 	assert_eq(svc.status, "ended")
 	assert_ne(svc.end_reason, "")
@@ -111,14 +111,14 @@ func test_spectate_ended_and_errors() -> void:
 	add_child_autofree(s2)
 	s2.configure(StubMain.new())
 	s2.spectate("zz")
-	await wait_frames(2)
+	await wait_physics_frames(2)
 	assert_eq(s2.status, "ended")
 	assert_eq(s2.end_reason, "Partita non trovata o già finita")
 
 
 func test_leave_on_exit() -> void:
 	svc.spectate("m1")
-	await wait_frames(2)
+	await wait_physics_frames(2)
 	remove_child(svc)
 	assert_eq(api.calls.back(), [HTTPClient.METHOD_POST, "/api/matches/m1/spectate/leave"])
 	svc.free()
@@ -138,7 +138,7 @@ func _pings() -> Array:
 ## seq e baseSeq stanno sull'involucro e sono diversi da sequenceNumber.
 func test_delta_uses_envelope_seq_and_state_seq_after_post() -> void:
 	svc.spectate("m1")
-	await wait_frames(2)
+	await wait_physics_frames(2)
 	assert_eq(svc._last_seq, 1000, "stateSeq della risposta POST")
 	main.emit_env("GAME_DELTA", _delta(1000), "m1", 1500)
 	assert_eq(svc.state.sequence_number, 42)
@@ -155,7 +155,7 @@ func test_delta_uses_envelope_seq_and_state_seq_after_post() -> void:
 
 func test_old_or_duplicate_frames_ignored_without_ping() -> void:
 	svc.spectate("m1")
-	await wait_frames(2)
+	await wait_physics_frames(2)
 	main.emit_env("GAME_DELTA", _delta(1000), "m1", 1500)
 	var states := []
 	svc.state_changed.connect(func(s: GameState): states.append(s))
@@ -169,7 +169,7 @@ func test_old_or_duplicate_frames_ignored_without_ping() -> void:
 
 func test_wrong_base_pings_once_with_envelope_seq_and_full_state_resets_limit() -> void:
 	svc.spectate("m1")
-	await wait_frames(2)
+	await wait_physics_frames(2)
 	main.emit_env("GAME_DELTA", _delta(1000), "m1", 1500)
 	main.emit_env("GAME_DELTA", _delta(777), "m1", 1600)
 	assert_eq(_pings().size(), 1)
@@ -198,7 +198,7 @@ func test_delta_without_state_asks_resync() -> void:
 
 func test_frame_without_seq_does_not_poison_last_seq() -> void:
 	svc.spectate("m1")
-	await wait_frames(2)
+	await wait_physics_frames(2)
 	assert_eq(svc._last_seq, 1000)
 	# stato senza seq nell'involucro: applicato, _last_seq invariato (mai sequenceNumber)
 	main.emit_env("GAME_STATE", _state_with_prompt())
@@ -214,7 +214,7 @@ func test_frame_without_seq_does_not_poison_last_seq() -> void:
 
 func test_switch_to_main_only_resets_seq() -> void:
 	svc.spectate("m1")
-	await wait_frames(2)
+	await wait_physics_frames(2)
 	svc._last_seq = 1798382338805017
 	svc._enter_main_only()
 	assert_eq(svc._last_seq, -1)

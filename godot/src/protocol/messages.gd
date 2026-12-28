@@ -27,6 +27,53 @@ static func decode(text: String) -> Dictionary:
 	return d
 
 
+## Tipi il cui payload non si scrive mai per intero nel log (stato completo, patch o frames):
+## solo i campi che li riconoscono. Global Constraints: niente GAME_STATE completi nei log.
+const LOG_SUMMARY_TYPES := ["GAME_STATE", "GAME_DELTA", "GAME_OVER", "ATTACH"]
+## Sempre a livello info (anche senza --endstep-debug), comunque in forma ridotta.
+const LOG_INFO_TYPES := ["GAME_OVER", "ERROR", "ACTION_ERROR"]
+
+
+## Scrive nel log un messaggio ricevuto (`m` = involucro decodificato). `prefix` es. "ws << ".
+## `state_info`: anche GAME_STATE a livello info (socket di partita).
+static func log_received(prefix: String, m: Dictionary, state_info := false) -> void:
+	var type := str(m.get("type", ""))
+	var payload: Variant = m.get("payload")
+	var data: Variant = payload
+	if LOG_SUMMARY_TYPES.has(type):
+		data = log_summary(m)
+	elif type in ["ERROR", "ACTION_ERROR"]:
+		data = {}
+		if payload is Dictionary:
+			for k in ["code", "message", "error", "retryOnMain", "actionId", "matchId"]:
+				if payload.has(k):
+					data[k] = payload[k]
+		else:
+			data["message"] = str(payload)
+	if LOG_INFO_TYPES.has(type) or (state_info and type == "GAME_STATE"):
+		Log.info(prefix + type, data)
+	else:
+		Log.debug(prefix + type, data)
+
+
+## Riassunto di un frame di gioco: matchId, seq, gameId, sequenceNumber e pochi altri campi.
+static func log_summary(m: Dictionary) -> Dictionary:
+	var out := {}
+	for k in ["matchId", "seq"]:
+		if m.has(k):
+			out[k] = m[k]
+	var p: Variant = m.get("payload")
+	if p is Dictionary:
+		for k in ["matchId", "gameId", "sequenceNumber", "baseSeq", "fromSeq", "headSeq", "winnerId", "status"]:
+			if p.has(k) and not (p[k] is Dictionary or p[k] is Array):
+				out[k] = p[k]
+		if p.get("frames") is Array:
+			out["frames"] = (p["frames"] as Array).size()
+		if p.get("matchScore") is Dictionary:
+			out["isMatchOver"] = p["matchScore"].get("isMatchOver")
+	return out
+
+
 static func _msg(type: String, payload: Dictionary) -> Dictionary:
 	return {"type": type, "payload": payload}
 

@@ -40,7 +40,8 @@ func send_all(text: String) -> void:
 			(c["peer"] as WebSocketPeer).send_text(text)
 
 
-func drop_all(code: int = 1001) -> void:
+## Default 1012 (workerRestarting): perdita di connessione da cui si riaggancia. 1001 = fine partita.
+func drop_all(code: int = 1012) -> void:
 	for c in _conns:
 		(c["peer"] as WebSocketPeer).close(code, "drop")
 

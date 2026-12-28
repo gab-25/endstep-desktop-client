@@ -183,6 +183,11 @@ func buttons() -> Array:
 	if not _confirmable():
 		if _p.type != "PRIORITY" and not _strings.is_empty():
 			return [_escape()] # si risponde con uno dei valori; "OK" sarebbe ambiguo
+		if _p.type != "PRIORITY" and not KNOWN_TYPES.has(_p.type):
+			# Come il sito per le richieste sconosciute: Accept (YES) e Decline (NO). Un solo
+			# DECLINE poteva essere respinto e lasciare la partita ferma.
+			return [{"label": "Rifiuta", "action": func() -> void: _send(GameActions.no())},
+				{"label": "Accetta", "primary": true, "action": func() -> void: _send(GameActions.yes())}]
 		var act := GameActions.pass_priority() if _p.type == "PRIORITY" else GameActions.decline()
 		return [{"label": "OK", "primary": true, "action": func() -> void: _send(act)}]
 	var out: Array = []

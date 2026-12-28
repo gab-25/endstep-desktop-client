@@ -259,10 +259,14 @@ func _handle_text(text: String) -> void:
 		return
 	var type: String = m["type"]
 	var payload: Dictionary = m["payload"]
-	Log.debug("ws << " + type, payload)
+	Messages.log_received("ws << ", m)
+	# Come il sito: ogni messaggio ricevuto prova che la connessione è viva e azzera l'attesa del
+	# PONG; il PING parte solo dopo ping_interval di silenzio.
+	_pong_wait = -1.0
+	_ping_elapsed = 0.0
 	match type:
 		"PONG":
-			_pong_wait = -1.0
+			pass
 		"MOVE":
 			var host := str(payload.get("host", ""))
 			var ticket := str(payload.get("ticket", ""))

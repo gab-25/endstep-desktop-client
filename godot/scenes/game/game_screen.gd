@@ -289,7 +289,7 @@ func open_feed(f: GameFeed) -> void:
 
 
 func _unbind() -> void:
-	if feed == null:
+	if feed == null or not is_instance_valid(feed):
 		return
 	for pair in [[feed.connection_changed, _on_connection], [feed.game_over, _on_game_over],
 			[feed.event_received, _on_event], [feed.state_changed, _on_state]]:
@@ -299,7 +299,8 @@ func _unbind() -> void:
 
 func _exit_tree() -> void:
 	_unbind()
-	if chat_socket != null and chat_socket.has_signal("envelope_received") \
+	# Logout o chiusura fatale: il socket principale può essere già liberato.
+	if chat_socket != null and is_instance_valid(chat_socket) and chat_socket.has_signal("envelope_received") \
 			and chat_socket.envelope_received.is_connected(_on_envelope):
 		chat_socket.envelope_received.disconnect(_on_envelope)
 
@@ -446,7 +447,7 @@ static func refusal_text(reason: String) -> String:
 
 
 func _send_chat(text: String) -> void:
-	if chat_socket == null or match_id == "":
+	if chat_socket == null or not is_instance_valid(chat_socket) or match_id == "":
 		return
 	var ok: bool = chat_socket.send("CHAT", {"message": text, "matchId": match_id,
 			"clientMessageId": _uuid()})

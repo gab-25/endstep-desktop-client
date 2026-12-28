@@ -130,7 +130,7 @@ func test_disk_cache_hit_no_request() -> void:
 	server.requests.clear()
 	var t: Texture2D = cat2.texture("Elvish Mystic")
 	assert_ne(t, cat2.placeholder())
-	await wait_frames(5)
+	await wait_physics_frames(5)
 	assert_eq(_count("/img/"), 0)
 
 
@@ -141,7 +141,7 @@ func test_404_image_placeholder_and_backoff() -> void:
 	assert_eq(_count("/img/"), 1)
 	now += 30.0
 	assert_eq(cat.texture("Elvish Mystic"), cat.placeholder())
-	await wait_frames(10)
+	await wait_physics_frames(10)
 	assert_eq(_count("/img/"), 1)
 	now += 31.0
 	cat.texture("Elvish Mystic")
@@ -149,12 +149,28 @@ func test_404_image_placeholder_and_backoff() -> void:
 	assert_eq(_count("/img/"), 2)
 
 
-func test_unknown_name_backoff() -> void:
+## M4: un nome che il server dice di non conoscere (token, "Commander Effect") non si richiede più
+## per tutta la sessione.
+func test_unknown_name_remembered_as_absent() -> void:
 	_serve_cards([])
 	cat.request(["Ghost"])
 	await wait_until(func(): return _count("/api/public/v1/cards/batch") == 1 and not cat._in_flight, 5)
 	cat.request(["Ghost"])
-	await wait_frames(5)
+	await wait_physics_frames(5)
+	assert_eq(_count("/api/public/v1/cards/batch"), 1)
+	now += 61.0
+	cat.request(["Ghost"])
+	await wait_physics_frames(10)
+	assert_eq(_count("/api/public/v1/cards/batch"), 1, "assente per la sessione")
+
+
+## Errore del server (non una risposta "nome sconosciuto"): nuovo tentativo dopo retry_secs.
+func test_name_error_backoff() -> void:
+	server.set_route("/api/public/v1/cards/batch", 500, "{}", JSON_H)
+	cat.request(["Ghost"])
+	await wait_until(func(): return _count("/api/public/v1/cards/batch") == 1 and not cat._in_flight, 5)
+	cat.request(["Ghost"])
+	await wait_physics_frames(5)
 	assert_eq(_count("/api/public/v1/cards/batch"), 1)
 	now += 61.0
 	cat.request(["Ghost"])
@@ -162,10 +178,24 @@ func test_unknown_name_backoff() -> void:
 	assert_eq(_count("/api/public/v1/cards/batch"), 2)
 
 
+## M4: un redirect non si segue (aggirerebbe la lista degli host ammessi).
+func test_image_redirect_not_followed() -> void:
+	_serve_cards([_entry("Elvish Mystic", "abc-1")])
+	server.set_route_bin("/img/abc-1-n.jpg", 302, PackedByteArray(),
+		["Location: %s" % server.url("/img/evil.jpg")])
+	_serve_image("/img/evil.jpg")
+	var t: Texture2D = cat.texture("Elvish Mystic")
+	await wait_until(func(): return _count("/img/") >= 1 and cat._dl_active == 0, 5)
+	await wait_physics_frames(10)
+	assert_eq(_count("/img/evil"), 0)
+	assert_eq(cat.texture("Elvish Mystic"), cat.placeholder())
+	assert_eq(t, cat.placeholder())
+
+
 func test_hidden_card_never_requested() -> void:
 	cat.request(["Hidden card"])
 	var t: Texture2D = cat.texture("Hidden card")
-	await wait_frames(5)
+	await wait_physics_frames(5)
 	assert_eq(t, cat.card_back())
 	assert_eq(server.requests.size(), 0)
 
@@ -180,7 +210,7 @@ func test_cache_eviction_over_limit() -> void:
 	for i in 4:
 		cat.texture("C%d" % i)
 		await wait_for_signal(cat.texture_ready, 5)
-		await wait_frames(2)
+		await wait_physics_frames(2)
 	var files := []
 	for f in DirAccess.get_files_at(CACHE):
 		if f.ends_with(".jpg"):
@@ -193,7 +223,7 @@ func test_cache_eviction_over_limit() -> void:
 func _load_one(c: Node, n: String) -> void:
 	c.texture(n)
 	await wait_for_signal(c.texture_ready, 5)
-	await wait_frames(2)
+	await wait_physics_frames(2)
 
 
 func test_texture_ready_when_cached_before_info() -> void:
@@ -251,7 +281,7 @@ func test_duplicate_waiters_single_signal() -> void:
 	cat.texture("A")
 	cat.texture("A")
 	await wait_for_signal(cat.texture_ready, 5)
-	await wait_frames(5)
+	await wait_physics_frames(5)
 	assert_signal_emit_count(cat, "texture_ready", 1)
 	assert_eq(_count("/img/"), 1)
 
@@ -262,7 +292,7 @@ func test_no_api_requeues_without_failure() -> void:
 	c.api_retry_secs = 0.1
 	_serve_cards([_entry("A", "id-a")])
 	c.request(["A"])
-	await wait_frames(5)
+	await wait_physics_frames(5)
 	assert_eq(server.requests.size(), 0)
 	c.api = client
 	await wait_until(func(): return c.info("A") != {}, 5)
@@ -276,7 +306,7 @@ func test_disallowed_url_placeholder_no_request() -> void:
 	c.request(["A"])
 	await wait_until(func(): return c.info("A") != {}, 5)
 	assert_eq(c.texture("A"), c.placeholder())
-	await wait_frames(10)
+	await wait_physics_frames(10)
 	assert_eq(_count("/img/"), 0)
 
 
@@ -285,7 +315,7 @@ func test_invalid_scryfall_id_writes_nothing() -> void:
 	cat.request(["Bad"])
 	await wait_until(func(): return cat.info("Bad") != {}, 5)
 	assert_eq(cat.texture("Bad"), cat.placeholder())
-	await wait_frames(10)
+	await wait_physics_frames(10)
 	assert_eq(_count("/img/"), 0)
 	assert_false(FileAccess.file_exists("user://cache/x-normal.jpg"))
 	assert_false(FileAccess.file_exists(CACHE + "/../x-normal.jpg"))
@@ -312,7 +342,7 @@ func test_download_cap_of_four() -> void:
 	for i in 8:
 		cat.texture("C%d" % i)
 	await wait_until(func(): return _count("/img/") >= 4, 5)
-	await wait_frames(20)
+	await wait_physics_frames(20)
 	assert_eq(_count("/img/"), 4)
 	assert_eq(cat._dl_active, 4)
 	for i in 8:

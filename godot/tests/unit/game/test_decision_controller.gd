@@ -521,6 +521,46 @@ func test_phase_stops_sent_once_on_live() -> void:
 	assert_eq(live.stops[0][1], ["END_STEP"])
 
 
+## Bo3: il gameId resta lo stesso in tutte le gare (dal vivo, Task 18). Gli stop si rimandano a
+## ogni GAME_STARTED di una gara nuova, senza doppioni all'inizio della prima.
+func test_phase_stops_resent_each_game_of_bo3() -> void:
+	var live := FakeLiveFeed.new()
+	live.local_seat = 1
+	add_child_autofree(live)
+	ctl.bind(live, table)
+	var g1 := _priority_state()
+	g1["matchScore"] = {"gameNumber": 1, "gamesPlayed": 0, "gamesPerMatch": 3, "isMatchOver": false}
+	live.push(g1)
+	live.event_received.emit({"type": "GAME_STARTED", "gameId": "g", "sequenceNumber": 4})
+	assert_eq(live.stops.size(), 1, "gara 1: primo stato e GAME_STARTED, un solo invio")
+	live.event_received.emit({"type": "GAME_OUTCOME", "gameId": "g", "playerIndex": "0"})
+	var g2 := _priority_state()
+	g2["matchScore"] = {"gameNumber": 2, "gamesPlayed": 1, "gamesPerMatch": 3, "isMatchOver": false}
+	live.push(g2)
+	assert_eq(live.stops.size(), 1, "lo stato della gara 2 da solo non basta")
+	live.event_received.emit({"type": "GAME_STARTED", "gameId": "g", "sequenceNumber": 3})
+	assert_eq(live.stops.size(), 2, "gara 2: stop rimandati")
+	live.event_received.emit({"type": "GAME_STARTED", "gameId": "g", "sequenceNumber": 3})
+	assert_eq(live.stops.size(), 2, "stessa gara: nessun doppione")
+	# GAME_OUTCOME perso (es. riconnessione): basta il numero di gara cambiato.
+	var g3 := _priority_state()
+	g3["matchScore"] = {"gameNumber": 3, "gamesPlayed": 2, "gamesPerMatch": 3, "isMatchOver": false}
+	live.push(g3)
+	live.event_received.emit({"type": "GAME_STARTED", "gameId": "g", "sequenceNumber": 3})
+	assert_eq(live.stops.size(), 3, "gara 3: stop rimandati")
+
+
+func test_phase_stops_on_game_started_before_any_state() -> void:
+	var live := FakeLiveFeed.new()
+	live.local_seat = 1
+	add_child_autofree(live)
+	ctl.bind(live, table)
+	live.event_received.emit({"type": "GAME_STARTED", "gameId": "g", "sequenceNumber": 4})
+	assert_eq(live.stops.size(), 1)
+	live.push(_priority_state())
+	assert_eq(live.stops.size(), 1, "il primo stato non li rimanda")
+
+
 func test_spectator_shows_nothing() -> void:
 	feed.local_seat = -1
 	feed.push(_priority_state())

@@ -59,3 +59,35 @@ func test_attach_without_since_seq_has_only_ticket() -> void:
 	assert_eq(m["type"], "ATTACH")
 	assert_eq(m["payload"], {"ticket": "t"})
 	assert_eq(Messages.attach("t", 7)["payload"]["sinceSeq"], 7)
+
+
+# --- I4: log dei messaggi ricevuti senza payload completi ----------------------------------------
+
+func _log_text() -> String:
+	return FileAccess.get_file_as_string("%s/endstep-%s.log" % [Log.DIR, Time.get_date_string_from_system()])
+
+
+func test_log_received_summarizes_game_frames() -> void:
+	var mark := "lg-%d" % Time.get_ticks_usec()
+	var old := Log.debug_enabled
+	Log.debug_enabled = true
+	var st := {"gameId": "g1", "sequenceNumber": 7, "players": [{"name": "SEGRETO_STATO"}]}
+	Messages.log_received(mark + " << ", {"type": "GAME_STATE", "matchId": "m1", "seq": 9, "payload": st})
+	Messages.log_received(mark + " << ", {"type": "GAME_DELTA", "matchId": "m1", "seq": 10,
+		"payload": {"baseSeq": 9, "patch": {"state": {"x": "SEGRETO_DELTA"}}}})
+	Messages.log_received(mark + " << ", {"type": "ATTACH", "payload": {"matchId": "m1", "fromSeq": 1,
+		"headSeq": 3, "frames": [{"type": "GAME_STATE", "payload": {"x": "SEGRETO_FRAME"}}]}})
+	Log.debug_enabled = false
+	Messages.log_received(mark + " << ", {"type": "GAME_OVER", "matchId": "m1",
+		"payload": {"gameId": "g1", "winnerId": "1", "players": [{"name": "SEGRETO_FINE"}]}})
+	Messages.log_received(mark + " << ", {"type": "ERROR", "payload": {"code": "bad", "message": "x ecb1.a.b"}})
+	Log.debug_enabled = old
+	var text := _log_text()
+	for s in ["SEGRETO_STATO", "SEGRETO_DELTA", "SEGRETO_FRAME", "SEGRETO_FINE", "ecb1.a.b"]:
+		assert_false(text.contains(s), s)
+	assert_true(text.contains(mark + " << GAME_STATE"))
+	assert_true(text.contains(mark + " << GAME_OVER"), "GAME_OVER anche senza debug")
+	assert_true(text.contains(mark + " << ERROR"), "ERROR anche senza debug")
+	assert_true(text.contains("\"code\":\"bad\""))
+	assert_true(text.contains("\"winnerId\":\"1\""))
+	assert_true(text.contains("\"frames\":1"))

@@ -367,3 +367,11 @@ func test_lifecycle_after_queue_free() -> void:
 	feed.connection_changed.emit("reconnecting")
 	feed.game_over.emit(_over(1, 0))
 	assert_false(is_instance_valid(s2))
+
+
+## M2: logout o chiusura fatale libera il socket principale prima della schermata.
+func test_exit_after_main_socket_freed() -> void:
+	sock.free()
+	screen.get_parent().remove_child(screen)
+	screen.free()
+	assert_true(true, "nessun errore")

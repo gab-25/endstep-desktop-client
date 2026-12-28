@@ -27,8 +27,9 @@ extends Node
 ##   - yield_turn (F4): passa ogni priorità fino alla fine del turno in corso;
 ##   - yield_always (F6): come F3 ma resta attivo finché non lo si spegne.
 ##
-## Stop di fase: al primo stato di ogni gara dal vivo invia MatchService.set_phase_stops con
-## `gameplay.stops_my_turn` e `gameplay.stops_opp_turn` di Settings.
+## Stop di fase: dal vivo invia MatchService.set_phase_stops con `gameplay.stops_my_turn` e
+## `gameplay.stops_opp_turn` di Settings al primo stato e a ogni GAME_STARTED di una gara nuova
+## (PhaseStopsPolicy: il gameId resta lo stesso in tutte le gare di un Bo3).
 
 const DECISION_BAR := preload("res://scenes/game/decision_bar.tscn")
 const BOARD_TYPES := ["PRIORITY", "PAY_MANA", "DECLARE_ATTACKERS", "DECLARE_BLOCKERS", "CHOOSE_TARGETS"]
@@ -79,7 +80,7 @@ var _targets: Array = []
 var _auto_start := {}
 var _yield_turn_number := -1
 var _yield_stack_seen := false # F3: la pila è stata vista non vuota da quando è attivo
-var _stops_sent_for := ""
+var _stops := PhaseStopsPolicy.new()
 var _auto_sending := false
 var _last_auto := false # l'ultima azione inviata era un passaggio automatico
 
@@ -93,7 +94,7 @@ func bind(f: GameFeed, t: Table) -> void:
 	if feed != null:
 		for pair in [[feed.prompt_changed, _on_prompt], [feed.state_changed, _on_state],
 				[feed.action_rejected, _on_rejected], [feed.game_over, _on_game_over],
-				[feed.connection_changed, _on_connection]]:
+				[feed.connection_changed, _on_connection], [feed.event_received, _on_feed_event]]:
 			if (pair[0] as Signal).is_connected(pair[1]):
 				(pair[0] as Signal).disconnect(pair[1])
 	if table != null and table != t:
@@ -103,7 +104,7 @@ func bind(f: GameFeed, t: Table) -> void:
 				(pair[0] as Signal).disconnect(pair[1])
 		_free_ui()
 	feed = f
-	_stops_sent_for = ""
+	_stops.reset()
 	if table != t:
 		table = t
 		table.card_clicked.connect(_on_card_clicked)
@@ -129,6 +130,7 @@ func bind(f: GameFeed, t: Table) -> void:
 	feed.action_rejected.connect(_on_rejected)
 	feed.game_over.connect(_on_game_over)
 	feed.connection_changed.connect(_on_connection)
+	feed.event_received.connect(_on_feed_event)
 	if feed.state != null:
 		_on_state(feed.state)
 	_on_prompt(feed.prompt)
@@ -1156,11 +1158,20 @@ func _auto_reached(st: GameState, opp_top: bool) -> bool:
 # --- stop di fase -------------------------------------------------------------------------------
 
 func _send_phase_stops(st: GameState) -> void:
-	if feed == null or feed.is_replay or feed.local_seat < 0 or not feed.has_method("set_phase_stops"):
-		return
-	if st.game_id == "" or st.game_id == _stops_sent_for:
-		return
-	_stops_sent_for = st.game_id
+	if _stops_live() and _stops.on_state(st):
+		_do_send_stops()
+
+
+func _on_feed_event(e: Dictionary) -> void:
+	if _stops_live() and _stops.on_event(e, feed.state):
+		_do_send_stops()
+
+
+func _stops_live() -> bool:
+	return feed != null and not feed.is_replay and feed.local_seat >= 0 and feed.has_method("set_phase_stops")
+
+
+func _do_send_stops() -> void:
 	var my: Variant = _setting("gameplay", "stops_my_turn", DEFAULT_STOPS_MY)
 	var opp: Variant = _setting("gameplay", "stops_opp_turn", DEFAULT_STOPS_OPP)
 	feed.set_phase_stops((my if my is Array else DEFAULT_STOPS_MY).duplicate(),

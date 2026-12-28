@@ -77,6 +77,9 @@ var _acting := false
 var _rejections := 0
 var _retries: Dictionary = {} # promptVersion -> tentativi dopo un rifiuto
 var _last_sent: Dictionary = {}
+var _stops := PhaseStopsPolicy.new()
+## Gara -> numero di PRIORITY ricevute nelle fasi principali del proprio turno (verifica degli stop).
+var _main_priority: Dictionary = {}
 
 
 func _initialize() -> void:
@@ -167,7 +170,10 @@ func _run() -> void:
 		return g)
 	root.add_child(_ms)
 	_ms.prompt_changed.connect(func(_p): _on_prompt())
-	_ms.state_changed.connect(func(_s): _on_state())
+	_ms.state_changed.connect(func(_s) -> void:
+		if _stops.on_state(_ms.state):
+			_send_stops()
+		_on_state())
 	_ms.event_received.connect(_on_event)
 	_ms.action_rejected.connect(_on_rejected)
 	_ms.game_over.connect(func(info): _record_over("MatchService.game_over", info))
@@ -180,7 +186,6 @@ func _run() -> void:
 		_abort("partita non agganciata (%s)" % _ms.status)
 		return
 	print("OK agganciato: posto %d, acts %s" % [_ms.local_seat, _ms.acts])
-	_send_stops()
 
 	if _chat:
 		_verify_chat()
@@ -222,11 +227,12 @@ func _run() -> void:
 	_cleanup_and_quit(0)
 
 
-## Come DecisionController: senza stop di fase il server passa da solo le fasi principali.
+## Come DecisionController (stessa PhaseStopsPolicy): senza stop di fase il server passa da solo
+## le fasi principali.
 func _send_stops() -> void:
 	_ms.set_phase_stops(DecisionController.DEFAULT_STOPS_MY.duplicate(),
 		DecisionController.DEFAULT_STOPS_OPP.duplicate())
-	print("SET_PHASE_STOPS inviato")
+	print("SET_PHASE_STOPS inviato (gara %d)" % PhaseStopsPolicy.game_number(_ms.state))
 
 
 # --- politica ---------------------------------------------------------------------------------
@@ -263,6 +269,13 @@ func _on_prompt() -> void:
 	if p == null or not _ms.can_act or _conceded_match:
 		return
 	_bump(_types_seen, p.type + ("/" + str(p.raw.get("contextType")) if p.raw.get("contextType") != null else ""))
+	var st := _ms.state
+	if p.type == "PRIORITY" and st != null and st.active_player_id == str(_ms.local_seat) \
+			and (st.phase in ["MAIN1", "MAIN2"] or st.step in ["MAIN1", "MAIN2"]):
+		var gk := "gara %d" % PhaseStopsPolicy.game_number(st)
+		if not _main_priority.has(gk):
+			print("PRIORITY in %s del proprio turno %d (%s)" % [st.phase, st.turn_number, gk])
+		_bump(_main_priority, gk)
 	var pv := p.prompt_version
 	_acting = true
 	await _wait(func() -> bool: return false, ACTION_DELAY)
@@ -512,7 +525,7 @@ func _on_main_envelope(msg: Dictionary) -> void:
 
 
 func _on_event(e: Dictionary) -> void:
-	if e.get("type") == "GAME_STARTED":
+	if _stops.on_event(e, _ms.state):
 		_send_stops.call_deferred()
 	if e.get("type") == "GAME_OUTCOME":
 		var safe := {}
@@ -760,6 +773,7 @@ func _report() -> void:
 	print("principale (nostro matchId): %s" % JSON.stringify(_main_counts))
 	print("socket di partita: %s" % JSON.stringify(_game_counts))
 	print("GAME_OVER: %d, GAME_OUTCOME: %d, rifiuti: %d" % [_game_overs.size(), _outcomes.size(), _rejections])
+	print("PRIORITY nelle fasi principali del proprio turno: %s" % JSON.stringify(_main_priority))
 
 
 # --- supporto ---------------------------------------------------------------------------------

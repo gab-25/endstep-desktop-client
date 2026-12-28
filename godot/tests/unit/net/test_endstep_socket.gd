@@ -88,6 +88,19 @@ func test_pong_timeout_reconnects() -> void:
 	assert_eq(get_signal_parameters(sock, "ready_changed", 2), [true])
 
 
+## Come il sito: qualunque messaggio ricevuto prova che la connessione è viva (dal vivo il server
+## non sempre risponde PONG al PING senza payload e il principale si riconnetteva ogni 35 s).
+func test_any_message_counts_as_alive() -> void:
+	cell.replies["PING"] = ['{"type":"LISTS_CHANGED","payload":{}}']
+	sock.ping_interval = 0.2
+	watch_signals(sock)
+	sock.connect_gateway(CookieJar.new())
+	assert_true(await _wait_state("ready"))
+	await get_tree().create_timer(1.2).timeout
+	assert_eq(sock.state, "ready")
+	assert_eq(get_signal_emit_count(sock, "ready_changed"), 1, "nessuna riconnessione")
+
+
 func test_close_does_not_reconnect() -> void:
 	sock.connect_gateway(CookieJar.new())
 	assert_true(await _wait_state("ready"))
