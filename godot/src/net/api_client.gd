@@ -85,7 +85,9 @@ func request(method: int, path: String, body: Variant = null, bearer: String = "
 
 	if bearer == "":
 		jar.store_from_headers(url, resp_headers)
-	return _build_result(path, code, resp_headers, raw.get_string_from_utf8())
+	var res := _build_result(path, code, resp_headers, raw.get_string_from_utf8())
+	res.raw = raw
+	return res
 
 
 func _build_result(path: String, code: int, resp_headers: PackedStringArray, text: String) -> ApiResult:

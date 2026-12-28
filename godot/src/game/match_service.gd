@@ -22,6 +22,10 @@ var main_wait_timeout: float = 60.0
 var main_poll_interval: float = 1.0
 var audience: String = ""
 var acts: bool = false
+## Spettatore (`spectate`): nessuna azione, nessuna richiesta, posto -1.
+var spectating: bool = false
+## Per `spectate`: POST /api/matches/{id}/spectate e /spectate/leave. Iniettabile.
+var api: ApiClient = null
 ## Callable() -> GameSocket
 var game_socket_factory: Callable = _default_socket
 
@@ -40,6 +44,7 @@ var _refusals := 0
 var _failed_reconnects := 0
 var _ended := false
 var _seen_seq: Dictionary = {}
+var _left := false
 
 
 ## `main_socket`: EndstepSocket o equivalente. `factory`: se valida sostituisce la creazione
@@ -71,6 +76,9 @@ func _disconnect_main() -> void:
 func _exit_tree() -> void:
 	_session += 1
 	_attach_gen += 1
+	if spectating and not _left and api != null and match_id != "":
+		_left = true
+		api.request(HTTPClient.METHOD_POST, "/api/matches/%s/spectate/leave" % match_id.uri_encode())
 	_drop_game()
 	_disconnect_main()
 
@@ -95,8 +103,73 @@ func attach(id: String) -> void:
 	state = null
 	prompt = null
 	can_act = false
+	spectating = false
 	_set_status("connecting")
 	_request_ticket()
+
+
+## Guarda la partita `id` senza giocarla. Flusso dal bundle del sito (non provato dal vivo, vedi la
+## mappa API): POST /api/matches/{id}/spectate risponde con lo stato attuale e gli spettatori,
+## poi GAME_STATE / GAME_EVENT / GAME_DELTA arrivano sul socket principale (con matchId) fino a
+## SPECTATE_ENDED o GAME_OVER. All'uscita si chiama POST /spectate/leave.
+func spectate(id: String) -> void:
+	_session += 1
+	_attach_gen += 1
+	_drop_game()
+	match_id = id
+	spectating = true
+	_left = false
+	_ended = false
+	_main_only = true
+	_main_state_seen = false
+	_waiting_main = false
+	_awaiting_ticket = false
+	_last_seq = -1
+	_seen_seq.clear()
+	local_seat = -1
+	acts = false
+	audience = ""
+	end_reason = ""
+	state = null
+	prompt = null
+	can_act = false
+	_set_status("connecting")
+	_join_spectate()
+
+
+func _join_spectate() -> void:
+	if api == null:
+		_end_with_error("Visione non disponibile")
+		return
+	var session := _session
+	var r: ApiResult = await api.request(HTTPClient.METHOD_POST,
+			"/api/matches/%s/spectate" % match_id.uri_encode())
+	if session != _session or _ended or not spectating:
+		return
+	if r == null or not r.ok:
+		var gone := r != null and (r.status == 404 or r.status == 410)
+		_end_with_error("Partita non trovata o già finita" if gone
+				else "Non puoi guardare questa partita" if r != null and r.status == 403
+				else "Visione non riuscita")
+		return
+	var st: Variant = r.data.get("state") if r.data is Dictionary else null
+	var gs: GameState = GameState.from_dict(st) if st is Dictionary else null
+	if gs == null:
+		_end_with_error("Visione non riuscita")
+		return
+	_apply_state(gs)
+	_set_status("live")
+
+
+func _on_delta(p: Dictionary) -> void:
+	# Non provato dal vivo: applica la patch allo stato corrente; il GAME_STATE seguente risincronizza.
+	if state == null or not (p.get("patch") is Dictionary):
+		return
+	var next: Variant = Patch.apply(state.raw, p["patch"])
+	if next is Dictionary:
+		var gs := GameState.from_dict(next)
+		if gs != null:
+			_apply_state(gs)
 
 
 func concede_game() -> bool:
@@ -108,7 +181,7 @@ func concede_game() -> bool:
 
 ## Sul socket principale, come il sito. false se non inviato o partita già finita.
 func concede_match() -> bool:
-	if _ended or _main == null:
+	if _ended or _main == null or spectating:
 		return false
 	var env := Messages.game_action(match_id, {"type": "CONCEDE_MATCH"})
 	return _main.send(env["type"], env["payload"])
@@ -120,6 +193,8 @@ func set_phase_stops(my_turn: Array, opp_turn: Array, auto_pass_until: Dictionar
 
 
 func send_action(action: Dictionary) -> bool:
+	if spectating:
+		return false
 	var t := str(action.get("type", ""))
 	if EXEMPT.has(t):
 		return _dispatch(action, false)
@@ -137,6 +212,8 @@ func send_action(action: Dictionary) -> bool:
 # --- invio ---------------------------------------------------------------------
 
 func _dispatch(action: Dictionary, with_version: bool) -> bool:
+	if spectating:
+		return false
 	var pv := prompt.prompt_version if (with_version and prompt != null) else -1
 	_last_action_pv = pv
 	var ok := _route(Messages.game_action(match_id, action, pv))
@@ -197,6 +274,13 @@ func _poll_main(session: int) -> void:
 
 
 func _on_main_ready(is_ready: bool) -> void:
+	if spectating and not _ended:
+		if is_ready:
+			if status == "reconnecting":
+				_join_spectate()
+		else:
+			_set_status("reconnecting")
+		return
 	if is_ready and _waiting_main and not _ended:
 		_request_ticket()
 
@@ -216,7 +300,7 @@ func _on_main_message(type: String, payload: Dictionary) -> void:
 func _handle_main(type: String, payload: Dictionary, id: String) -> void:
 	if id != "" and id != match_id:
 		return
-	if _main_only and id == "" and type in ["GAME_STATE", "GAME_EVENT", "ACTION_ERROR", "GAME_OVER"]:
+	if _main_only and id == "" and type in ["GAME_STATE", "GAME_EVENT", "GAME_DELTA", "ACTION_ERROR", "GAME_OVER"]:
 		return
 	match type:
 		"GAME_ATTACH_TICKET":
@@ -230,6 +314,12 @@ func _handle_main(type: String, payload: Dictionary, id: String) -> void:
 		"ACTION_ERROR":
 			if _main_only or not acts:
 				_on_action_error(payload)
+		"SPECTATE_ENDED":
+			if spectating and not _ended:
+				_end_with_error("La partita è terminata")
+		"GAME_DELTA":
+			if spectating:
+				_on_delta(payload)
 		"GAME_STATE":
 			if _main_only:
 				var gs := GameState.from_dict(payload)
@@ -329,7 +419,7 @@ func _on_state(gs: GameState) -> void:
 func _apply_state(gs: GameState) -> void:
 	state = gs
 	_last_seq = gs.sequence_number
-	if local_seat < 0 and user_name != "":
+	if local_seat < 0 and user_name != "" and not spectating:
 		for i in gs.players.size():
 			if gs.players[i].name == user_name:
 				local_seat = i
@@ -338,8 +428,8 @@ func _apply_state(gs: GameState) -> void:
 	if _main_only and status != "live":
 		_set_status("live")
 	var old := prompt
-	prompt = gs.pending_action
-	can_act = prompt != null and local_seat >= 0
+	prompt = null if spectating else gs.pending_action
+	can_act = prompt != null and local_seat >= 0 and not spectating
 	state_changed.emit(gs)
 	if _prompt_differs(old, prompt):
 		prompt_changed.emit(prompt)

@@ -20,6 +20,8 @@ var api: ApiClient = null
 var game_socket_factory: Callable = Callable()
 var match_id: String = ""
 var feed: GameFeed = null
+## Cartella di "Scarica .esreplay"; vuota = Download dell'utente (test: iniettare).
+var download_dir: String = ""
 
 var _table: Table
 var _ctl: DecisionController
@@ -36,6 +38,9 @@ var _owned_feed: MatchService = null
 var _conceded_match := false
 var _game_id := ""
 var _was_reconnecting := false
+var _controls: ReplayControls = null
+var _leave: Button = null
+var _owned_replay: ReplayFeed = null
 
 
 func _ready() -> void:
@@ -118,11 +123,21 @@ func _build_layer() -> void:
 	if session != null:
 		_chat.set_local_user_id(str(session.user.get("id", "")))
 
+	_leave = Button.new()
+	_leave.text = "✕ Esci dalla visione"
+	_leave.visible = false
+	_leave.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	_leave.offset_left = -190
+	_leave.offset_right = -12
+	_leave.offset_top = 12
+	_leave.offset_bottom = 48
+	_leave.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	_leave.pressed.connect(func() -> void: closed.emit())
+	root.add_child(_leave)
+
 	_replay_anchor = Control.new()
 	_replay_anchor.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_replay_anchor.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
-	_replay_anchor.grow_horizontal = Control.GROW_DIRECTION_BOTH
-	_replay_anchor.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	_replay_anchor.set_anchors_preset(Control.PRESET_FULL_RECT)
 	root.add_child(_replay_anchor)
 
 	var center := CenterContainer.new()
@@ -152,9 +167,82 @@ func open_match(id: String) -> void:
 	_load_backlog()
 
 
-## Replay: il feed lo possiede il chiamante (Task 17 aggiunge i comandi in `replay_anchor()`).
-func open_replay(replay: ReplayFeed) -> void:
+## Spettatore: si guarda la partita `id` senza giocarla (nessuna decisione, nessun abbandono).
+func open_spectate(id: String) -> void:
+	match_id = id
+	var ms := MatchService.new()
+	ms.api = api
+	ms.configure(chat_socket, game_socket_factory)
+	add_child(ms)
+	open_feed(ms)
+	_owned_feed = ms
+	ms.spectate(id)
+
+
+## Replay: comandi in `replay_anchor()`. `source_bytes` è il file originale (per "Scarica"); se
+## vuoto il bottone non compare. Il feed senza genitore passa a questa schermata.
+func open_replay(replay: ReplayFeed, source_bytes: PackedByteArray = PackedByteArray()) -> void:
+	if not is_node_ready():
+		await ready
+	if replay.get_parent() == null:
+		add_child(replay)
+		_owned_replay = replay
 	open_feed(replay)
+	_clear_controls()
+	_controls = ReplayControls.new()
+	_controls.download_dir = download_dir
+	_controls.close_requested.connect(func() -> void: closed.emit())
+	_replay_anchor.add_child(_controls)
+	_controls.bind(replay, source_bytes)
+	if not replay.position_changed.is_connected(_on_replay_position):
+		replay.position_changed.connect(_on_replay_position)
+
+
+## Replay da file locale. false se il file non è un replay valido.
+func open_replay_file(path: String) -> bool:
+	var bytes := FileAccess.get_file_as_bytes(path)
+	return _open_replay_bytes(bytes)
+
+
+## Replay dal server: GET /api/replays/{id}/file. false se non scaricato o non valido.
+func open_replay_id(replay_id: String) -> bool:
+	if api == null:
+		return false
+	var r: ApiResult = await api.request(HTTPClient.METHOD_GET,
+			"/api/replays/%s/file" % replay_id.uri_encode())
+	if not is_instance_valid(self) or r == null or not r.ok:
+		return false
+	return _open_replay_bytes(r.raw)
+
+
+func _open_replay_bytes(bytes: PackedByteArray) -> bool:
+	var rf := ReplayFeed.new()
+	if not rf.load_bytes(bytes):
+		rf.free()
+		return false
+	open_replay(rf, bytes)
+	return true
+
+
+func _clear_controls() -> void:
+	if _controls != null:
+		_controls.queue_free()
+		_controls = null
+
+
+func leave_button() -> Button:
+	return _leave
+
+
+func replay_controls() -> ReplayControls:
+	return _controls
+
+
+## Tornando indietro dopo la fine, il pannello di fine partita sparisce.
+func _on_replay_position(_game: int, _turn: int, _frame: int) -> void:
+	if _over_shown and feed is ReplayFeed and not (feed as ReplayFeed).is_ended():
+		_over_shown = false
+		_over.visible = false
 
 
 ## Collega il tavolo, le decisioni e la schermata a un feed qualunque.
@@ -163,6 +251,9 @@ func open_feed(f: GameFeed) -> void:
 		feed = f
 		return
 	_unbind()
+	if _owned_replay != null and _owned_replay != f:
+		_owned_replay.queue_free()
+		_owned_replay = null
 	if _owned_feed != null and _owned_feed != f:
 		_owned_feed.queue_free()
 		_owned_feed = null
@@ -184,7 +275,14 @@ func open_feed(f: GameFeed) -> void:
 	f.game_over.connect(_on_game_over)
 	f.event_received.connect(_on_event)
 	f.state_changed.connect(_on_state)
-	_chat.visible = not f.is_replay
+	# Nei replay le barre dei comandi occupano il bordo alto e basso: il tavolo sta in mezzo.
+	_table.offset_top = ReplayControls.TOP_HEIGHT if f.is_replay else 0.0
+	_table.offset_bottom = -ReplayControls.BOTTOM_HEIGHT if f.is_replay else 0.0
+	var spectating: bool = f.get("spectating") == true
+	_chat.visible = not f.is_replay and not spectating
+	_leave.visible = spectating
+	if not f.is_replay:
+		_clear_controls()
 	_refresh_menu()
 	_on_connection(str(f.get("status")) if f.get("status") != null else "")
 

@@ -106,7 +106,7 @@ func play() -> void:
 	if _file == null or _playing:
 		return
 	if _ended:
-		_goto(0, false)
+		_goto(0, true)
 		_ended = false
 	_playing = true
 	_budget_ms = 0.0
@@ -123,6 +123,23 @@ func pause() -> void:
 
 func is_playing() -> bool:
 	return _playing
+
+
+## true se la riproduzione ha raggiunto la fine (e non ci si è spostati indietro da allora).
+func is_ended() -> bool:
+	return _ended
+
+
+## Durata della registrazione in ms (tempo dell'ultimo frame), 0 se non c'è un file.
+func duration_ms() -> float:
+	if _file == null:
+		return 0.0
+	return _t(_file.frames.size() - 1)
+
+
+## Header del file caricato (giocatori, posto, formato, esito); vuoto se non c'è un file.
+func header() -> Dictionary:
+	return _file.header.duplicate(true) if _file != null else {}
 
 
 ## Avanza (o torna indietro, se negativo) di `frames` frame di stato o evento. Indietro si
