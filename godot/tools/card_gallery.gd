@@ -29,4 +29,4 @@ func _ready() -> void:
 	var pv: CardPreview = load("res://scenes/game/card_preview.tscn").instantiate()
 	pv.position = Vector2(80, 250)
 	add_child(pv)
-	pv.show_card(Card.from_dict({"id": 6, "name": "Hill Giant", "types": ["Creature"], "subtypes": ["Giant"], "oracleText": "Testo di prova della carta, abbastanza lungo da andare a capo nel pannello."}))
+	pv.show_card(Card.from_dict({"id": 6, "name": "Hill Giant", "types": ["Creature"], "subtypes": ["Giant"], "oracleText": "Sample card text, long enough to wrap inside the panel."}))
