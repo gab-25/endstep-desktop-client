@@ -38,7 +38,7 @@ func _init() -> void:
 	col.add_theme_constant_override("separation", 4)
 	add_child(col)
 	_toggle = Button.new()
-	_toggle.text = "Chat"
+	_toggle.text = tr("Chat")
 	_toggle.flat = true
 	_toggle.alignment = HORIZONTAL_ALIGNMENT_LEFT
 	_toggle.pressed.connect(func() -> void: set_open(not is_open()))
@@ -61,7 +61,7 @@ func _init() -> void:
 	_notice.visible = false
 	_body.add_child(_notice)
 	_input = LineEdit.new()
-	_input.placeholder_text = "Scrivi un messaggio…"
+	_input.placeholder_text = tr("Message the table")
 	_input.max_length = MAX_LENGTH
 	_input.text_submitted.connect(func(t: String) -> void:
 		submit(t)
@@ -86,7 +86,7 @@ func set_open(open: bool) -> void:
 
 
 func _update_toggle() -> void:
-	_toggle.text = "Chat" if (is_open() or _unread == 0) else "Chat (%d)" % _unread
+	_toggle.text = tr("Chat") if (is_open() or _unread == 0) else tr("Chat (%d)") % _unread
 
 
 func _scroll_down() -> void:
@@ -115,7 +115,7 @@ func _add(it: Dictionary, live: bool) -> void:
 		if _ids.has(id):
 			return
 		_ids[id] = true
-	var who := str(it.get("username", "")) if not it.get("identityHidden", false) else "Avversario"
+	var who := str(it.get("username", "")) if not it.get("identityHidden", false) else tr("Opponent")
 	var line := ("%s: %s" % [who, text]) if who != "" else text
 	var ts: float = float(it["ts"]) if (it.get("ts") is float or it.get("ts") is int) else INF
 	var pos := _items.size()

@@ -15,7 +15,7 @@ func _init() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_theme_constant_override("separation", 6)
 	_title = Label.new()
-	_title.text = "PILA"
+	_title.text = tr("STACK")
 	_title.add_theme_font_override("font", load("res://assets/fonts/Cinzel.ttf"))
 	_title.add_theme_font_size_override("font_size", 15)
 	_title.add_theme_color_override("font_color", Color("#ffd88a"))
@@ -28,7 +28,7 @@ func _init() -> void:
 
 
 ## `stack` come arriva nello stato (`state.raw["stack"]`); `names` mappa id giocatore → nome da
-## mostrare ("tu" per il giocatore locale).
+## mostrare ("you" per il giocatore locale).
 func set_stack(stack: Array, names: Dictionary) -> void:
 	var old := _items
 	_items = []

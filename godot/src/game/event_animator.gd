@@ -458,7 +458,7 @@ func _fx_player_hit(seat: int, amount: int, dur: float, full: bool) -> void:
 
 func _fx_banner(ev: Dictionary, dur: float) -> void:
 	var l := Label.new()
-	l.text = "Turno %d · %s" % [Card.to_int(ev.get("turnNumber")), str(ev.get("playerName", ""))]
+	l.text = tr("Turn %d · %s") % [Card.to_int(ev.get("turnNumber")), str(ev.get("playerName", ""))]
 	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	l.add_theme_font_size_override("font_size", 34)
 	l.add_theme_color_override("font_color", GOLD_LIGHT)

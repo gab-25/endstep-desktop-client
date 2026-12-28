@@ -32,7 +32,7 @@ func _on_fatal_close(code: int, _reason: String) -> void:
 		# Session ha già chiuso la sessione: signed_out ha mostrato il login.
 		if not _current.has_method("show_message"):
 			_show_login()
-		_current.show_message("Sessione revocata. Accedi di nuovo.")
+		_current.show_message(tr("Your session was revoked. Sign in again."))
 
 
 func _show_outdated() -> void:
@@ -43,12 +43,12 @@ func _show_outdated() -> void:
 	box.add_theme_constant_override("separation", 16)
 	root.add_child(box)
 	var label := Label.new()
-	label.text = "Endstep è cambiato: aggiorna il client."
+	label.text = tr("Endstep was updated: update the client.")
 	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	label.add_theme_font_size_override("font_size", 22)
 	box.add_child(label)
 	var link := LinkButton.new()
-	link.text = "Pagina delle release"
+	link.text = tr("Releases page")
 	link.uri = RELEASES_URL
 	link.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	box.add_child(link)
@@ -75,7 +75,7 @@ func _show_home(notice: String = "") -> void:
 	box.add_theme_constant_override("separation", 16)
 	root.add_child(box)
 	var label := Label.new()
-	label.text = "Accesso eseguito come %s" % str(Session.user.get("username", ""))
+	label.text = tr("Signed in as %s") % str(Session.user.get("username", ""))
 	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	label.add_theme_font_size_override("font_size", 22)
 	box.add_child(label)
@@ -87,15 +87,15 @@ func _show_home(notice: String = "") -> void:
 	var decks := OptionButton.new()
 	decks.custom_minimum_size = Vector2(280, 0)
 	decks.disabled = true
-	decks.add_item("Caricamento dei deck…")
+	decks.add_item(tr("Loading decks…"))
 	row.add_child(decks)
 	var play := Button.new()
-	play.text = "Partita di prova contro un bot"
+	play.text = tr("Play vs bot")
 	play.disabled = true
 	row.add_child(play)
 
 	var replay := Button.new()
-	replay.text = "Apri un replay…"
+	replay.text = tr("Open a replay…")
 	replay.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	box.add_child(replay)
 
@@ -106,7 +106,7 @@ func _show_home(notice: String = "") -> void:
 	box.add_child(status)
 
 	var out := Button.new()
-	out.text = "Esci"
+	out.text = tr("Sign out")
 	out.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	out.pressed.connect(func(): Session.logout())
 	box.add_child(out)
@@ -128,10 +128,10 @@ func _load_decks(home: Control, decks: OptionButton, play: Button, status: Label
 		decks.add_item(str(d["name"]) + (" (%s)" % fmt if fmt != "" else ""))
 		decks.set_item_metadata(decks.item_count - 1, str(d["id"]))
 	if list.is_empty():
-		decks.add_item("Nessun deck")
+		decks.add_item(tr("No decks yet."))
 		if status.text == "":
 			status.text = BotMatch.last_error if BotMatch.last_error != "" \
-				else "Crea un deck su endstep.cc per giocare contro il bot."
+				else tr("Build a deck on endstep.cc to play vs bot.")
 		return
 	decks.disabled = false
 	play.disabled = false
@@ -141,7 +141,7 @@ func _start_bot_match(home: Control, decks: OptionButton, play: Button, status: 
 	var deck_id := str(decks.get_item_metadata(decks.selected))
 	play.disabled = true
 	decks.disabled = true
-	status.text = "Creazione del tavolo contro il bot…"
+	status.text = tr("Creating the table vs bot…")
 	var id: String = await BotMatch.start(deck_id)
 	if not is_instance_valid(home) or _current != home:
 		return
@@ -151,7 +151,7 @@ func _start_bot_match(home: Control, decks: OptionButton, play: Button, status: 
 		decks.disabled = false
 		return
 	if BotMatch.resumed:
-		status.text = "Riprendi la partita già aperta"
+		status.text = tr("Resuming your open game")
 		await get_tree().create_timer(1.2).timeout
 		if not is_instance_valid(home) or _current != home:
 			return
@@ -165,10 +165,10 @@ func _pick_replay(home: Control) -> void:
 	var dlg := FileDialog.new()
 	dlg.file_mode = FileDialog.FILE_MODE_OPEN_FILE
 	dlg.access = FileDialog.ACCESS_FILESYSTEM
-	dlg.filters = PackedStringArray(["*.esreplay ; Replay di Endstep"])
-	dlg.title = "Apri un replay"
-	dlg.ok_button_text = "Apri"
-	dlg.cancel_button_text = "Annulla"
+	dlg.filters = PackedStringArray(["*.esreplay ; " + tr("Endstep replay")])
+	dlg.title = tr("Open a replay")
+	dlg.ok_button_text = tr("Open")
+	dlg.cancel_button_text = tr("Cancel")
 	dlg.use_native_dialog = true
 	dlg.file_selected.connect(func(path: String) -> void: _open_replay(path))
 	dlg.canceled.connect(dlg.queue_free)
@@ -181,4 +181,4 @@ func _open_replay(path: String) -> void:
 	screen.closed.connect(func() -> void: _show_home())
 	_swap(screen)
 	if not screen.open_replay_file(path):
-		_show_home("Il file non è un replay valido.")
+		_show_home(tr("The replay file is damaged."))

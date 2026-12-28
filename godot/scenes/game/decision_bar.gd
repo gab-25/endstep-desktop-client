@@ -16,9 +16,6 @@ const MAX_TEXT_WIDTH := 430.0
 ## Tipi di richiesta gestiti da show_prompt.
 const BAR_TYPES: Array[String] = ["YES_NO", "CHOOSE_NUMBER", "CHOOSE_ABILITY", "CHOOSE_TYPE",
 	"CHOOSE_COLOR", "CHOOSE_MANA", "CHOOSE_PILE", "CHOOSE_CARD_NAME", "CHOOSE_MODE"]
-## Etichette note tradotte; l'azione inviata usa sempre il valore originale.
-const LABELS := {"Play first": "Gioca per primo", "Draw first": "Pesca per primo",
-	"Creature": "Creatura", "Land": "Terra"}
 const DEBOUNCE_SECS := 0.25
 const MAX_SUGGESTIONS := 6
 const AUTOCOMPLETE_PATH := "/api/cards/autocomplete?q="
@@ -252,8 +249,10 @@ func _do(g: int, action: Dictionary) -> void:
 		send.call(action)
 
 
+## Le opzioni del server si mostrano come arrivano (in inglese, come sul sito); l'azione inviata usa
+## sempre il valore originale.
 static func label_for(value: String) -> String:
-	return LABELS.get(value, value)
+	return value
 
 
 func _build_yes_no(p: PendingAction) -> void:
@@ -261,8 +260,8 @@ func _build_yes_no(p: PendingAction) -> void:
 	var specs: Array = []
 	if p.string_options.is_empty():
 		specs = [
-			{"label": "No", "primary": false, "action": func() -> void: _do(g, GameActions.no())},
-			{"label": "Sì", "primary": true, "action": func() -> void: _do(g, GameActions.yes())},
+			{"label": tr("No"), "primary": false, "action": func() -> void: _do(g, GameActions.no())},
+			{"label": tr("Yes"), "primary": true, "action": func() -> void: _do(g, GameActions.yes())},
 		]
 	else:
 		for i in p.string_options.size():
@@ -350,7 +349,7 @@ func _build_number(p: PendingAction) -> void:
 	row.add_child(_num_plus)
 	_content.add_child(row)
 	_refresh_stepper()
-	_apply_buttons([{"label": "CONFERMA", "primary": true,
+	_apply_buttons([{"label": tr("CONFIRM"), "primary": true,
 		"action": func() -> void: _do(g, GameActions.number("CHOOSE_NUMBER", _num))}])
 
 
@@ -436,13 +435,13 @@ func _refresh_mode_buttons() -> void:
 	var ok := _mode_sel.size() >= _prompt.min_count and _mode_sel.size() <= _mode_max()
 	var specs: Array = []
 	if is_mode and _prompt.raw.get("cancellable") == true:
-		specs.append({"label": "Annulla", "primary": false,
+		specs.append({"label": tr("Cancel"), "primary": false,
 			"action": func() -> void: _do(g, GameActions.cancel_modes())})
 	if is_mode and _prompt.min_count == 0:
-		specs.append({"label": "Salta", "primary": false,
+		specs.append({"label": tr("Skip"), "primary": false,
 			"action": func() -> void: _do(g, GameActions.skip_modes())})
 	if _repeat:
-		specs.append({"label": "Azzera", "primary": false, "disabled": _mode_sel.is_empty(),
+		specs.append({"label": tr("Reset"), "primary": false, "disabled": _mode_sel.is_empty(),
 			"action": func() -> void:
 				_mode_sel.clear()
 				_refresh_mode_buttons()})
@@ -450,7 +449,7 @@ func _refresh_mode_buttons() -> void:
 			var n := _mode_sel.count(_modes[i]["index"])
 			_opt_btns[i].text = _modes[i]["description"] + ("  ×%d" % n if n > 0 else "")
 			_opt_btns[i].set_pressed_no_signal(false)
-	specs.append({"label": "CONFERMA", "primary": true, "disabled": not ok,
+	specs.append({"label": tr("CONFIRM"), "primary": true, "disabled": not ok,
 		"action": func() -> void:
 			var a := GameActions.choose_modes(_mode_sel.duplicate()) if is_mode \
 				else GameActions.choose_ability_multi(_mode_sel.duplicate())
@@ -465,7 +464,7 @@ func _build_card_name() -> void:
 	var g := _gen
 	_name_edit = LineEdit.new()
 	_name_edit.name = "CardName"
-	_name_edit.placeholder_text = "Nome della carta"
+	_name_edit.placeholder_text = tr("Card name")
 	_name_edit.custom_minimum_size.x = 280
 	_name_edit.add_theme_font_size_override("font_size", 14)
 	_name_edit.text_changed.connect(_on_name_typed)
@@ -486,7 +485,7 @@ func _build_card_name() -> void:
 
 
 func _refresh_name_button() -> void:
-	_apply_buttons([{"label": "CONFERMA", "primary": true, "disabled": _name_edit.text.strip_edges() == "",
+	_apply_buttons([{"label": tr("CONFIRM"), "primary": true, "disabled": _name_edit.text.strip_edges() == "",
 		"action": _confirm_name}])
 
 

@@ -240,7 +240,7 @@ func _click_target(id: int) -> void:
 		table.card_clicked.emit(id, MOUSE_BUTTON_LEFT)
 
 
-## Bottoni attivi e visibili della barra e delle finestre (non "Riduci" né la pillola).
+## Bottoni attivi e visibili della barra e delle finestre (non "Hide" né la pillola).
 func _buttons() -> Array:
 	var out: Array = []
 	_find_buttons(ctl.decision_bar(), out)

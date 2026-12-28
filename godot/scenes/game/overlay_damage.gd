@@ -233,24 +233,24 @@ func _update() -> void:
 		_value_labels[i].text = str(v)
 		var l := _lethal_labels[i]
 		if t["spill"]:
-			l.text = "al giocatore (travolgere)" if _p.type == "ASSIGN_DAMAGE" else "al giocatore"
+			l.text = tr("to the player (trample)") if _p.type == "ASSIGN_DAMAGE" else tr("to the player")
 			if _locked(i):
-				l.text += " · dopo il letale"
+				l.text += tr(" · after lethal")
 			l.add_theme_color_override("font_color", DecisionOverlays.DIM)
 		elif t["lethal"] == NO_LETHAL:
 			l.text = ""
 		elif v >= int(t["lethal"]):
-			l.text = "letale ✓"
+			l.text = tr("lethal ✓")
 			l.add_theme_color_override("font_color", DecisionOverlays.GREEN)
 		else:
-			l.text = "letale %d" % int(t["lethal"])
+			l.text = tr("lethal %d") % int(t["lethal"])
 			l.add_theme_color_override("font_color", DecisionOverlays.DIM)
 		_minus[i].disabled = v <= 0
 		_plus[i].disabled = remaining() <= 0 or _locked(i)
 
 
 func title() -> String:
-	return "Assegna il danno" if _p.type == "ASSIGN_DAMAGE" else "Dividi lo scudo"
+	return tr("Assign damage") if _p.type == "ASSIGN_DAMAGE" else tr("Divide the shield")
 
 
 func subtitle() -> String:
@@ -258,13 +258,13 @@ func subtitle() -> String:
 
 
 func info() -> String:
-	return "Restano %d / %d" % [remaining(), _total]
+	return tr("%d of %d left to assign") % [remaining(), _total]
 
 
 func buttons() -> Array:
 	var act := GameActions.assign_damage(_amounts.duplicate())
 	return [
-		{"label": "Assegna in automatico", "action": auto_assign},
-		{"label": "CONFERMA", "primary": true, "disabled": remaining() != 0,
+		{"label": tr("Auto-assign"), "action": auto_assign},
+		{"label": tr("CONFIRM"), "primary": true, "disabled": remaining() != 0,
 			"action": func() -> void: host.submit(self, act)},
 	]

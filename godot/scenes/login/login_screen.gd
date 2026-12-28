@@ -81,13 +81,13 @@ func _build_hero() -> Control:
 	logo.add_theme_font_size_override("font_size", 64)
 	box.add_child(logo)
 	var tag := Label.new()
-	tag.text = "Constructed, cube draft, sealed e pod multigiocatore."
+	tag.text = tr("Constructed, cube draft, sealed and multiplayer pods.")
 	tag.theme_type_variation = &"DimLabel"
 	tag.add_theme_font_size_override("font_size", 18)
 	tag.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	box.add_child(tag)
 	var disc := Label.new()
-	disc.text = "Client non ufficiale · Endstep e il suo logo appartengono ai rispettivi proprietari"
+	disc.text = tr("Unofficial client · Endstep and its logo belong to their respective owners")
 	disc.theme_type_variation = &"DimLabel"
 	disc.add_theme_font_size_override("font_size", 13)
 	disc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -114,28 +114,28 @@ func _build_form() -> Control:
 	center.add_child(box)
 
 	var title := Label.new()
-	title.text = "Accedi"
+	title.text = tr("Sign in")
 	title.theme_type_variation = &"TitleLabel"
 	title.add_theme_font_size_override("font_size", 30)
 	box.add_child(title)
 
 	_user = LineEdit.new()
-	_user.placeholder_text = "Username"
+	_user.placeholder_text = tr("Username")
 	_user.text_submitted.connect(func(_t): _on_login())
 	box.add_child(_user)
 	_pass = LineEdit.new()
-	_pass.placeholder_text = "Password"
+	_pass.placeholder_text = tr("Password")
 	_pass.secret = true
 	_pass.text_submitted.connect(func(_t): _on_login())
 	box.add_child(_pass)
 
 	_remember = CheckBox.new()
-	_remember.text = "Resta collegato"
+	_remember.text = tr("Stay signed in")
 	_remember.button_pressed = true
 	box.add_child(_remember)
 
 	_status = Label.new()
-	_status.text = "Connessione in corso…"
+	_status.text = tr("Signing in…")
 	_status.theme_type_variation = &"DimLabel"
 	_status.visible = false
 	box.add_child(_status)
@@ -147,7 +147,7 @@ func _build_form() -> Control:
 	box.add_child(_error)
 
 	_login_btn = Button.new()
-	_login_btn.text = "ACCEDI"
+	_login_btn.text = tr("SIGN IN")
 	_login_btn.theme_type_variation = &"GoldButton"
 	_login_btn.pressed.connect(_on_login)
 	box.add_child(_login_btn)
@@ -156,39 +156,39 @@ func _build_form() -> Control:
 	or_row.add_theme_constant_override("separation", 12)
 	or_row.add_child(_rule())
 	var or_label := Label.new()
-	or_label.text = "oppure"
+	or_label.text = tr("or")
 	or_label.theme_type_variation = &"DimLabel"
 	or_row.add_child(or_label)
 	or_row.add_child(_rule())
 	box.add_child(or_row)
 
 	var help := Label.new()
-	help.text = "Usi Discord? Imposta una password su endstep.cc e accedi qui."
+	help.text = tr("Use Discord? Set a password on endstep.cc and sign in here.")
 	help.add_theme_color_override("font_color", DIM)
 	help.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	box.add_child(help)
 	var settings := LinkButton.new()
-	settings.text = "Apri le impostazioni dell'account"
+	settings.text = tr("Open account settings")
 	settings.add_theme_color_override("font_color", GOLD)
 	settings.add_theme_color_override("font_hover_color", GOLD_LIGHT)
 	settings.pressed.connect(func(): open_url.call(SETTINGS_URL))
 	box.add_child(settings)
 
 	_guest_btn = Button.new()
-	_guest_btn.text = "Gioca come ospite"
+	_guest_btn.text = tr("Play as a guest")
 	_guest_btn.pressed.connect(_on_guest)
 	box.add_child(_guest_btn)
 
 	var links := HBoxContainer.new()
 	var forgot := LinkButton.new()
-	forgot.text = "Password dimenticata?"
+	forgot.text = tr("Forgot your password?")
 	forgot.pressed.connect(_open_site)
 	links.add_child(forgot)
 	var sp := Control.new()
 	sp.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	links.add_child(sp)
 	var create := LinkButton.new()
-	create.text = "Crea un account"
+	create.text = tr("Create account")
 	create.pressed.connect(_open_site)
 	links.add_child(create)
 	box.add_child(links)
@@ -227,7 +227,7 @@ func _on_login() -> void:
 	if _busy:
 		return
 	if _user.text.strip_edges() == "" or _pass.text == "":
-		_show_error("Inserisci username e password.")
+		_show_error(tr("Enter your username and password."))
 		return
 	_set_busy(true)
 	_error.visible = false

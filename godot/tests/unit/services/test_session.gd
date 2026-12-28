@@ -68,33 +68,33 @@ func test_login_wrong_password_message() -> void:
 	server.set_route("/api/auth/login", 401, '{"error":"invalid"}', JSON_H)
 	var r: LoginResult = await session.login("gab", "x", true)
 	assert_false(r.ok)
-	assert_eq(r.message, "Username o password non corretti.")
+	assert_eq(r.message, "Wrong username or password.")
 
 
 func test_login_banned_message() -> void:
 	server.set_route("/api/auth/login", 403, '{"banned":true,"reason":"Spam"}', JSON_H)
 	var r: LoginResult = await session.login("gab", "x", true)
 	assert_false(r.ok)
-	assert_eq(r.message, "Questo account è sospeso. Spam")
+	assert_eq(r.message, "This account has been banned. Spam")
 
 
 func test_login_banned_without_reason() -> void:
 	server.set_route("/api/auth/login", 403, '{"banned":true}', JSON_H)
 	var r: LoginResult = await session.login("gab", "x", true)
-	assert_eq(r.message, "Questo account è sospeso.")
+	assert_eq(r.message, "This account has been banned.")
 
 
 func test_login_network_message() -> void:
 	session.api.base_url = "http://127.0.0.1:1"
 	var r: LoginResult = await session.login("gab", "x", true)
 	assert_false(r.ok)
-	assert_eq(r.message, "Non riesco a raggiungere Endstep. Controlla la connessione.")
+	assert_eq(r.message, "Can't reach Endstep. Check your connection and try again.")
 
 
 func test_login_other_error_message() -> void:
 	server.set_route("/api/auth/login", 500, "boom")
 	var r: LoginResult = await session.login("gab", "x", true)
-	assert_eq(r.message, "Accesso non riuscito. Riprova tra poco.")
+	assert_eq(r.message, "Login failed. Try again in a moment.")
 
 
 func test_login_success_saves_jar_when_remember() -> void:
@@ -194,19 +194,19 @@ func test_restore_false_when_network_down() -> void:
 func test_login_403_generic_is_not_ban() -> void:
 	server.set_route("/api/auth/login", 403, '{"message":"Forbidden"}', JSON_H)
 	var r: LoginResult = await session.login("gab", "x", true)
-	assert_eq(r.message, "Accesso non riuscito. Riprova tra poco.")
+	assert_eq(r.message, "Login failed. Try again in a moment.")
 
 
 func test_login_banned_false_is_not_ban() -> void:
 	server.set_route("/api/auth/login", 403, '{"banned":false,"reason":"x"}', JSON_H)
 	var r: LoginResult = await session.login("gab", "x", true)
-	assert_eq(r.message, "Accesso non riuscito. Riprova tra poco.")
+	assert_eq(r.message, "Login failed. Try again in a moment.")
 
 
 func test_login_ban_notice_nested() -> void:
 	server.set_route("/api/auth/login", 403, '{"error":{"redirect":"/auth/ban-notice?x=1"}}', JSON_H)
 	var r: LoginResult = await session.login("gab", "x", true)
-	assert_eq(r.message, "Questo account è sospeso.")
+	assert_eq(r.message, "This account has been banned.")
 
 
 func _two_cookie_jar() -> CookieJar:

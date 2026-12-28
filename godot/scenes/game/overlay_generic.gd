@@ -52,7 +52,7 @@ func setup(p: PendingAction, _st: GameState) -> bool:
 	if p.type == "PRIORITY":
 		var playable: Array = []
 		for c in _cards:
-			playable.append(["Gioca %s" % c["name"], c["id"]])
+			playable.append([tr("Play %s") % c["name"], c["id"]])
 		if not playable.is_empty():
 			add_child(_flow_of(playable, "play"))
 	elif not _cards.is_empty() and not BOARD_TYPES.has(p.type):
@@ -109,7 +109,7 @@ func _choices() -> int:
 ## Rinuncia secondaria: DECLINE per i tipi noti, NO per gli sconosciuti.
 func _escape() -> Dictionary:
 	var act := GameActions.decline() if KNOWN_TYPES.has(_p.type) else GameActions.no()
-	return {"label": "Rinuncia" if act["type"] == "DECLINE" else "No",
+	return {"label": tr("Decline") if act["type"] == "DECLINE" else tr("No"),
 		"action": func() -> void: _send(act)}
 
 
@@ -152,33 +152,33 @@ func selection() -> Array:
 
 
 func title() -> String:
-	return "Decisione"
+	return tr("Decision")
 
 
 func subtitle() -> String:
 	var t := DecisionOverlays.with_source(_p.message, _p)
-	return t if t != "" else "Il server chiede una decisione."
+	return t if t != "" else tr("The game asks for a decision.")
 
 
 func info() -> String:
 	if _confirmable():
-		return "%d selezionat%s" % [_sel.size(), "a" if _sel.size() == 1 else "e"]
+		return tr("%d selected") % _sel.size()
 	if _p.type != "PRIORITY" and _strings.is_empty():
-		return "Decisione non ancora gestita in questo client (%s)." % (_p.type if _p.type != "" else "senza tipo")
+		return tr("This client can't handle this decision yet (%s).") % (_p.type if _p.type != "" else tr("no type"))
 	return ""
 
 
 func buttons() -> Array:
 	match _p.type:
 		"DECLARE_ATTACKERS":
-			return [{"label": "Nessun attacco", "primary": true,
+			return [{"label": tr("No attack"), "primary": true,
 				"action": func() -> void: _send(GameActions.declare_attackers([]))}]
 		"DECLARE_BLOCKERS":
-			return [{"label": "Nessun blocco", "primary": true,
+			return [{"label": tr("No blocks"), "primary": true,
 				"action": func() -> void: _send(GameActions.declare_blockers({}))}]
 		"PAY_MANA":
-			return [{"label": "Rinuncia", "action": func() -> void: _send(GameActions.decline())},
-				{"label": "Paga in automatico", "primary": true,
+			return [{"label": tr("Don't Pay"), "action": func() -> void: _send(GameActions.decline())},
+				{"label": tr("Auto Pay"), "primary": true,
 					"action": func() -> void: _send(GameActions.auto_pay())}]
 	if not _confirmable():
 		if _p.type != "PRIORITY" and not _strings.is_empty():
@@ -186,10 +186,10 @@ func buttons() -> Array:
 		if _p.type != "PRIORITY" and not KNOWN_TYPES.has(_p.type):
 			# Come il sito per le richieste sconosciute: Accept (YES) e Decline (NO). Un solo
 			# DECLINE poteva essere respinto e lasciare la partita ferma.
-			return [{"label": "Rifiuta", "action": func() -> void: _send(GameActions.no())},
-				{"label": "Accetta", "primary": true, "action": func() -> void: _send(GameActions.yes())}]
+			return [{"label": tr("Decline"), "action": func() -> void: _send(GameActions.no())},
+				{"label": tr("Accept"), "primary": true, "action": func() -> void: _send(GameActions.yes())}]
 		var act := GameActions.pass_priority() if _p.type == "PRIORITY" else GameActions.decline()
-		return [{"label": "OK", "primary": true, "action": func() -> void: _send(act)}]
+		return [{"label": tr("OK"), "primary": true, "action": func() -> void: _send(act)}]
 	var out: Array = []
 	var reachable := _choices() >= _p.min_count and _p.min_count <= _max()
 	if _p.min_count == 0 or _p.raw.get("mandatory") == false or not reachable:
@@ -201,6 +201,6 @@ func buttons() -> Array:
 	else:
 		act = GameActions.ordered_cards(_p.type, ids)
 	var n := ids.size()
-	out.append({"label": "CONFERMA", "primary": true, "disabled": n < _p.min_count or n > _max(),
+	out.append({"label": tr("CONFIRM"), "primary": true, "disabled": n < _p.min_count or n > _max(),
 		"action": func() -> void: _send(act)})
 	return out

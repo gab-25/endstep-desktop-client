@@ -42,10 +42,11 @@ const AUTO_KEYS := {
 	"pass_until_my_turn": "my_turn", "pass_until_before_my_turn": "before_my_turn",
 	"pass_until_action": "action",
 }
+## Testi del passaggio automatico (si traducono con tr() quando si usano).
 const AUTO_LABELS := {
-	"combat": "fino al combattimento", "end_turn": "fino alla fine del turno",
-	"my_turn": "fino al tuo prossimo turno", "before_my_turn": "fino alla fine del turno avversario",
-	"action": "fino a una mossa dell'avversario",
+	"combat": "until combat", "end_turn": "until end of turn",
+	"my_turn": "until your next turn", "before_my_turn": "until the end of your opponent's turn",
+	"action": "until an opponent acts",
 }
 const RED := Color("#ff6a5a")
 const BLUE := Color("#5fb4ff")
@@ -303,7 +304,7 @@ func _on_rejected(msg: String) -> void:
 	_sent = false
 	# Passaggio automatico respinto perché il socket di partita ha perso il diritto di agire: non è
 	# una scelta dell'utente. Gli automatismi restano, nessun messaggio; la richiesta torna attiva.
-	if _last_auto and msg == MatchService.MSG_RETRY_ON_MAIN:
+	if _last_auto and msg == tr(MatchService.MSG_RETRY_ON_MAIN):
 		_last_auto = false
 		_note = ""
 		if _family == "board":
@@ -339,7 +340,7 @@ func _send(action: Dictionary) -> bool:
 		return false
 	var ok := feed.send_action(action)
 	if not ok:
-		_note = "Connessione in corso, riprova"
+		_note = tr("Connecting, try again")
 		if _family == "board":
 			_render()
 		elif _overlay_shown():
@@ -584,29 +585,29 @@ func _render() -> void:
 			for id in _option_ids():
 				hl[id] = "" if _sent else "playable"
 			var has_stack: bool = feed.state != null and not feed.state.stack.is_empty()
-			msg = "Rispondi alla pila" if has_stack else "Hai la priorità"
-			sub = "Clic su una carta evidenziata per giocarla, Spazio per passare."
+			msg = tr("Respond to the stack") if has_stack else tr("You have priority")
+			sub = tr("Click a highlighted card to play it, Space to pass.")
 			if _prompt.raw.get("canUndo") == true:
-				buttons.append({"label": "Annulla (Ctrl+Z)", "action": func() -> void: _send(GameActions.undo())})
+				buttons.append({"label": tr("Undo (Ctrl+Z)"), "action": func() -> void: _send(GameActions.undo())})
 			for o in _options():
 				var id := Card.to_int(o.get("id"), -1)
 				if table.view_for(id) == null and not _is_player_option(o):
 					var zone := Card.to_str(o.get("zone"))
-					buttons.append({"label": "Gioca %s%s" % [Card.to_str(o.get("name")),
+					buttons.append({"label": tr("Play %s%s") % [Card.to_str(o.get("name")),
 							" (%s)" % _zone_name(zone) if zone != "" else ""],
 						"action": func() -> void: _play(id)})
-			buttons.append({"label": "PASSA", "primary": true,
+			buttons.append({"label": tr("PASS"), "primary": true,
 				"action": func() -> void: _send(GameActions.pass_priority())})
 		"PAY_MANA":
 			for id in _option_ids():
 				hl[id] = "playable"
-			msg = _prompt.message if _prompt.message != "" else "Paga il costo"
-			sub = "Clic sulle terre evidenziate, oppure paga in automatico."
+			msg = _prompt.message if _prompt.message != "" else tr("Pay mana")
+			sub = tr("Pay mana — tap lands or use Auto Pay.")
 			if _prompt.raw.get("cancellable") != false:
-				buttons.append({"label": "Rifiuta" if _prompt.raw.get("cancelIsDecline") == true else "Annulla",
+				buttons.append({"label": tr("Don't Pay") if _prompt.raw.get("cancelIsDecline") == true else tr("Cancel"),
 					"action": _cancel_payment})
 			# Come il sito (`autoPayRefused`): con canAutoPay false il pagamento automatico non c'è.
-			buttons.append({"label": "Paga in automatico", "primary": true,
+			buttons.append({"label": tr("Auto Pay"), "primary": true,
 				"disabled": _prompt.raw.get("canAutoPay") == false,
 				"action": func() -> void: _send(GameActions.auto_pay())})
 		"DECLARE_ATTACKERS":
@@ -624,20 +625,19 @@ func _render() -> void:
 				elif dseat >= 0:
 					players[dseat] = "selected" if on else "target"
 			if _confirm_empty:
-				msg = "Non attacchi con nessuna creatura?"
-				buttons.append({"label": "Indietro", "action": _back_from_confirm})
-				buttons.append({"label": "Conferma", "primary": true,
+				msg = tr("Attack with none?")
+				buttons.append({"label": tr("Back"), "action": _back_from_confirm})
+				buttons.append({"label": tr("Confirm"), "primary": true,
 					"action": func() -> void: _send(GameActions.declare_attackers([]))})
 			else:
-				msg = "Scegli gli attaccanti · %d selezionat%s" % [_attackers.size(),
-					"o" if _attackers.size() == 1 else "i"]
-				sub = "Clic su una creatura per farla attaccare. A: tutte."
+				msg = tr("Declare attackers · %d selected") % _attackers.size()
+				sub = tr("Click your creatures to attack. Press A for alpha strike.")
 				if not defs.is_empty():
 					var cur := Card.to_str(_defender_option(_defender_idx).get("description")).trim_suffix(" (Player)")
-					msg += " · contro %s" % cur
-					sub = "Clic su un avversario (ritratto) o un planeswalker per scegliere chi attaccare, poi sulle creature. A: tutte."
-				buttons.append({"label": "Nessun attacco", "action": _no_attack})
-				buttons.append({"label": "ATTACCA", "primary": true, "disabled": _attackers.is_empty(),
+					msg += tr(" · vs %s") % cur
+					sub = tr("Click an opponent (portrait) or a planeswalker to choose what to attack, then your creatures. Press A for alpha strike.")
+				buttons.append({"label": tr("No attack"), "action": _no_attack})
+				buttons.append({"label": tr("ATTACK"), "primary": true, "disabled": _attackers.is_empty(),
 					"action": _confirm_attack})
 		"DECLARE_BLOCKERS":
 			var n := 0
@@ -652,12 +652,12 @@ func _render() -> void:
 				n += 1
 				for a in _blocks[b]:
 					arrows.append({"from": b, "to_id": a, "to_seat": -1, "color": BLUE})
-			msg = "Dichiara i bloccanti" + (" · %d blocc%s" % [n, "a" if n == 1 else "ano"] if n > 0 else "")
-			sub = "Trascina una tua creatura su un attaccante. Clic destro per annullare."
+			msg = tr("Declare blockers") + (tr(" · %d blocking") % n if n > 0 else "")
+			sub = tr("Drag one of your creatures onto an attacker. Right-click to cancel.")
 			if _prompt.raw.get("maxAssignments") != null:
-				sub += " Ogni bloccante può fermare fino a %d attaccanti." % Card.to_int(_prompt.raw["maxAssignments"], 1)
-			buttons.append({"label": "Nessun blocco", "action": _no_block})
-			buttons.append({"label": "CONFERMA", "primary": true, "action": _confirm_blocks})
+				sub += tr(" Each blocker can block up to %d attackers.") % Card.to_int(_prompt.raw["maxAssignments"], 1)
+			buttons.append({"label": tr("No blocks"), "action": _no_block})
+			buttons.append({"label": tr("CONFIRM"), "primary": true, "action": _confirm_blocks})
 		"CHOOSE_TARGETS":
 			for o in _options():
 				if _is_player_option(o):
@@ -666,17 +666,16 @@ func _render() -> void:
 				else:
 					var id := Card.to_int(o.get("id"), -1)
 					hl[id] = "selected" if _targets.has(id) else "target"
-			msg = _prompt.message if _prompt.message != "" else "Scegli i bersagli"
+			msg = _prompt.message if _prompt.message != "" else tr("Choose targets")
 			var mx := _max_targets()
 			var mn := _prompt.min_count
 			var src := Card.to_str(_prompt.raw.get("sourceCardName"))
-			var range_text := ("scegli %d" % mn) if mn == mx else ("da %d a %d" % [mn, mx])
-			sub = (src + " · " if src != "" else "") + range_text + " · %d selezionat%s" % [_targets.size(),
-				"o" if _targets.size() == 1 else "i"]
+			var range_text := (tr("choose %d") % mn) if mn == mx else (tr("%d to %d") % [mn, mx])
+			sub = (src + " · " if src != "" else "") + range_text + tr(" · %d selected") % _targets.size()
 			if mn == 0:
-				buttons.append({"label": "Rinuncia", "action": func() -> void: _send(GameActions.no())})
+				buttons.append({"label": tr("Decline"), "action": func() -> void: _send(GameActions.no())})
 			var n := _targets.size()
-			buttons.append({"label": "CONFERMA", "primary": true, "disabled": n < maxi(mn, 1) or n > mx,
+			buttons.append({"label": tr("CONFIRM"), "primary": true, "disabled": n < maxi(mn, 1) or n > mx,
 				"action": func() -> void: _send(GameActions.choose_targets(_targets))})
 	table.set_decision_highlights(hl)
 	table.set_player_highlights(players)
@@ -693,17 +692,17 @@ func _render() -> void:
 static func _zone_name(zone: String) -> String:
 	match zone:
 		"Hand":
-			return "mano"
+			return TranslationServer.translate("hand")
 		"Graveyard":
-			return "cimitero"
+			return TranslationServer.translate("graveyard")
 		"Exile":
-			return "esilio"
+			return TranslationServer.translate("exile")
 		"Library":
-			return "grimorio"
+			return TranslationServer.translate("library")
 		"Command":
-			return "comando"
+			return TranslationServer.translate("command zone")
 		"Battlefield":
-			return "campo"
+			return TranslationServer.translate("battlefield")
 	return zone
 
 
@@ -1068,16 +1067,16 @@ func _show_auto_status() -> void:
 		return
 	var what := ""
 	if auto_pass_until != "":
-		what = AUTO_LABELS.get(auto_pass_until, auto_pass_until)
+		what = tr(AUTO_LABELS.get(auto_pass_until, auto_pass_until))
 	elif yield_turn:
-		what = "per il resto del turno"
+		what = tr("for the rest of the turn")
 	elif yield_stack or yield_always:
-		what = "finché la pila è dell'avversario"
+		what = tr("while the top of the stack is an opponent's")
 	if what == "":
 		return
-	_bar.show_message("Passaggio automatico", what)
+	_bar.show_message(tr("Auto-passing"), what)
 	_bar.set_enabled(true)
-	_bar.set_buttons([{"label": "Interrompi", "primary": true, "action": _stop_auto}])
+	_bar.set_buttons([{"label": tr("Stop"), "primary": true, "action": _stop_auto}])
 
 
 func _stop_auto() -> void:
@@ -1087,7 +1086,7 @@ func _stop_auto() -> void:
 	yield_always = false
 	if _bar != null:
 		_bar.set_buttons([])
-		_bar.show_message("Passaggio automatico interrotto", "")
+		_bar.show_message(tr("Auto-pass stopped"), "")
 
 
 func _top_of_stack_is_opponent(st: GameState) -> bool:

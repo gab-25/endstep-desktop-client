@@ -6,8 +6,8 @@ extends RefCounted
 ## CELL_MISDIRECTED si chiede un bearer per l'altra cell (`POST /api/cells/token`) e si riprova.
 ## Default: `Session.api` e `Session.socket`; nei test si passano api e socket finti.
 
-const LOBBY_NAME := "Partita di prova"
-const TEST_DECK_NAME := "Prova contro bot"
+const LOBBY_NAME := "Practice game"
+const TEST_DECK_NAME := "Practice vs bot"
 
 ## Testo dell'ultimo errore di `start` o `playable_decks` (vuoto se tutto è andato bene).
 static var last_error := ""
@@ -27,13 +27,13 @@ static func start(deck_id: String, api: ApiClient = null, sock: Object = null) -
 		sock = _session_get("socket")
 	if api == null or sock == null or str(sock.get("cell_origin")) in ["", "<null>"] \
 			or str(sock.get("cell_bearer")) in ["", "<null>"]:
-		last_error = "Connessione a Endstep non pronta: riprova tra poco."
+		last_error = TranslationServer.translate("Not connected to Endstep yet: try again in a moment.")
 		return ""
 	var creds := {}
 	var r := await _cell(api, sock, creds, HTTPClient.METHOD_POST, "/lobbies", {"name": LOBBY_NAME,
 		"config": {"podSize": 2, "formatId": "casual", "format": "constructed"}, "isPrivate": true})
 	if not r.ok or not (r.data is Dictionary) or str(r.data.get("id", "")) == "":
-		last_error = _describe("Tavolo non creato", r)
+		last_error = _describe(TranslationServer.translate("Couldn't create the table"), r)
 		return ""
 	var lobby := str(r.data["id"])
 	var base := "/lobbies/" + lobby.uri_encode()
@@ -52,7 +52,7 @@ static func start(deck_id: String, api: ApiClient = null, sock: Object = null) -
 	if old != "":
 		resumed = true
 		return old
-	last_error = _describe("Partita non avviata", r)
+	last_error = _describe(TranslationServer.translate("Couldn't start the game"), r)
 	return ""
 
 
@@ -63,11 +63,11 @@ static func playable_decks(api: ApiClient = null, guest: bool = false) -> Array:
 	if api == null:
 		api = _session_get("api")
 	if api == null:
-		last_error = "Connessione a Endstep non pronta."
+		last_error = TranslationServer.translate("Not connected to Endstep yet.")
 		return []
 	var r := await api.request(HTTPClient.METHOD_GET, "/api/decks")
 	if not r.ok:
-		last_error = _describe("Deck non letti", r)
+		last_error = _describe(TranslationServer.translate("Couldn't load your decks"), r)
 		return []
 	var out := parse_decks(r.data)
 	if not out.is_empty() or not guest:
@@ -75,7 +75,7 @@ static func playable_decks(api: ApiClient = null, guest: bool = false) -> Array:
 	r = await api.request(HTTPClient.METHOD_POST, "/api/decks", {"name": TEST_DECK_NAME,
 		"format": "constructed", "cards": [{"name": "Forest", "quantity": 60}], "sideboard": []})
 	if not r.ok or not (r.data is Dictionary) or str(r.data.get("id", "")) == "":
-		last_error = _describe("Deck di prova non creato", r)
+		last_error = _describe(TranslationServer.translate("Couldn't create the practice deck"), r)
 		return []
 	return [{"id": str(r.data["id"]), "name": TEST_DECK_NAME, "format": "constructed"}]
 
@@ -134,8 +134,8 @@ static func _cell(api: ApiClient, sock: Object, creds: Dictionary, method: int, 
 
 static func _describe(what: String, r: ApiResult) -> String:
 	if r.error == "network":
-		return what + ": Endstep non raggiungibile."
+		return what + TranslationServer.translate(": can't reach Endstep.")
 	var code := ""
 	if r.data is Dictionary:
 		code = str(r.data.get("message", r.data.get("code", "")))
-	return "%s (errore %d%s)." % [what, r.status, (": " + code) if code != "" else ""]
+	return TranslationServer.translate("%s (error %d%s).") % [what, r.status, (": " + code) if code != "" else ""]

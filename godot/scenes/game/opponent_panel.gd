@@ -112,7 +112,7 @@ func _init() -> void:
 	_name.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	name_row.add_child(_name)
 	_turn_tag = _label(10, Color("#1a1006"))
-	_turn_tag.text = "di turno"
+	_turn_tag.text = tr("Their turn")
 	var tag_sb := StyleBoxFlat.new()
 	tag_sb.bg_color = GOLD
 	tag_sb.set_corner_radius_all(8)
@@ -146,7 +146,7 @@ func _init() -> void:
 	col.add_child(info)
 	_hand = _label(11, DIM)
 	info.add_child(_hand)
-	for z in [["library", "Grimorio"], ["graveyard", "Cimitero"], ["exile", "Esilio"]]:
+	for z in [["library", tr("Library")], ["graveyard", tr("Graveyard")], ["exile", tr("Exile")]]:
 		var b := Button.new()
 		b.focus_mode = Control.FOCUS_NONE
 		b.set_meta("label", z[1])
@@ -171,10 +171,10 @@ func _init() -> void:
 	_cmd_damage_row.add_theme_constant_override("separation", 4)
 	_cmd_damage_row.visible = false
 	col.add_child(_cmd_damage_row)
-	_cmd_damage_row.add_child(_label(11, DIM, "Danno da comandante a te:"))
+	_cmd_damage_row.add_child(_label(11, DIM, tr("Commander damage to you:")))
 	_cmd_damage = _label(12, GOLD_LIGHT, "0")
 	_cmd_damage_row.add_child(_cmd_damage)
-	_lethal = _label(10, RED, "Letale")
+	_lethal = _label(10, RED, tr("Lethal"))
 	_lethal.visible = false
 	_cmd_damage_row.add_child(_lethal)
 
@@ -215,7 +215,7 @@ func set_player(p: PlayerState, cmd_damage: int, lethal_at: int = 21) -> void:
 	_name.text = p.name
 	_initial.text = p.name.substr(0, 1).to_upper()
 	_life.text = str(p.life)
-	_hand.text = "Mano %d ·" % p.hand_size
+	_hand.text = tr("Hand %d ·") % p.hand_size
 	for z in _zones:
 		var n := 0
 		match z:

@@ -69,7 +69,7 @@ func _state(bf0: Array, bf1: Array, hand1: Array = [], pending: Variant = null) 
 	return {
 		"gameId": "g", "phase": "MAIN1", "step": "MAIN1", "turnNumber": 3, "sequenceNumber": 1,
 		"players": [
-			{"id": "0", "name": "Avversario", "life": 20, "librarySize": 40, "handSize": 2,
+			{"id": "0", "name": "Opponent", "life": 20, "librarySize": 40, "handSize": 2,
 				"hand": [{"id": 900, "name": "Hidden card", "faceDown": true},
 					{"id": 901, "name": "Hidden card", "faceDown": true}],
 				"battlefield": bf0, "graveyard": [], "exile": []},
@@ -160,7 +160,7 @@ func test_stack_shows_items() -> void:
 	assert_eq(items[0]["name"], "Snuff Out", "in cima ciò che risolve per primo")
 	assert_eq(items[1]["name"], "Nyxborn Hydra")
 	assert_eq(items[0]["controller"], "Player A")
-	assert_eq(items[1]["controller"], "tu")
+	assert_eq(items[1]["controller"], "you")
 	assert_eq(table.stack_panel().row_count(), 2)
 
 

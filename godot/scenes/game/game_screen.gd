@@ -101,7 +101,7 @@ func _build_layer() -> void:
 	sb.content_margin_bottom = 8
 	_banner.add_theme_stylebox_override("panel", sb)
 	_banner_label = Label.new()
-	_banner_label.text = "Riconnessione…"
+	_banner_label.text = tr("Reconnecting…")
 	_banner_label.add_theme_color_override("font_color", Color("#ffd88a"))
 	_banner_label.add_theme_font_size_override("font_size", 18)
 	_banner.add_child(_banner_label)
@@ -124,7 +124,7 @@ func _build_layer() -> void:
 		_chat.set_local_user_id(str(session.user.get("id", "")))
 
 	_leave = Button.new()
-	_leave.text = "✕ Esci dalla visione"
+	_leave.text = tr("✕ Stop spectating")
 	_leave.visible = false
 	_leave.set_anchors_preset(Control.PRESET_TOP_RIGHT)
 	_leave.offset_left = -190
@@ -352,7 +352,7 @@ func _on_game_over(info: Dictionary) -> void:
 	_show_over(info, feed.end_reason if feed != null else "")
 
 
-## `info` null: fine per errore, senza game_over (esito neutro "Partita interrotta").
+## `info` null: fine per errore, senza game_over (esito neutro "Game aborted").
 func _show_over(info: Variant, reason: String) -> void:
 	_over_shown = true
 	_refresh_menu()
@@ -360,7 +360,7 @@ func _show_over(info: Variant, reason: String) -> void:
 	var players: Array = feed.state.players if feed != null and feed.state != null else []
 	if _conceded_match:
 		_over.show_result("lose", GameOverPanel.format_score(info if info is Dictionary else {}, seat, players.size()),
-				"Hai abbandonato il match")
+				tr("You conceded the match"))
 	elif info == null:
 		_over.show_result("aborted", "", reason)
 	else:
@@ -375,7 +375,7 @@ func _concede(method: String) -> void:
 		return
 	var ok: bool = feed.call(method)
 	if not ok:
-		_menu.show_notice("Connessione in corso, riprova")
+		_menu.show_notice(tr("Connecting, try again"))
 		return
 	_menu.show_notice("")
 	_menu.set_game_enabled(false)
@@ -425,7 +425,7 @@ func _on_envelope(msg: Dictionary) -> void:
 	elif type == "CHAT_MUTE":
 		var m: Variant = p.get("mute")
 		if m is Dictionary and not m.is_empty() and Card.to_int(m.get("remainingMs"), 1) > 0:
-			_chat.show_notice("Chat silenziata")
+			_chat.show_notice(tr("Muted for this match"))
 		else:
 			_chat.show_notice("")
 
@@ -434,16 +434,16 @@ func _on_envelope(msg: Dictionary) -> void:
 static func refusal_text(reason: String) -> String:
 	match reason:
 		"quick_replies_only":
-			return "Puoi usare solo le risposte rapide."
+			return TranslationServer.translate("You can only send quick replies.")
 		"quick_reply_too_soon":
-			return "Risposta rapida troppo ravvicinata: attendi un momento."
+			return TranslationServer.translate("Quick reply sent too soon. Wait a moment.")
 		"quick_reply_repeat":
-			return "Risposta rapida già inviata."
+			return TranslationServer.translate("Quick reply already sent.")
 		"spectator_muted":
-			return "Gli spettatori non possono scrivere in questa partita."
+			return TranslationServer.translate("Spectators can't chat in this game.")
 		"unknown_quick_reply":
-			return "Risposta rapida sconosciuta."
-	return "Messaggio rifiutato"
+			return TranslationServer.translate("Unknown quick reply.")
+	return TranslationServer.translate("Message not sent.")
 
 
 func _send_chat(text: String) -> void:
@@ -452,7 +452,7 @@ func _send_chat(text: String) -> void:
 	var ok: bool = chat_socket.send("CHAT", {"message": text, "matchId": match_id,
 			"clientMessageId": _uuid()})
 	if not ok:
-		_chat.show_notice("Chat non raggiungibile.")
+		_chat.show_notice(tr("Chat unavailable."))
 
 
 static func _uuid() -> String:

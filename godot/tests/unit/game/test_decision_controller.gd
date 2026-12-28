@@ -228,7 +228,7 @@ func test_priority_multi_ability_menu() -> void:
 
 func test_pass_with_space() -> void:
 	feed.push(_priority_state())
-	var pass_btn := _bar().button("PASSA")
+	var pass_btn := _bar().button("PASS")
 	assert_not_null(pass_btn)
 	assert_true(ctl.handle_key(_key(KEY_SPACE)))
 	assert_eq(feed.sent, [GameActions.pass_priority()])
@@ -264,22 +264,22 @@ func test_attackers_toggle_and_confirm() -> void:
 	assert_eq(table.view_for(91).highlight, "playable")
 	assert_eq(ctl.arrows().size(), 1, "una freccia verso il difensore")
 	assert_string_contains(_bar().message_text(), "1")
-	_bar().button("ATTACCA").pressed.emit()
+	_bar().button("ATTACK").pressed.emit()
 	assert_eq(feed.sent, [GameActions.declare_attackers([98])])
 
 
 func test_no_attack_sends_empty_list() -> void:
 	feed.push(_attackers_state())
-	_bar().button("Nessun attacco").pressed.emit()
+	_bar().button("No attack").pressed.emit()
 	assert_eq(feed.sent, [GameActions.declare_attackers([])])
 
 
 func test_confirm_empty_attack_asks_first() -> void:
 	settings.over["gameplay.confirm_empty_attack"] = true
 	feed.push(_attackers_state())
-	_bar().button("Nessun attacco").pressed.emit()
+	_bar().button("No attack").pressed.emit()
 	assert_eq(feed.sent, [], "chiede conferma")
-	_bar().button("Conferma").pressed.emit()
+	_bar().button("Confirm").pressed.emit()
 	assert_eq(feed.sent, [GameActions.declare_attackers([])])
 
 
@@ -313,7 +313,7 @@ func test_blockers_map() -> void:
 	_click(12)
 	_click(20)
 	assert_eq(ctl.block_map(), {10: [21]})
-	_bar().button("CONFERMA").pressed.emit()
+	_bar().button("CONFIRM").pressed.emit()
 	assert_eq(feed.sent, [GameActions.declare_blockers({10: 21})])
 	assert_false(feed.sent[0].has("blockerAssignments"), "senza maxAssignments niente assegnazioni")
 
@@ -346,7 +346,7 @@ func test_blockers_multi_assignment_respects_max() -> void:
 	_click(21)
 	assert_eq(ctl.block_map()[11], [21], "con massimo 1 il nuovo sostituisce")
 	feed.push(_blockers_state(2, 52))
-	_bar().button("CONFERMA").pressed.emit()
+	_bar().button("CONFIRM").pressed.emit()
 	assert_eq(feed.sent, [GameActions.declare_blockers({}, {})],
 		"con maxAssignments si invia blockerAssignments anche vuoto")
 
@@ -369,9 +369,9 @@ func test_targets_min_max() -> void:
 	feed.push(_targets_state(1, 2))
 	assert_eq(table.view_for(26).highlight, "target")
 	assert_eq(table.view_for(102).highlight, "", "non bersagliabile")
-	var ok := _bar().button("CONFERMA")
+	var ok := _bar().button("CONFIRM")
 	assert_true(ok.disabled, "sotto il minimo")
-	assert_null(_bar().button("Rinuncia"), "obbligatoria: niente rinuncia")
+	assert_null(_bar().button("Decline"), "obbligatoria: niente rinuncia")
 	_click(26)
 	assert_false(ok.disabled)
 	_click(27)
@@ -387,7 +387,7 @@ func test_targets_optional_decline() -> void:
 	_click(26)
 	_click(27) # massimo 1: sostituisce
 	assert_eq(ctl.target_selection(), [27])
-	_bar().button("Rinuncia").pressed.emit()
+	_bar().button("Decline").pressed.emit()
 	assert_eq(feed.sent, [GameActions.no()], "come il sito: NO")
 
 
@@ -416,12 +416,12 @@ func test_family_routing() -> void:
 func test_bar_prompt_single_send_and_reject() -> void:
 	feed.push(_state([], [], [], {"type": "YES_NO", "message": "Play or draw?",
 		"stringOptions": ["Play first", "Draw first"], "promptVersion": 9}))
-	var b := _bar().button("Gioca per primo")
+	var b := _bar().button("Play first")
 	assert_not_null(b)
 	b.pressed.emit()
 	assert_eq(feed.sent, [{"type": "YES", "stringValue": "Play first"}])
 	assert_true(b.disabled)
-	_bar().button("Pesca per primo").pressed.emit()
+	_bar().button("Draw first").pressed.emit()
 	assert_eq(feed.sent.size(), 1, "un solo invio")
 	feed.reject("Non consentito")
 	assert_false(b.disabled)
@@ -431,7 +431,7 @@ func test_bar_prompt_single_send_and_reject() -> void:
 func test_rejected_reenables() -> void:
 	feed.push(_attackers_state())
 	_click(98)
-	var attack := _bar().button("ATTACCA")
+	var attack := _bar().button("ATTACK")
 	attack.pressed.emit()
 	assert_eq(feed.sent.size(), 1)
 	assert_true(attack.disabled)
@@ -447,7 +447,7 @@ func test_rejected_reenables() -> void:
 func test_pay_mana_auto() -> void:
 	feed.push(_pay_state())
 	assert_eq(table.view_for(1).highlight, "playable")
-	_bar().button("Paga in automatico").pressed.emit()
+	_bar().button("Auto Pay").pressed.emit()
 	assert_eq(feed.sent, [GameActions.auto_pay()])
 
 
@@ -457,8 +457,8 @@ func test_pay_mana_tap_and_cancel() -> void:
 	_click(1)
 	assert_eq(feed.sent, [GameActions.tap_mana(1)])
 	feed.push(_pay_state(true, 62))
-	assert_null(_bar().button("Annulla"))
-	_bar().button("Rifiuta").pressed.emit()
+	assert_null(_bar().button("Cancel"))
+	_bar().button("Don't Pay").pressed.emit()
 	assert_eq(feed.sent[1], GameActions.cancel(), "cancelIsDecline: CANCEL come il sito, cambia solo l'etichetta")
 
 
@@ -466,9 +466,9 @@ func test_pay_mana_auto_disabled_without_can_auto_pay() -> void:
 	var d := _pay_state()
 	d["pendingAction"]["canAutoPay"] = false
 	feed.push(d)
-	assert_true(_bar().button("Paga in automatico").disabled)
+	assert_true(_bar().button("Auto Pay").disabled)
 	feed.push(_pay_state(false, 70))
-	assert_false(_bar().button("Paga in automatico").disabled)
+	assert_false(_bar().button("Auto Pay").disabled)
 
 
 func test_auto_pass_until_end_turn() -> void:
@@ -610,8 +610,8 @@ func test_send_failure_shows_note() -> void:
 	feed.can_act = false # riconnessione in corso
 	ctl.handle_key(_key(KEY_SPACE))
 	assert_eq(feed.sent, [])
-	assert_eq(_bar().note_text(), "Connessione in corso, riprova")
-	assert_false(_bar().button("PASSA").disabled, "si può riprovare a mano")
+	assert_eq(_bar().note_text(), "Connecting, try again")
+	assert_false(_bar().button("PASS").disabled, "si può riprovare a mano")
 
 
 func test_rejection_clears_all_auto_modes() -> void:
@@ -716,7 +716,7 @@ func test_auto_pass_rejected_retry_on_main_keeps_auto_modes() -> void:
 	assert_eq(_bar().note_text(), "")
 	assert_eq(feed.sent.size(), 1, "nessun reinvio")
 	# Clic dell'utente respinto: messaggio e automatismi spenti.
-	_bar().button("PASSA").pressed.emit()
+	_bar().button("PASS").pressed.emit()
 	assert_eq(feed.sent.size(), 2)
 	feed.reject(MatchService.MSG_RETRY_ON_MAIN)
 	assert_eq(_bar().note_text(), MatchService.MSG_RETRY_ON_MAIN)

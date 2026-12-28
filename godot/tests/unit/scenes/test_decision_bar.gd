@@ -26,9 +26,8 @@ func test_yes_no_with_options_sends_original_value() -> void:
 		"stringOptions": ["Play first", "Draw first"], "promptVersion": 3}))
 	assert_true(ok)
 	assert_eq(bar.message_text(), "Play or draw?")
-	assert_not_null(bar.button("Gioca per primo"))
-	assert_null(bar.button("Play first"))
-	bar.button("Pesca per primo").pressed.emit()
+	assert_not_null(bar.button("Play first"), "le opzioni del server restano in inglese, come sul sito")
+	bar.button("Draw first").pressed.emit()
 	assert_eq(sent, [{"type": "YES", "stringValue": "Draw first"}])
 
 
@@ -36,7 +35,7 @@ func test_yes_no_plain() -> void:
 	bar.show_prompt(_p({"type": "YES_NO", "message": "Pay {2}?", "sourceCardName": "Mana Leak"}))
 	assert_eq(bar.sub_text(), "Mana Leak")
 	bar.button("No").pressed.emit()
-	bar.button("Sì").pressed.emit()
+	bar.button("Yes").pressed.emit()
 	assert_eq(sent, [{"type": "NO"}, {"type": "YES"}])
 
 
@@ -49,7 +48,7 @@ func test_number_bounds() -> void:
 	bar.step_number(1)
 	bar.step_number(1)
 	assert_eq(bar.number_value(), 2)
-	bar.button("CONFERMA").pressed.emit()
+	bar.button("CONFIRM").pressed.emit()
 	assert_eq(sent, [{"type": "CHOOSE_NUMBER", "numberValue": 2}])
 
 
@@ -62,8 +61,8 @@ func test_ability_sends_mode_index() -> void:
 
 func test_string_choices() -> void:
 	bar.show_prompt(_p({"type": "CHOOSE_TYPE", "message": "Choose a type", "stringOptions": ["Creature", "Land", "Elf"]}))
-	assert_not_null(bar.button("Creatura"))
-	bar.button("Creatura").pressed.emit()
+	assert_not_null(bar.button("Creature"))
+	bar.button("Creature").pressed.emit()
 	bar.show_prompt(_p({"type": "CHOOSE_COLOR", "message": "Color", "stringOptions": ["White", "Blue"]}))
 	bar.button("Blue").pressed.emit()
 	bar.show_prompt(_p({"type": "CHOOSE_MANA", "message": "Mana", "stringOptions": ["{G}"]}))
@@ -98,7 +97,7 @@ func test_card_name_autocomplete() -> void:
 	add_child_autofree(api)
 	bar.api = api
 	bar.show_prompt(_p({"type": "CHOOSE_CARD_NAME", "message": "Name a card"}))
-	assert_true(bar.button("CONFERMA").disabled)
+	assert_true(bar.button("CONFIRM").disabled)
 	# Digitazione veloce: una sola richiesta dopo il debounce.
 	bar.type_name("b")
 	bar.type_name("bo")
@@ -109,8 +108,8 @@ func test_card_name_autocomplete() -> void:
 	assert_eq(srv.requests.size(), 1)
 	assert_eq(srv.requests[0]["path"], "/api/cards/autocomplete?q=bol")
 	bar.pick_suggestion(1)
-	assert_false(bar.button("CONFERMA").disabled)
-	bar.button("CONFERMA").pressed.emit()
+	assert_false(bar.button("CONFIRM").disabled)
+	bar.button("CONFIRM").pressed.emit()
 	assert_eq(sent, [{"type": "CHOOSE_CARD_NAME", "stringValue": "Lightning Bolt"}])
 
 
@@ -122,21 +121,21 @@ func _mode_prompt(mn: int, mx: int, cancellable: bool) -> PendingAction:
 
 func test_mode_min_max() -> void:
 	bar.show_prompt(_mode_prompt(1, 2, false))
-	assert_true(bar.button("CONFERMA").disabled, "sotto il minimo")
+	assert_true(bar.button("CONFIRM").disabled, "sotto il minimo")
 	bar.button("Mode A").set_pressed(true)
-	assert_false(bar.button("CONFERMA").disabled)
+	assert_false(bar.button("CONFIRM").disabled)
 	bar.button("Mode C").set_pressed(true)
 	bar.button("Mode B").set_pressed(true) # oltre il massimo: ignorato
 	assert_eq(bar.selected_modes(), [0, 2])
 	assert_false(bar.button("Mode B").button_pressed)
-	assert_null(bar.button("Annulla"))
-	bar.button("CONFERMA").pressed.emit()
+	assert_null(bar.button("Cancel"))
+	bar.button("CONFIRM").pressed.emit()
 	assert_eq(sent, [{"type": "CHOOSE_MODE", "orderedCards": [0, 2]}])
 
 
 func test_mode_cancel() -> void:
 	bar.show_prompt(_mode_prompt(2, 2, true))
-	bar.button("Annulla").pressed.emit()
+	bar.button("Cancel").pressed.emit()
 	assert_eq(sent, [{"type": "CHOOSE_MODE", "orderedCards": [], "cancel": true}])
 
 
@@ -149,13 +148,13 @@ func test_mode_order_is_selection_order() -> void:
 	bar.show_prompt(_mode_prompt(2, 3, false))
 	bar.button("Mode C").set_pressed(true)
 	bar.button("Mode A").set_pressed(true)
-	bar.button("CONFERMA").pressed.emit()
+	bar.button("CONFIRM").pressed.emit()
 	assert_eq(sent, [{"type": "CHOOSE_MODE", "orderedCards": [2, 0]}])
 
 
 func test_mode_skip_when_min_zero() -> void:
 	bar.show_prompt(_mode_prompt(0, 2, false))
-	bar.button("Salta").pressed.emit()
+	bar.button("Skip").pressed.emit()
 	assert_eq(sent, [{"type": "CHOOSE_MODE", "orderedCards": []}])
 
 
@@ -169,7 +168,7 @@ func test_mode_allow_repeat() -> void:
 	b.pressed.emit()
 	b.pressed.emit() # oltre il massimo
 	assert_eq(bar.selected_modes(), [1, 1, 1])
-	bar.button("CONFERMA").pressed.emit()
+	bar.button("CONFIRM").pressed.emit()
 	assert_eq(sent, [{"type": "CHOOSE_MODE", "orderedCards": [1, 1, 1]}])
 
 
@@ -178,7 +177,7 @@ func test_ability_multi_when_max_above_one() -> void:
 		"modeOptions": [{"index": 3, "description": "X"}, {"index": 5, "description": "Y"}]}))
 	bar.button("Y").set_pressed(true)
 	bar.button("X").set_pressed(true)
-	bar.button("CONFERMA").pressed.emit()
+	bar.button("CONFIRM").pressed.emit()
 	assert_eq(sent, [{"type": "CHOOSE_ABILITY", "orderedCards": [5, 3]}])
 
 
@@ -190,7 +189,7 @@ func test_content_cleared_by_message_and_old_click_sends_nothing() -> void:
 	bar.show_prompt(_p({"type": "CHOOSE_TYPE", "message": "Type", "stringOptions": ["Elf"], "promptVersion": 1}))
 	var old: Button = bar.button("Elf")
 	bar.show_message("Priorità", "")
-	bar.set_buttons([{"label": "PASSA", "primary": true, "action": func() -> void: pass}])
+	bar.set_buttons([{"label": "PASS", "primary": true, "action": func() -> void: pass}])
 	assert_null(bar.button("Elf"))
 	old.pressed.emit()
 	assert_eq(sent, [])

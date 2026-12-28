@@ -13,7 +13,7 @@ const VIA_MAIN := ["CONCEDE", "CONCEDE_MATCH", "SIDEBOARD_SUBMIT", "SIDEBOARD_WI
 ## Codici di ACTION_ERROR del socket di partita che tolgono il diritto di agire da lì (sito: `Pe`).
 const ACTS_LOST := ["not_allowed", "act_expired", "not_here", "not_direct"]
 ## Testo di action_rejected per un ACTION_ERROR con retryOnMain (l'azione non è stata applicata).
-const MSG_RETRY_ON_MAIN := "La connessione alla partita è stata rinnovata: ripeti la scelta"
+const MSG_RETRY_ON_MAIN := "The game connection was renewed: make your choice again"
 const RESYNC_INTERVAL_MS := 5500
 ## RESYNC sul socket di partita: al massimo uno ogni 3 s; dopo 3 senza stato completo il sito
 ## chiude il socket (malformed) e resta sul principale.
@@ -171,7 +171,7 @@ func spectate(id: String) -> void:
 
 func _join_spectate() -> void:
 	if api == null:
-		_end_with_error("Visione non disponibile")
+		_end_with_error(tr("Spectating unavailable"))
 		return
 	_session += 1
 	var session := _session
@@ -186,14 +186,14 @@ func _join_spectate() -> void:
 		return
 	if r == null or not r.ok:
 		var gone := r != null and (r.status == 404 or r.status == 410)
-		_end_with_error("Partita non trovata o già finita" if gone
-				else "Non puoi guardare questa partita" if r != null and r.status == 403
-				else "Visione non riuscita")
+		_end_with_error(tr("Game not found or already over") if gone
+				else tr("You can't watch this game") if r != null and r.status == 403
+				else tr("Couldn't spectate this game"))
 		return
 	var st: Variant = r.data.get("state") if r.data is Dictionary else null
 	var gs: GameState = GameState.from_dict(st) if st is Dictionary else null
 	if gs == null:
-		_end_with_error("Visione non riuscita")
+		_end_with_error(tr("Couldn't spectate this game"))
 		return
 	# Dopo il POST la base è `stateSeq` (0 se manca), come il sito. Dal vivo (Task 18) sta accanto
 	# a `state` nella risposta; dentro lo stato solo come ripiego.
@@ -273,7 +273,7 @@ func send_action(action: Dictionary) -> bool:
 	if EXEMPT.has(t):
 		return _dispatch(action, false)
 	if prompt == null:
-		action_rejected.emit("Nessuna richiesta in corso")
+		action_rejected.emit(tr("No decision pending"))
 		return false
 	if not can_act:
 		return false # già inviata una risposta a questa richiesta, o riconnessione in corso
@@ -341,7 +341,7 @@ func _wait_for_main() -> void:
 		get_tree().create_timer(main_wait_timeout).timeout.connect(func() -> void:
 			if id == _main_wait_id and session == _session and _waiting_main and not _ended:
 				_waiting_main = false
-				_end_with_error("Socket principale non raggiungibile"))
+				_end_with_error(tr("Can't reach Endstep")))
 	if not _main.has_signal("ready_changed"):
 		_poll_main(session)
 
@@ -421,7 +421,7 @@ func _handle_main(type: String, payload: Dictionary, id: String, seq: int = -1) 
 				_on_action_error(payload)
 		"SPECTATE_ENDED":
 			if spectating and not _ended:
-				_end_with_error("La partita è terminata")
+				_end_with_error(tr("The game is over"))
 		"REPLAY_READY":
 			# Arriva solo a match finito (circa 5 s dopo GAME_OVER; in FFA dopo l'abbandono anche
 			# senza GAME_OVER). Se GAME_OVER è andato perso, chiude qui; l'esito lo decide l'ultimo
@@ -429,11 +429,11 @@ func _handle_main(type: String, payload: Dictionary, id: String, seq: int = -1) 
 			if not _ended and not spectating:
 				_finish_match({"matchId": match_id, "replayId": str(payload.get("replayId", ""))})
 			elif spectating and not _ended:
-				_end_with_error("La partita è terminata")
+				_end_with_error(tr("The game is over"))
 		"GAME_GONE":
 			# Il sito lo ricava dall'header `x-endstep-game-gone` di /me/live: partita non riprendibile.
 			if not _ended:
-				_end_with_error(str(payload.get("reason", "La partita è finita e non si può più riprendere")))
+				_end_with_error(str(payload.get("reason", tr("The game is over and can't be resumed"))))
 		"GAME_DELTA":
 			if spectating or _main_only:
 				_on_delta(payload, seq)
@@ -490,7 +490,7 @@ func _enter_main_only() -> void:
 	if is_inside_tree():
 		get_tree().create_timer(main_wait_timeout).timeout.connect(func() -> void:
 			if session == _session and _main_only and not _main_state_seen and not _ended:
-				_end_with_error("Nessuno stato dal socket principale"))
+				_end_with_error(tr("No game state from Endstep")))
 	# Il principale non ripete gli stati da solo: si chiede subito lo stato.
 	_last_resync = -1
 	_request_resync("main_only")
@@ -687,7 +687,7 @@ static func _prompt_differs(a: PendingAction, b: PendingAction) -> bool:
 
 
 func _on_action_error(payload: Dictionary) -> void:
-	var msg := str(payload.get("message", payload.get("error", "Azione respinta")))
+	var msg := str(payload.get("message", payload.get("error", tr("That action was not accepted. Please try again."))))
 	# Come il sito: questi codici tolgono `acts`, le azioni successive vanno sul principale; lo
 	# stato continua ad arrivare dal socket di partita (niente modalità solo principale). Il sito
 	# reinvia da solo sul principale l'azione respinta con `retryOnMain`; qui no (Global
@@ -695,7 +695,7 @@ func _on_action_error(payload: Dictionary) -> void:
 	if ACTS_LOST.has(str(payload.get("code", ""))):
 		acts = false
 	if payload.get("retryOnMain") == true and not payload.has("message"):
-		msg = MSG_RETRY_ON_MAIN
+		msg = tr(MSG_RETRY_ON_MAIN)
 	# Riattiva solo se l'ultima azione rispondeva alla richiesta corrente.
 	if prompt != null and local_seat >= 0 and _last_action_pv >= 0 and _last_action_pv == prompt.prompt_version:
 		can_act = true
@@ -740,7 +740,7 @@ func _on_game_closed(reason: String, sock: GameSocket) -> void:
 		return
 	_failed_reconnects += 1
 	if _failed_reconnects > MAX_RECONNECTS:
-		_end_with_error("Connessione alla partita persa")
+		_end_with_error(tr("Lost the connection to the game"))
 		return
 	can_act = false
 	_set_status("reconnecting")

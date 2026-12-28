@@ -43,8 +43,8 @@ func _init() -> void:
 		"chat":
 			screen.chat().set_open(true)
 			screen.apply_backlog({"chat": [
-				{"messageId": "a", "username": "Player A", "message": "Buona partita!", "userId": "0"},
-				{"messageId": "b", "username": "Player B", "message": "Anche a te, gl hf", "userId": "1"}]})
+				{"messageId": "a", "username": "Player A", "message": "Good luck, have fun", "userId": "0"},
+				{"messageId": "b", "username": "Player B", "message": "You too, gl hf", "userId": "1"}]})
 		"reconnect":
 			feed.connection_changed.emit("reconnecting")
 	for i in 10:

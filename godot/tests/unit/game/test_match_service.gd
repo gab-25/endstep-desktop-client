@@ -762,7 +762,7 @@ func test_main_attach_frames_apply_states_in_main_only() -> void:
 
 
 ## I3: chiusura 1001 (gameEnded) del socket di partita: non è una perdita di connessione. Niente
-## "Riconnessione…" né nuovo GAME_ATTACH; si passa al principale e la fine arriva da lì.
+## "Reconnecting…" né nuovo GAME_ATTACH; si passa al principale e la fine arriva da lì.
 func test_game_socket_close_1001_waits_for_game_over() -> void:
 	await _close_waits_for_game_over(1001)
 

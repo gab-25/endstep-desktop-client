@@ -1,7 +1,7 @@
 extends GutTest
 
-const HELP_TEXT := "Usi Discord? Imposta una password su endstep.cc e accedi qui."
-const SETTINGS_LINK := "Apri le impostazioni dell'account"
+const HELP_TEXT := "Use Discord? Set a password on endstep.cc and sign in here."
+const SETTINGS_LINK := "Open account settings"
 
 var _opened: Array = []
 
@@ -36,10 +36,10 @@ func test_discord_help_link() -> void:
 
 func test_other_links_use_injected_opener() -> void:
 	var s := _make()
-	for t in ["Password dimenticata?", "Crea un account"]:
+	for t in ["Forgot your password?", "Create account"]:
 		var l := _find_text(s, t, "LinkButton") as LinkButton
 		assert_not_null(l, t)
 		l.pressed.emit()
 	assert_eq(_opened, ["https://endstep.cc", "https://endstep.cc"])
-	assert_not_null(_find_text(s, "oppure", "Label"))
-	assert_not_null(_find_text(s, "Gioca come ospite", "Button"))
+	assert_not_null(_find_text(s, "or", "Label"))
+	assert_not_null(_find_text(s, "Play as a guest", "Button"))

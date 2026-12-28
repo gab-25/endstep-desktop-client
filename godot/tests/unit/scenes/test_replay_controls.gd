@@ -88,7 +88,7 @@ func test_controls_drive_feed() -> void:
 	assert_false(ctl.handle_key(ev))
 	# titolo e punto di vista dall'header
 	assert_eq(ctl.title_text(), "Replay · Player A vs Player B · Pauper")
-	assert_eq(ctl.pov_text(), "Dal punto di vista di Player B")
+	assert_eq(ctl.pov_text(), "From Player B's point of view")
 	assert_string_contains(ctl.time_text(), " / ")
 
 
@@ -140,7 +140,7 @@ func test_download_writes_file() -> void:
 	assert_true(path.get_file().begins_with("endstep-replay-2026-12-27-Player_A-Player_B"))
 	assert_true(path.ends_with(".esreplay"))
 	assert_eq(FileAccess.get_file_as_bytes(path), bytes)
-	assert_string_contains(ctl.notice_text(), "Salvato in")
+	assert_string_contains(ctl.notice_text(), "Saved to")
 
 
 func test_download_does_not_overwrite() -> void:
@@ -159,7 +159,7 @@ func test_download_filename_is_safe() -> void:
 	assert_eq(n, "endstep-replay-2026-01-02-______etc_pa_ss-_n_.esreplay")
 	assert_false(n.contains("/"))
 	var m := ReplayControls.download_filename({"recordedAt": "x", "players": []})
-	assert_true(m.ends_with("-partita.esreplay"))
+	assert_true(m.ends_with("-match.esreplay"))
 
 
 func test_download_hidden_without_bytes() -> void:

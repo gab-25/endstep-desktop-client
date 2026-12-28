@@ -9,7 +9,7 @@ var expanded: bool = false:
 		expanded = v
 		if _scroll != null:
 			_scroll.visible = v
-			_toggle.text = ("Registro ▾" if v else "Registro ▸")
+			_toggle.text = (tr("Game log ▾") if v else tr("Game log ▸"))
 
 var _lines: PackedStringArray = PackedStringArray()
 var _toggle: Button

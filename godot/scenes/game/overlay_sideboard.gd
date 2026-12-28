@@ -127,11 +127,11 @@ func _build() -> void:
 	var lanes := HBoxContainer.new()
 	lanes.add_theme_constant_override("separation", 14)
 	add_child(lanes)
-	var a := _lane("Mazzo")
+	var a := _lane(tr("Main deck"))
 	_main_lbl = a[0]
 	_main_flow = a[1]
 	lanes.add_child(a[2])
-	var b := _lane("Sideboard")
+	var b := _lane(tr("Sideboard"))
 	_side_lbl = b[0]
 	_side_flow = b[1]
 	lanes.add_child(b[2])
@@ -219,8 +219,8 @@ func _rebuild() -> void:
 			var last: int = idx[idx.size() - 1]
 			b.pressed.connect(func() -> void: swap(last))
 			flow.add_child(b)
-	_main_lbl.text = ("MAZZO · %d" % _main.size()).to_upper()
-	_side_lbl.text = "SIDEBOARD · %d" % side_count()
+	_main_lbl.text = tr("MAIN DECK · %d") % _main.size()
+	_side_lbl.text = tr("SIDEBOARD · %d") % side_count()
 	if _stock_box != null:
 		for c in _stock_box.get_children():
 			c.visible = false
@@ -239,7 +239,7 @@ func _rebuild() -> void:
 			var outside := ids.filter(func(i: int) -> bool: return not _main.has(i))
 			var row := HBoxContainer.new()
 			var l := DecisionOverlays._label(13, DecisionOverlays.INK)
-			l.text = "%s: %d (scorta %d)" % [nm, inside.size(), outside.size()]
+			l.text = tr("%s: %d (%d spare)") % [nm, inside.size(), outside.size()]
 			var minus := DecisionBar._round_button("−")
 			minus.disabled = inside.is_empty() or _submitted or not _enabled
 			if not inside.is_empty():
@@ -323,11 +323,13 @@ func _process(_d: float) -> void:
 func problem() -> String:
 	var h := _main.size()
 	if h < _min:
-		return "Il mazzo ha %d cart%s in meno del minimo (%d di %d): sposta carte dal sideboard." % [
-			_min - h, "a" if _min - h == 1 else "e", h, _min]
+		return tr_n("Your main deck is %d card short of the minimum (%d of %d): move cards in from the sideboard.",
+			"Your main deck is %d cards short of the minimum (%d of %d): move cards in from the sideboard.",
+			_min - h) % [_min - h, h, _min]
 	if h > _max:
-		return "Il mazzo ha %d cart%s in più del massimo (%d di %d): sposta carte nel sideboard." % [
-			h - _max, "a" if h - _max == 1 else "e", h, _max]
+		return tr_n("Your main deck is %d card over the maximum (%d of %d): move cards to the sideboard.",
+			"Your main deck is %d cards over the maximum (%d of %d): move cards to the sideboard.",
+			h - _max) % [h - _max, h, _max]
 	return ""
 
 
@@ -337,54 +339,55 @@ func initial_note() -> String:
 
 func title() -> String:
 	if str(_sb.get("mode", "")) == "COMMANDER_SWAP":
-		return "Scegli i comandanti"
-	return "Sideboard · gara %d" % _game if _game > 0 else "Sideboard"
+		return tr("Choose commanders")
+	return tr("Sideboard · game %d") % _game if _game > 0 else tr("Sideboard")
 
 
 func subtitle() -> String:
 	if _submitted:
-		return "Mazzo inviato. In attesa %s." % ("degli altri giocatori" if _others > 1 else "dell'avversario")
-	return "Clic su una carta per spostarla tra mazzo e sideboard, poi conferma."
+		return tr("Submitted. Waiting for the other players.") if _others > 1 \
+			else tr("Submitted. Waiting for your opponent.")
+	return tr("Click a card to move it between your main deck and sideboard, then submit.")
 
 
 func info() -> String:
 	var parts: Array[String] = []
 	var rng := ("%d" % _min) if _min == _max else ("%d–%d" % [_min, _max])
-	parts.append("Mazzo %d / %s" % [_main.size(), rng])
-	parts.append("Sideboard %d" % side_count())
+	parts.append(tr("Main deck %d / %s") % [_main.size(), rng])
+	parts.append(tr("Sideboard %d") % side_count())
 	var opp := str(_sb.get("opponent", "EDITING"))
 	if _others > 1:
-		parts.append("altri giocatori pronti" if opp == "SUBMITTED" else "gli altri giocatori stanno modificando…")
+		parts.append(tr("Other players ready") if opp == "SUBMITTED" else tr("Other players editing…"))
 	else:
-		parts.append("avversario pronto" if opp == "SUBMITTED" else "l'avversario sta modificando…")
+		parts.append(tr("Opponent ready") if opp == "SUBMITTED" else tr("Opponent editing…"))
 	if _deadline >= 0:
 		var s := int(remaining_secs())
-		parts.append("timer %d:%02d" % [s / 60, s % 60])
+		parts.append(tr("Timer %d:%02d") % [s / 60, s % 60])
 	return " · ".join(parts)
 
 
 func buttons() -> Array:
 	if _submitted:
-		return [{"label": "Ritira", "primary": true,
+		return [{"label": tr("Withdraw"), "primary": true,
 			"action": func() -> void: host.submit(self, GameActions.sideboard_withdraw())}]
 	if _confirm_discard:
 		return [
-			{"label": "Indietro", "action": func() -> void:
+			{"label": tr("Back"), "action": func() -> void:
 				_confirm_discard = false
 				host.refresh()},
-			{"label": "Scarta le modifiche", "primary": true,
+			{"label": tr("Discard changes"), "primary": true,
 				"action": func() -> void: host.submit(self, GameActions.decline())},
 		]
 	return [
-		{"label": "Mantieni il mazzo", "action": _keep_current},
-		{"label": "CONFERMA MAZZO", "primary": true, "action": _confirm},
+		{"label": tr("Keep as is"), "action": _keep_current},
+		{"label": tr("SUBMIT DECK"), "primary": true, "action": _confirm},
 	]
 
 
 func _keep_current() -> void:
 	if changed():
 		_confirm_discard = true
-		host.show_note("Scartare le modifiche? Il mazzo torna quello registrato.")
+		host.show_note(tr("Discard your changes? Your deck goes back to the registered one."))
 		host.refresh()
 		return
 	host.submit(self, GameActions.decline())

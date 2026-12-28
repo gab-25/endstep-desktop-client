@@ -13,10 +13,11 @@ const JAR_PATH := "user://session.jar"
 ## Tentativi di recupero (refresh + riconnessione) di fila prima di uscire.
 const MAX_UNAUTH_STREAK := 3
 
-const MSG_WRONG := "Username o password non corretti."
-const MSG_BANNED := "Questo account è sospeso."
-const MSG_NETWORK := "Non riesco a raggiungere Endstep. Controlla la connessione."
-const MSG_OTHER := "Accesso non riuscito. Riprova tra poco."
+## Testi d'errore dell'accesso (si traducono con TranslationServer quando si usano).
+const MSG_WRONG := "Wrong username or password."
+const MSG_BANNED := "This account has been banned."
+const MSG_NETWORK := "Can't reach Endstep. Check your connection and try again."
+const MSG_OTHER := "Login failed. Try again in a moment."
 
 var api: ApiClient
 var socket: EndstepSocket
@@ -148,13 +149,14 @@ func _finish_login(r: ApiResult, remember: bool) -> LoginResult:
 
 static func _error_message(r: ApiResult) -> String:
 	if r.error == "network":
-		return MSG_NETWORK
+		return TranslationServer.translate(MSG_NETWORK)
 	if r.status == 401:
-		return MSG_WRONG
+		return TranslationServer.translate(MSG_WRONG)
 	if r.status == 403 and _looks_banned(r.data):
 		var reason := _ban_reason(r.data)
-		return MSG_BANNED if reason == "" else MSG_BANNED + " " + reason
-	return MSG_OTHER
+		var banned := TranslationServer.translate(MSG_BANNED)
+		return banned if reason == "" else banned + " " + reason
+	return TranslationServer.translate(MSG_OTHER)
 
 
 static func _looks_banned(data: Variant) -> bool:

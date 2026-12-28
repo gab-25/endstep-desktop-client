@@ -1,19 +1,20 @@
 extends VBoxContainer
 ## CHOOSE_CARDS e CHOOSE_TARGETS con carte fuori dal tavolo (grimorio, cimitero, esilio…):
 ## griglia con filtri per tipo e ricerca, selezione da `min` a `max` nell'ordine dei clic.
-## Invia CHOOSE_CARDS {orderedCards} oppure CHOOSE_TARGETS {targets}. "Non scegliere" invia
+## Invia CHOOSE_CARDS {orderedCards} oppure CHOOSE_TARGETS {targets}. "Choose none" invia
 ## DECLINE, come la finestra del sito, se `mandatory` è false o (senza `mandatory`) `min` è 0.
 
 const CARD_SIZE := Vector2(120, 168)
 ## Tipo principale per i filtri, in ordine di precedenza, con l'etichetta del chip.
 const TYPE_ORDER := ["Land", "Creature", "Planeswalker", "Instant", "Sorcery", "Artifact",
 	"Enchantment", "Battle"]
-const TYPE_LABELS := {"Land": "Terre", "Creature": "Creature", "Planeswalker": "Planeswalker",
-	"Instant": "Istantanei", "Sorcery": "Stregonerie", "Artifact": "Artefatti",
-	"Enchantment": "Incantesimi", "Battle": "Battaglie", "": "Altre"}
+## Etichette dei chip (si traducono con tr() quando si usano).
+const TYPE_LABELS := {"Land": "Lands", "Creature": "Creatures", "Planeswalker": "Planeswalkers",
+	"Instant": "Instants", "Sorcery": "Sorceries", "Artifact": "Artifacts",
+	"Enchantment": "Enchantments", "Battle": "Battles", "": "Other"}
 const OTHER := "~"
-const ZONE_TITLES := {"library": "Scegli dal grimorio", "graveyard": "Scegli dal cimitero",
-	"exile": "Scegli dall'esilio", "hand": "Scegli dalla mano"}
+const ZONE_TITLES := {"library": "Choose from your library", "graveyard": "Choose from a graveyard",
+	"exile": "Choose from exile", "hand": "Choose from your hand"}
 
 var host: DecisionOverlays
 var _p: PendingAction
@@ -95,7 +96,7 @@ func _build_filters() -> void:
 			keys.append(OTHER)
 	for k: String in keys:
 		var t := "" if k == OTHER else k
-		var label := "Tutte %d" % _opts.size() if k == "" else "%s %d" % [TYPE_LABELS.get(t, t), counts[t]]
+		var label := tr("All %d") % _opts.size() if k == "" else "%s %d" % [tr(TYPE_LABELS.get(t, t)), counts[t]]
 		var b := DecisionBar._option_button(label, true, true)
 		b.set_meta("filter", k)
 		b.pressed.connect(func() -> void: set_filter(k))
@@ -105,7 +106,7 @@ func _build_filters() -> void:
 	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	row.add_child(spacer)
 	_edit = LineEdit.new()
-	_edit.placeholder_text = "Cerca"
+	_edit.placeholder_text = tr("Search")
 	_edit.custom_minimum_size.x = 200
 	_edit.clear_button_enabled = true
 	_edit.text_changed.connect(func(t: String) -> void: set_search(t))
@@ -180,8 +181,8 @@ func title() -> String:
 		elif zone != z:
 			zone = "*"
 	if ZONE_TITLES.has(zone):
-		return ZONE_TITLES[zone]
-	return "Scegli i bersagli" if _p.type == "CHOOSE_TARGETS" else "Scegli le carte"
+		return tr(ZONE_TITLES[zone])
+	return tr("Choose targets") if _p.type == "CHOOSE_TARGETS" else tr("Choose cards")
 
 
 func subtitle() -> String:
@@ -191,19 +192,19 @@ func subtitle() -> String:
 func info() -> String:
 	var mx := _max()
 	var mn := _p.min_count
-	var rng := ("scegline %d" % mn) if mn == mx else ("da %d a %d" % [mn, mx])
-	return "%d di %d selezionat%s · %s" % [_sel.size(), mx, "a" if mx == 1 else "e", rng]
+	var rng := (tr("choose %d") % mn) if mn == mx else (tr("%d to %d") % [mn, mx])
+	return tr("%d of %d selected · %s") % [_sel.size(), mx, rng]
 
 
 func buttons() -> Array:
 	var out: Array = []
 	if _declinable:
-		out.append({"label": "Non scegliere", "action": func() -> void: host.submit(self, GameActions.decline())})
+		out.append({"label": tr("Choose none"), "action": func() -> void: host.submit(self, GameActions.decline())})
 	var n := _sel.size()
 	var need := maxi(_p.min_count, 1 if _declinable else 0)
 	var ids := _sel.duplicate()
 	var act := GameActions.choose_targets(ids) if _p.type == "CHOOSE_TARGETS" \
 		else GameActions.ordered_cards(_p.type, ids)
-	out.append({"label": "CONFERMA", "primary": true, "disabled": n < need or n > _max(),
+	out.append({"label": tr("CONFIRM"), "primary": true, "disabled": n < need or n > _max(),
 		"action": func() -> void: host.submit(self, act)})
 	return out

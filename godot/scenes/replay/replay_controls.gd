@@ -65,10 +65,10 @@ func _build_top() -> void:
 	_notice.add_theme_color_override("font_color", DIM)
 	_notice.add_theme_font_size_override("font_size", 12)
 	row.add_child(_notice)
-	_download = _button("Scarica .esreplay")
+	_download = _button(tr("Download replay"))
 	_download.pressed.connect(func() -> void: download())
 	row.add_child(_download)
-	var close := _button("✕ Chiudi")
+	var close := _button(tr("✕ Leave replay"))
 	close.pressed.connect(func() -> void: close_requested.emit())
 	row.add_child(close)
 
@@ -83,20 +83,20 @@ func _build_bottom() -> void:
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 10)
 	bar.add_child(row)
-	_first = _round("⏮", "Inizio della gara (di nuovo: gara precedente)")
+	_first = _round("⏮", tr("Start of the game (again: previous game)"))
 	_first.pressed.connect(prev_game)
 	row.add_child(_first)
-	_back = _round("◀", "Passo indietro (←)")
+	_back = _round("◀", tr("Step back (←)"))
 	_back.pressed.connect(func() -> void: _step(-1))
 	row.add_child(_back)
-	_play = _round("▶", "Play / pausa (Spazio)", true)
+	_play = _round("▶", tr("Play / pause (Space)"), true)
 	_play.pressed.connect(toggle_play)
 	row.add_child(_play)
-	_fwd = _round("▶|", "Passo avanti (→)")
+	_fwd = _round("▶|", tr("Step forward (→)"))
 	_fwd.pressed.connect(func() -> void: _step(1))
 	row.add_child(_fwd)
 	_speed = _button("1×")
-	_speed.tooltip_text = "Velocità"
+	_speed.tooltip_text = tr("Playback speed")
 	_speed.custom_minimum_size = Vector2(54, 34)
 	_speed.pressed.connect(cycle_speed)
 	row.add_child(_speed)
@@ -123,7 +123,7 @@ func bind(f: ReplayFeed, source_bytes: PackedByteArray = PackedByteArray()) -> v
 	for p in h.get("players", []):
 		if p is Dictionary:
 			names.append(str(p.get("name", "?")))
-	var title := "Replay"
+	var title := tr("Replay")
 	if not names.is_empty():
 		title += " · " + " vs ".join(names)
 	if str(h.get("formatId", "")) != "":
@@ -133,7 +133,7 @@ func bind(f: ReplayFeed, source_bytes: PackedByteArray = PackedByteArray()) -> v
 	var players: Array = h.get("players", []) if h.get("players") is Array else []
 	_pov.visible = seat >= 0 and seat < players.size()
 	if _pov.visible:
-		_pov.text = "Dal punto di vista di %s" % str(players[seat].get("name", "?"))
+		_pov.text = tr("From %s's point of view") % str(players[seat].get("name", "?"))
 	_timeline.setup(f.timeline(), f.duration_ms())
 	f.position_changed.connect(_on_position)
 	_speed.text = _speed_text(f.speed)
@@ -214,11 +214,11 @@ func seek_at_ratio(ratio: float) -> Dictionary:
 ## Scrive il file originale nella cartella Download. Ritorna il percorso, "" se non riuscito.
 func download() -> String:
 	if _bytes.is_empty():
-		_notice.text = "Nessun file da salvare"
+		_notice.text = tr("Nothing to save")
 		return ""
 	var dir := download_dir if download_dir != "" else OS.get_system_dir(OS.SYSTEM_DIR_DOWNLOADS)
 	if dir == "" or not DirAccess.dir_exists_absolute(dir):
-		_notice.text = "Cartella Download non trovata"
+		_notice.text = tr("Downloads folder not found")
 		return ""
 	var name := download_filename(feed.header() if feed != null else {})
 	var path := dir.path_join(name)
@@ -228,11 +228,11 @@ func download() -> String:
 		n += 1
 	var f := FileAccess.open(path, FileAccess.WRITE)
 	if f == null:
-		_notice.text = "Salvataggio non riuscito"
+		_notice.text = tr("Download failed. Try again.")
 		return ""
 	f.store_buffer(_bytes)
 	f.close()
-	_notice.text = "Salvato in %s" % path
+	_notice.text = tr("Saved to %s") % path
 	return path
 
 
@@ -248,7 +248,7 @@ static func download_filename(header: Dictionary) -> String:
 			names.append(_safe(str(p["name"])))
 	var who := "-".join(names)
 	if who == "":
-		who = "partita"
+		who = "match"
 	return "endstep-replay-%s-%s.esreplay" % [date, who.substr(0, 60)]
 
 
@@ -316,7 +316,7 @@ static func format_time(ms: float) -> String:
 
 
 static func _speed_text(v: float) -> String:
-	return ("%s×" % str(v)).replace(".", ",") if v != int(v) else "%d×" % int(v)
+	return "%s×" % str(v) if v != int(v) else "%d×" % int(v)
 
 
 # --- accesso per i test -------------------------------------------------------------------------
@@ -486,7 +486,7 @@ class ReplayTimeline:
 			draw_rect(Rect2(x - 1, cy - 5, 2, 10), Color(1, 1, 1, 0.35))
 		var font := get_theme_default_font()
 		for m in game_marks():
-			draw_string(font, Vector2(_x(m["ratio"]) - 4, size.y - 3), "Gara %d" % m["game"],
+			draw_string(font, Vector2(_x(m["ratio"]) - 4, size.y - 3), tr("Game %d") % m["game"],
 					HORIZONTAL_ALIGNMENT_LEFT, -1, 12, ReplayControls.GOLD_LIGHT)
 		var kx := _x(cur)
 		draw_circle(Vector2(kx, cy), 8.0, Color(ReplayControls.GOLD_LIGHT, 0.3))

@@ -178,7 +178,7 @@ func turn_order_visible() -> bool:
 	return _turn_order.visible
 
 
-## Nomi nell'ordine dei turni, dal giocatore di turno; tu sei "Tu".
+## Nomi nell'ordine dei turni, dal giocatore di turno; tu sei "You".
 func turn_order_names() -> Array:
 	return _turn_names.duplicate()
 
@@ -333,14 +333,14 @@ func open_zone(seat: int, zone: String) -> void:
 	if feed == null or feed.state == null or seat < 0 or seat >= feed.state.players.size():
 		return
 	var p: PlayerState = feed.state.players[seat]
-	var who := p.name if p.name != "" else "Giocatore %d" % (seat + 1)
+	var who := p.name if p.name != "" else tr("Player %d") % (seat + 1)
 	match zone:
 		"library":
-			_zone_popup.open("Grimorio di %s" % who, [], "%d carte, coperte" % p.library_size)
+			_zone_popup.open(tr("%s's library") % who, [], tr("%d cards, face down") % p.library_size)
 		"graveyard":
-			_zone_popup.open("Cimitero di %s" % who, p.graveyard, "Vuoto" if p.graveyard.is_empty() else "")
+			_zone_popup.open(tr("%s's graveyard") % who, p.graveyard, tr("Zone is empty.") if p.graveyard.is_empty() else "")
 		"exile":
-			_zone_popup.open("Esilio di %s" % who, p.exile, "Vuoto" if p.exile.is_empty() else "")
+			_zone_popup.open(tr("%s's exile") % who, p.exile, tr("Zone is empty.") if p.exile.is_empty() else "")
 
 
 func event_animator() -> EventAnimator:
@@ -691,7 +691,7 @@ func _make_hud(pos: String) -> Dictionary:
 	zones.add_theme_constant_override("separation", 6)
 	col.add_child(zones)
 	var hud := {"root": box, "avatar": avatar, "avatar_sb": asb, "initial": initial, "name": name_l, "clock": clock, "life": life}
-	for z in [["library", "Grimorio"], ["graveyard", "Cimitero"], ["exile", "Esilio"]]:
+	for z in [["library", tr("Library")], ["graveyard", tr("Graveyard")], ["exile", tr("Exile")]]:
 		var b := _zone_button()
 		b.set_meta("label", z[1])
 		b.text = "%s 0" % z[1]
@@ -920,7 +920,7 @@ func _update_turn_order(st: GameState) -> void:
 	for i in n:
 		var seat := (start + i) % n
 		var p: PlayerState = st.players[seat]
-		var nm := "Tu" if seat == _bottom and feed != null and feed.local_seat == seat else p.name
+		var nm := tr("You") if seat == _bottom and feed != null and feed.local_seat == seat else p.name
 		_turn_names.append(nm)
 		if i > 0:
 			_turn_order.add_child(_chip_label("→", DIM, null))
@@ -939,7 +939,7 @@ func _update_turn_order(st: GameState) -> void:
 		var lost: bool = p.raw.get("hasLostGame") == true or p.raw.get("hasConceded") == true
 		var col := Color("#1a1006") if on else (Color(DIM, 0.5) if lost else DIM)
 		_turn_order.add_child(_chip_label(nm, col, sb))
-	_turn_order.add_child(_chip_label("turno %d" % st.turn_number, DIM, null))
+	_turn_order.add_child(_chip_label(tr("Turn %d") % st.turn_number, DIM, null))
 
 
 static func _chip_label(text: String, col: Color, sb: StyleBox) -> Label:
@@ -1035,7 +1035,7 @@ func _player_names(st: GameState) -> Dictionary:
 	var out := {}
 	for i in st.players.size():
 		var p: PlayerState = st.players[i]
-		out[p.id] = "tu" if feed != null and i == feed.local_seat else p.name
+		out[p.id] = tr("you") if feed != null and i == feed.local_seat else p.name
 	return out
 
 
@@ -1259,7 +1259,7 @@ class ZoneList:
 		_title.add_theme_color_override("font_color", Color("#ffd88a"))
 		head.add_child(_title)
 		var close := Button.new()
-		close.text = "Chiudi"
+		close.text = tr("Close")
 		close.pressed.connect(close_list)
 		head.add_child(close)
 		_note = Label.new()
@@ -1277,7 +1277,7 @@ class ZoneList:
 		_cards = cards.duplicate()
 		_list.clear()
 		for c in _cards:
-			_list.add_item(c.name if not c.is_hidden() else "Carta coperta")
+			_list.add_item(c.name if not c.is_hidden() else tr("Hidden card"))
 		_list.visible = not _cards.is_empty()
 		visible = true
 

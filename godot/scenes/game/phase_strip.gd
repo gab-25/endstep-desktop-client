@@ -2,9 +2,9 @@ class_name PhaseStrip
 extends VBoxContainer
 ## Le 12 fasi e sottofasi del turno, sempre visibili, con quella corrente illuminata.
 
-const LABELS := ["Stappa", "Mantenimento", "Acquisizione", "Principale 1", "Inizio combattimento",
-		"Attaccanti", "Bloccanti", "Danno", "Fine combattimento", "Principale 2", "Finale",
-		"Pulizia"]
+## Nomi delle fasi come sul sito (modello delle fasi del bundle di endstep.cc).
+const LABELS := ["Untap", "Upkeep", "Draw", "Main 1", "Begin Combat", "Attackers", "Blockers",
+		"Damage", "End Combat", "Main 2", "End Step", "Cleanup"]
 const GOLD := Color("#e0a84a")
 
 ## Indice in LABELS della fase illuminata, -1 se nessuna.
@@ -76,7 +76,7 @@ func _init() -> void:
 		cell.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		cell.add_theme_stylebox_override("panel", _off_box)
 		var l := Label.new()
-		l.text = String(t).to_upper()
+		l.text = tr(String(t)).to_upper()
 		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 		l.add_theme_font_size_override("font_size", 10)
 		l.add_theme_color_override("font_color", Color("#a99a82"))

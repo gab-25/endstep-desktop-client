@@ -88,8 +88,10 @@ static func _state(kind: String) -> Dictionary:
 			hand = []
 			for nm in ["Forest", "Llanowar Elves", "Quirion Ranger", "Forest", "Timberwatch Elf",
 					"Lead the Stampede", "Avenging Hunter"]:
-				hand.append(_card(60 + hand.size(), nm, {"zone": "Hand",
-					"types": ["Land"] if nm == "Forest" else ["Creature"]}))
+				var t: Array = ["Land"] if nm == "Forest" else (["Sorcery"] if nm == "Lead the Stampede" else ["Creature"])
+				# Come il server: power/toughness 0 anche per terre e stregonerie.
+				hand.append(_card(60 + hand.size(), nm, {"zone": "Hand", "types": t, "power": 0 if t != ["Creature"] else 2,
+					"toughness": 0 if t != ["Creature"] else 2}))
 			pending = {"type": "MULLIGAN", "message": "Keep this 7-card hand, or mulligan?",
 				"stringOptions": ["Keep 7", "Mulligan"], "promptVersion": 3}
 			extra = {"turnNumber": 1, "phase": "BEGINNING", "step": "UPKEEP"}
@@ -114,7 +116,7 @@ static func _state(kind: String) -> Dictionary:
 						"power": "6", "toughness": "5", "lethalDamage": 6},
 					{"id": 20, "name": "Chittering Rats", "zone": "Battlefield", "types": ["Creature"],
 						"power": "2", "toughness": "2", "lethalDamage": 2},
-					{"id": -1, "name": "Avversario (defender)", "zone": "Defender", "types": ["Player"]}],
+					{"id": -1, "name": "Opponent (defender)", "zone": "Defender", "types": ["Player"]}],
 				"min": 3, "max": 3, "maxValue": 11, "sourceCardName": "Avenging Hunter",
 				"contextType": "combat_damage", "promptVersion": 409}
 			extra = {"phase": "COMBAT_DAMAGE", "step": "COMBAT_DAMAGE"}
@@ -128,7 +130,7 @@ static func _state(kind: String) -> Dictionary:
 				for nm in group:
 					for i in group[nm]:
 						cards.append({"id": cards.size(), "name": nm, "zone": "Sideboard", "types": ["Creature"]})
-			pending = {"type": "CHOOSE_CARDS", "message": "Sideboard for Tu", "cardOptions": cards,
+			pending = {"type": "CHOOSE_CARDS", "message": "Sideboard for You", "cardOptions": cards,
 				"min": 60, "max": 75, "contextType": "sideboard", "promptVersion": 441,
 				"sideboardState": {"self": "EDITING", "opponent": "SUBMITTED", "sealed": false,
 					"deadlineMs": 1798380000000 + 87000, "mainCount": 60, "mode": "SIDEBOARD"}}
@@ -146,9 +148,9 @@ static func _state(kind: String) -> Dictionary:
 		"gameId": "snap", "phase": "MAIN1", "step": "MAIN1", "turnNumber": 7, "sequenceNumber": 1,
 		"activePlayerId": "1", "priorityPlayerId": "1",
 		"players": [
-			{"id": "0", "name": "Avversario", "life": 14, "librarySize": 38, "handSize": 3,
+			{"id": "0", "name": "Opponent", "life": 14, "librarySize": 38, "handSize": 3,
 				"battlefield": opp_bf, "graveyard": [], "exile": []},
-			{"id": "1", "name": "Tu", "life": 17, "librarySize": 40, "handSize": hand.size(),
+			{"id": "1", "name": "You", "life": 17, "librarySize": 40, "handSize": hand.size(),
 				"hand": hand, "battlefield": my_bf, "graveyard": [], "exile": []},
 		],
 		"stack": [], "pendingAction": pending,

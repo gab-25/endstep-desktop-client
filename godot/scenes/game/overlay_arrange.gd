@@ -1,6 +1,6 @@
 extends VBoxContainer
 ## ARRANGE_CARDS (scry, surveil e simili) e ORDER_BLOCKERS/ORDER_ATTACKERS/ORDER_ABILITIES.
-## Con scry e surveil due corsie, "In cima" e "In fondo" (o "Cimitero"): un clic sposta la carta
+## Con scry e surveil due corsie, "Top" e "Bottom" (o "Graveyard"): un clic sposta la carta
 ## nell'altra corsia, il trascinamento la mette in un punto preciso, ◀ ▶ la spostano di un posto.
 ## Negli altri casi una sola corsia da riordinare.
 ##
@@ -10,10 +10,11 @@ extends VBoxContainer
 ## `stringOptions` con id = indice.
 
 const CARD_SIZE := Vector2(120, 168)
-const SINGLE_LABELS := {"library_top": "In cima al grimorio", "library_bottom": "In fondo al grimorio",
-	"graveyard": "Nel cimitero", "exile": "In esilio", "battlefield": "Sul campo"}
-const TITLES := {"ORDER_BLOCKERS": "Ordina i bloccanti", "ORDER_ATTACKERS": "Ordina gli attaccanti",
-	"ORDER_ABILITIES": "Ordina le abilità"}
+## Etichette e titoli come sul sito (GameView); si traducono con tr() quando si usano.
+const SINGLE_LABELS := {"library_top": "Top of Library", "library_bottom": "Bottom of Library",
+	"graveyard": "Graveyard", "exile": "Exile", "battlefield": "Battlefield"}
+const TITLES := {"ORDER_BLOCKERS": "Order blockers", "ORDER_ATTACKERS": "Order attackers",
+	"ORDER_ABILITIES": "Order abilities"}
 
 var host: DecisionOverlays
 var _p: PendingAction
@@ -51,11 +52,11 @@ func setup(p: PendingAction, _st: GameState) -> bool:
 		return false
 	if p.type == "ARRANGE_CARDS" and ctx in ["scry", "surveil"]:
 		_two = true
-		_labels = ["In cima", "Cimitero" if ctx == "surveil" else "In fondo"]
+		_labels = [tr("Top"), tr("Graveyard") if ctx == "surveil" else tr("Bottom")]
 	elif p.type == "ARRANGE_CARDS":
-		_labels = [SINGLE_LABELS.get(ctx, "Ordine")]
+		_labels = [tr(SINGLE_LABELS.get(ctx, "Order"))]
 	else:
-		_labels = ["Ordine"]
+		_labels = [tr("Order")]
 	add_theme_constant_override("separation", 10)
 	var lanes: BoxContainer = HBoxContainer.new() if _two else VBoxContainer.new()
 	lanes.add_theme_constant_override("separation", 14)
@@ -183,8 +184,22 @@ func _layout() -> void:
 
 func _num_label(lane: int, i: int) -> String:
 	if lane == 0 and i == 0 and _p.type == "ARRANGE_CARDS" and _two:
-		return "Prossima"
-	return "%dª" % (i + 1)
+		return tr("Next")
+	return ordinal(i + 1)
+
+
+## 1st, 2nd, 3rd, 4th… (11th, 12th, 13th).
+static func ordinal(n: int) -> String:
+	var suffix := "th"
+	if n % 100 < 11 or n % 100 > 13:
+		match n % 10:
+			1:
+				suffix = "st"
+			2:
+				suffix = "nd"
+			3:
+				suffix = "rd"
+	return "%d%s" % [n, suffix]
 
 
 func _input(ev: InputEvent) -> void:
@@ -225,13 +240,13 @@ func drop_at(id: int, pos: Vector2) -> bool:
 
 func title() -> String:
 	if TITLES.has(_p.type):
-		return TITLES[_p.type]
+		return tr(TITLES[_p.type])
 	match str(_p.raw.get("contextType", "")):
 		"scry":
-			return "Scruta %d" % _cards.size()
+			return tr("Scry %d") % _cards.size()
 		"surveil":
-			return "Sorveglia %d" % _cards.size()
-	return "Ordina le carte"
+			return tr("Surveil %d") % _cards.size()
+	return tr("Arrange Cards")
 
 
 func subtitle() -> String:
@@ -240,13 +255,13 @@ func subtitle() -> String:
 
 func info() -> String:
 	if _cards.is_empty():
-		return "Non ci sono carte da ordinare."
+		return tr("Nothing to arrange")
 	if _two:
-		return "Clic su una carta per spostarla, trascinala per cambiare l'ordine. La prima in cima è la prossima che peschi."
-	return "Trascina le carte o usa ◀ ▶ per cambiare l'ordine: la prima è la 1ª."
+		return tr("Click a card to move it, drag it to change the order. The first card on top is the next you draw.")
+	return tr("Drag the cards or use ◀ ▶ to change the order: the first one is 1st.")
 
 
 func buttons() -> Array:
 	var ids := _top.duplicate()
 	var act := GameActions.ordered_cards(_p.type, ids)
-	return [{"label": "CONFERMA", "primary": true, "action": func() -> void: host.submit(self, act)}]
+	return [{"label": tr("CONFIRM"), "primary": true, "action": func() -> void: host.submit(self, act)}]

@@ -40,7 +40,7 @@ func _init() -> void:
 	_reason.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	box.add_child(_reason)
 	_home = Button.new()
-	_home.text = "Torna alla home"
+	_home.text = tr("Return to Home")
 	_home.custom_minimum_size = Vector2(0, 44)
 	_home.pressed.connect(func() -> void: home_pressed.emit())
 	box.add_child(_home)
@@ -58,16 +58,16 @@ func _label(size: int, color: Color) -> Label:
 func show_result(outcome: String, score: String, reason: String) -> void:
 	match outcome:
 		"win":
-			_title.text = "Vittoria"
+			_title.text = tr("Victory")
 			_title.add_theme_color_override("font_color", WIN)
 		"lose":
-			_title.text = "Sconfitta"
+			_title.text = tr("Defeat")
 			_title.add_theme_color_override("font_color", LOSE)
 		"aborted":
-			_title.text = "Partita interrotta"
+			_title.text = tr("Game aborted")
 			_title.add_theme_color_override("font_color", LOSE)
 		_:
-			_title.text = "Partita terminata"
+			_title.text = tr("Game over")
 			_title.add_theme_color_override("font_color", GOLD_LIGHT)
 	_score.text = score
 	_score.visible = score != ""
@@ -116,7 +116,7 @@ static func _seat_of(v: Variant, players: Array) -> int:
 
 
 ## "2–1" (le tue vittorie prima) con 2 giocatori. Con più giocatori solo le tue vittorie
-## ("Vittorie: 2"), se il server le manda come `player<N>Wins`; altrimenti "". Lo spettatore di
+## ("Wins: 2"), se il server le manda come `player<N>Wins`; altrimenti "". Lo spettatore di
 ## un 1 contro 1: giocatore 0 – giocatore 1.
 static func format_score(info: Dictionary, local_seat: int, player_count: int = 2) -> String:
 	var s: Variant = info.get("matchScore")
@@ -126,7 +126,7 @@ static func format_score(info: Dictionary, local_seat: int, player_count: int = 
 		var k := "player%dWins" % local_seat
 		if local_seat < 0 or not s.has(k):
 			return ""
-		return "Vittorie: %d" % Card.to_int(s[k])
+		return TranslationServer.translate("Wins: %d") % Card.to_int(s[k])
 	if not s.has("player0Wins") or not s.has("player1Wins"):
 		return ""
 	var a := Card.to_int(s["player0Wins"])

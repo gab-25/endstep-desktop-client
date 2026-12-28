@@ -57,23 +57,19 @@ func card_count() -> int:
 
 
 func title() -> String:
-	return "Mulligan"
+	return tr("Opening Hand")
 
 
 func subtitle() -> String:
-	return _p.message if _p.message != "" else "Tieni questa mano o fai mulligan?"
+	return _p.message if _p.message != "" else tr("Keep or mulligan?")
 
 
 func info() -> String:
 	return ""
 
 
-## "Keep 7" → "TIENI 7"; le altre etichette restano come le manda il server.
+## Le etichette restano come le manda il server ("Keep 7"), come sul sito.
 static func keep_label(v: String) -> String:
-	if v == "Keep":
-		return "TIENI"
-	if v.begins_with("Keep "):
-		return "TIENI " + v.substr(5)
 	return v
 
 

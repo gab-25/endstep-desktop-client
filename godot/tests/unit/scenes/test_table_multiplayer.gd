@@ -157,14 +157,14 @@ func test_active_player_highlight() -> void:
 	assert_true(table.opponent_panel(2).active, "il riquadro di chi è di turno")
 	assert_false(table.opponent_panel(1).active)
 	assert_false(table.opponent_panel(3).active)
-	# Ordine dei turni dal giocatore di turno, tu come "Tu".
-	assert_eq(table.turn_order_names(), ["Player C", "Player D", "Tu", "Player B"])
+	# Ordine dei turni dal giocatore di turno, tu come "You".
+	assert_eq(table.turn_order_names(), ["Player C", "Player D", "You", "Player B"])
 	assert_eq(table.turn_order_active(), 0)
-	assert_string_contains(table.turn_order_text(), "turno 7")
+	assert_string_contains(table.turn_order_text(), "Turn 7")
 	d["activePlayerId"] = "0"
 	feed.push(d)
 	assert_false(table.opponent_panel(2).active)
-	assert_eq(table.turn_order_names(), ["Tu", "Player B", "Player C", "Player D"])
+	assert_eq(table.turn_order_names(), ["You", "Player B", "Player C", "Player D"])
 
 
 func test_focus_toggle() -> void:
@@ -208,8 +208,8 @@ func test_commander_zone_shown() -> void:
 	assert_eq(table.opponent_panel(2).commander_damage_text(), "6")
 	assert_eq(table.opponent_panel(1).commander_damage_text(), "0")
 	assert_eq(table.opponent_panel(3).commander_damage_text(), "0")
-	assert_string_contains(table.opponent_panel(1).counts_text(), "Mano 7")
-	assert_string_contains(table.opponent_panel(1).counts_text(), "Grimorio 91")
+	assert_string_contains(table.opponent_panel(1).counts_text(), "Hand 7")
+	assert_string_contains(table.opponent_panel(1).counts_text(), "Library 91")
 
 
 func test_attack_arrow_goes_to_defender_panel() -> void:
@@ -256,7 +256,7 @@ func test_attack_defender_chosen_by_clicking_panel() -> void:
 	assert_eq(arrows.size(), 2)
 	assert_eq(arrows[0]["to_seat"], 1)
 	assert_eq(arrows[1]["to_seat"], 3)
-	ctl.decision_bar().button("ATTACCA").pressed.emit()
+	ctl.decision_bar().button("ATTACK").pressed.emit()
 	assert_eq(feed.sent, [{"type": "DECLARE_ATTACKERS", "attackers": [555, 556],
 		"blockers": {"555": 0, "556": 2}}])
 
@@ -328,7 +328,7 @@ func test_single_defender_option_arrow() -> void:
 	feed.push(d)
 	table.card_clicked.emit(555, MOUSE_BUTTON_LEFT)
 	assert_eq(ctl.arrows()[0]["to_seat"], 3, "unico difensore indicato: Player D")
-	ctl.decision_bar().button("ATTACCA").pressed.emit()
+	ctl.decision_bar().button("ATTACK").pressed.emit()
 	assert_eq(feed.sent, [{"type": "DECLARE_ATTACKERS", "attackers": [555]}], "senza blockers")
 
 
@@ -355,7 +355,7 @@ func test_alpha_strike_keeps_assigned_defenders() -> void:
 	key.keycode = KEY_A
 	key.pressed = true
 	assert_true(ctl.handle_key(key), "A: tutte")
-	ctl.decision_bar().button("ATTACCA").pressed.emit()
+	ctl.decision_bar().button("ATTACK").pressed.emit()
 	assert_eq(feed.sent, [{"type": "DECLARE_ATTACKERS", "attackers": [555, 556],
 		"blockers": {"555": 0, "556": 2}}], "555 resta su Player B")
 

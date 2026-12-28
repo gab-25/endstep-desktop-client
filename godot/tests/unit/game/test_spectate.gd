@@ -113,7 +113,7 @@ func test_spectate_ended_and_errors() -> void:
 	s2.spectate("zz")
 	await wait_physics_frames(2)
 	assert_eq(s2.status, "ended")
-	assert_eq(s2.end_reason, "Partita non trovata o già finita")
+	assert_eq(s2.end_reason, "Game not found or already over")
 
 
 func test_leave_on_exit() -> void:

@@ -70,7 +70,7 @@ func test_reconnecting_banner() -> void:
 	assert_false(screen.banner_visible())
 	feed.connection_changed.emit("reconnecting")
 	assert_true(screen.banner_visible())
-	assert_eq(screen.banner_text(), "Riconnessione…")
+	assert_eq(screen.banner_text(), "Reconnecting…")
 	feed.connection_changed.emit("live")
 	assert_false(screen.banner_visible())
 
@@ -85,7 +85,7 @@ func test_game_over_panel_on_match_over() -> void:
 	feed.game_over.emit(_over(2, 1))
 	var p := screen.game_over_panel()
 	assert_true(p.visible)
-	assert_eq(p.title_text(), "Vittoria")
+	assert_eq(p.title_text(), "Victory")
 	assert_eq(p.score_text(), "2–1")
 	assert_eq(p.reason_text(), "")
 	p.home_button().pressed.emit()
@@ -95,22 +95,22 @@ func test_game_over_panel_on_match_over() -> void:
 func test_game_over_defeat_spectator_and_reason() -> void:
 	feed.local_seat = 1
 	feed.game_over.emit(_over(2, 1))
-	assert_eq(screen.game_over_panel().title_text(), "Sconfitta")
+	assert_eq(screen.game_over_panel().title_text(), "Defeat")
 	assert_eq(screen.game_over_panel().score_text(), "1–2")
 	feed.local_seat = -1
 	feed.game_over.emit(_over(2, 1))
-	assert_eq(screen.game_over_panel().title_text(), "Partita terminata")
-	feed.end_reason = "Connessione alla partita persa"
+	assert_eq(screen.game_over_panel().title_text(), "Game over")
+	feed.end_reason = "Lost the connection to the game"
 	feed.connection_changed.emit("ended")
-	assert_eq(screen.game_over_panel().reason_text(), "Connessione alla partita persa")
+	assert_eq(screen.game_over_panel().reason_text(), "Lost the connection to the game")
 
 
 func test_game_over_uses_winner_field_and_outcome_event() -> void:
 	feed.game_over.emit({"winner": "1", "matchScore": {"isMatchOver": true}})
-	assert_eq(screen.game_over_panel().title_text(), "Sconfitta")
+	assert_eq(screen.game_over_panel().title_text(), "Defeat")
 	feed.event_received.emit({"type": "GAME_OUTCOME", "playerIndex": 0})
 	feed.game_over.emit({"matchScore": {"isMatchOver": true}})
-	assert_eq(screen.game_over_panel().title_text(), "Vittoria")
+	assert_eq(screen.game_over_panel().title_text(), "Victory")
 
 
 func test_concede_asks_confirmation() -> void:
@@ -220,18 +220,18 @@ func _gs(game: String, nplayers := 2) -> Dictionary:
 
 func test_error_end_is_neutral_even_after_game_outcome() -> void:
 	feed.event_received.emit({"type": "GAME_OUTCOME", "playerIndex": 0})
-	feed.end_reason = "Connessione alla partita persa"
+	feed.end_reason = "Lost the connection to the game"
 	feed.connection_changed.emit("ended")
 	var p := screen.game_over_panel()
-	assert_eq(p.title_text(), "Partita interrotta")
-	assert_eq(p.reason_text(), "Connessione alla partita persa")
+	assert_eq(p.title_text(), "Game aborted")
+	assert_eq(p.reason_text(), "Lost the connection to the game")
 
 
 func test_outcome_reset_at_game_start() -> void:
 	feed.event_received.emit({"type": "GAME_OUTCOME", "playerIndex": 0})
 	feed.event_received.emit({"type": "GAME_STARTED"})
 	feed.game_over.emit({"matchScore": {"isMatchOver": true}})
-	assert_eq(screen.game_over_panel().title_text(), "Partita terminata")
+	assert_eq(screen.game_over_panel().title_text(), "Game over")
 
 
 func test_seats_2_and_3_ignore_player01_score() -> void:
@@ -239,12 +239,12 @@ func test_seats_2_and_3_ignore_player01_score() -> void:
 	feed.push(_gs("g", 4))
 	var info := {"matchScore": {"isMatchOver": true, "player0Wins": 2, "player1Wins": 0}}
 	feed.game_over.emit(info)
-	assert_eq(screen.game_over_panel().title_text(), "Partita terminata")
+	assert_eq(screen.game_over_panel().title_text(), "Game over")
 	assert_eq(screen.game_over_panel().score_text(), "")
 	assert_eq(GameOverPanel.outcome_for({"winnerId": "2"}, 2, -1, 4,
 		feed.state.players), "win")
 	assert_eq(GameOverPanel.outcome_for({}, 3, 3, 4), "win")
-	assert_eq(GameOverPanel.format_score({"matchScore": {"player2Wins": 1, "player0Wins": 2}}, 2, 4), "Vittorie: 1")
+	assert_eq(GameOverPanel.format_score({"matchScore": {"player2Wins": 1, "player0Wins": 2}}, 2, 4), "Wins: 1")
 
 
 func test_conceded_match_shows_defeat_note() -> void:
@@ -256,8 +256,8 @@ func test_conceded_match_shows_defeat_note() -> void:
 	assert_true(m.game_button().disabled)
 	feed.game_over.emit(_over(2, 0)) # il punteggio direbbe vittoria
 	var p := screen.game_over_panel()
-	assert_eq(p.title_text(), "Sconfitta")
-	assert_eq(p.reason_text(), "Hai abbandonato il match")
+	assert_eq(p.title_text(), "Defeat")
+	assert_eq(p.reason_text(), "You conceded the match")
 
 
 func test_concede_game_disables_until_next_game() -> void:
@@ -276,7 +276,7 @@ func test_concede_failure_warns_and_keeps_buttons() -> void:
 	var m := screen.menu()
 	m.game_button().pressed.emit()
 	m.confirm_button().pressed.emit()
-	assert_eq(m.notice_text(), "Connessione in corso, riprova")
+	assert_eq(m.notice_text(), "Connecting, try again")
 	assert_false(m.game_button().disabled)
 	assert_false(m.match_button().disabled)
 
@@ -306,7 +306,7 @@ func test_concede_with_main_not_ready_keeps_button() -> void:
 	m.game_button().pressed.emit()
 	m.confirm_button().pressed.emit()
 	assert_eq(main.concedes, 1)
-	assert_eq(m.notice_text(), "Connessione in corso, riprova")
+	assert_eq(m.notice_text(), "Connecting, try again")
 	assert_false(m.game_button().disabled)
 	assert_false(m.match_button().disabled)
 	await get_tree().create_timer(0.2).timeout
@@ -348,11 +348,11 @@ func test_chat_backlog_sorted_and_refusals() -> void:
 		{"messageId": "z", "username": "B", "message": "dopo", "ts": 3000}]})
 	assert_eq(screen.chat().message_texts(), ["A: prima", "B: dopo"])
 	sock.envelope_received.emit({"type": "CHAT_REFUSED", "matchId": "m1", "payload": {"reason": "spectator_muted"}})
-	assert_eq(screen.chat().notice_text(), "Gli spettatori non possono scrivere in questa partita.")
+	assert_eq(screen.chat().notice_text(), "Spectators can't chat in this game.")
 	sock.envelope_received.emit({"type": "CHAT_REFUSED", "matchId": "m1", "payload": {"reason": "boh"}})
-	assert_eq(screen.chat().notice_text(), "Messaggio rifiutato")
+	assert_eq(screen.chat().notice_text(), "Message not sent.")
 	sock.envelope_received.emit({"type": "CHAT_MUTE", "payload": {"mute": {"reason": "x", "mutedUntil": "2099-01-01T00:00:00Z"}}})
-	assert_eq(screen.chat().notice_text(), "Chat silenziata")
+	assert_eq(screen.chat().notice_text(), "Muted for this match")
 
 
 func test_lifecycle_after_queue_free() -> void:

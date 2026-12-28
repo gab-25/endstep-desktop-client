@@ -102,9 +102,9 @@ func _init() -> void:
 	_title.add_theme_font_override("font", CINZEL)
 	_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	head.add_child(_title)
-	_reduce = DecisionBar._make_button("Riduci", false)
+	_reduce = DecisionBar._make_button(tr("Hide"), false)
 	_reduce.name = "Reduce"
-	_reduce.tooltip_text = "Riduci la finestra per guardare il tavolo"
+	_reduce.tooltip_text = tr("Hide the window to see the board")
 	_reduce.pressed.connect(minimize)
 	head.add_child(_reduce)
 	_src = _label(14, DIM)
@@ -132,7 +132,7 @@ func _init() -> void:
 	_row.add_theme_constant_override("separation", 8)
 	_row.alignment = BoxContainer.ALIGNMENT_END
 	foot.add_child(_row)
-	_pill = DecisionBar._make_button("Decisione in attesa", true)
+	_pill = DecisionBar._make_button(tr("Show prompt"), true)
 	_pill.name = "Pill"
 	_pill.set_anchors_preset(Control.PRESET_CENTER_TOP)
 	_pill.position.y = 14

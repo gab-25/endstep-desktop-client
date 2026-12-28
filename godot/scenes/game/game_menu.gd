@@ -28,7 +28,7 @@ func _init() -> void:
 	set_anchors_preset(Control.PRESET_FULL_RECT)
 	_toggle = Button.new()
 	_toggle.text = "☰"
-	_toggle.tooltip_text = "Menu partita"
+	_toggle.tooltip_text = tr("Game menu")
 	_toggle.custom_minimum_size = Vector2(44, 40)
 	_toggle.set_anchors_preset(Control.PRESET_TOP_RIGHT)
 	_toggle.offset_left = -56
@@ -51,11 +51,11 @@ func _init() -> void:
 	col.add_theme_constant_override("separation", 6)
 	_dropdown.add_child(col)
 	_game = Button.new()
-	_game.text = "Abbandona la gara"
+	_game.text = tr("Concede game")
 	_game.pressed.connect(_ask.bind("game"))
 	col.add_child(_game)
 	_match = Button.new()
-	_match.text = "Abbandona il match"
+	_match.text = tr("Concede match")
 	_match.pressed.connect(_ask.bind("match"))
 	col.add_child(_match)
 	_notice = Label.new()
@@ -97,11 +97,11 @@ func _build_confirm() -> void:
 	row.alignment = BoxContainer.ALIGNMENT_END
 	box.add_child(row)
 	_no = Button.new()
-	_no.text = "Annulla"
+	_no.text = tr("Cancel")
 	_no.pressed.connect(_close_confirm)
 	row.add_child(_no)
 	_yes = Button.new()
-	_yes.text = "Abbandona"
+	_yes.text = tr("Concede")
 	_yes.add_theme_color_override("font_color", RED)
 	_yes.pressed.connect(_accept)
 	row.add_child(_yes)
@@ -120,8 +120,8 @@ static func _style(bg: Color, border: Color, bw: int, radius: int, margin: int) 
 func _ask(which: String) -> void:
 	_pending = which
 	_dropdown.visible = false
-	_confirm_text.text = "Abbandonare la gara in corso? Perderai questa gara, ma il match continua." \
-		if which == "game" else "Abbandonare l'intero match? La partita finisce subito con una sconfitta."
+	_confirm_text.text = tr("Concede game? Lose this game. The match continues. This can't be undone.") \
+		if which == "game" else tr("Concede match? Forfeit the series. Your opponent wins the match. This can't be undone.")
 	_confirm.visible = true
 
 
