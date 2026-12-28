@@ -10,8 +10,11 @@ class StubMain extends RefCounted:
 	func send(type: String, payload: Dictionary) -> bool:
 		sent.append({"type": type, "payload": payload})
 		return true
-	func emit_env(type: String, payload: Dictionary, match_id := "m1") -> void:
-		envelope_received.emit({"type": type, "payload": payload, "matchId": match_id})
+	func emit_env(type: String, payload: Dictionary, match_id := "m1", seq := -1) -> void:
+		var m := {"type": type, "payload": payload, "matchId": match_id}
+		if seq >= 0:
+			m["seq"] = seq
+		envelope_received.emit(m)
 
 
 class FakeApi:
@@ -40,12 +43,15 @@ func before_each() -> void:
 	var r := ApiResult.new()
 	r.ok = true
 	r.status = 200
-	r.data = {"state": _state_with_prompt(), "viewers": []}
+	var st := _state_with_prompt()
+	st["stateSeq"] = 1000
+	r.data = {"state": st, "viewers": []}
 	api.reply = r
 	svc = MatchService.new()
 	svc.api = api
 	add_child_autofree(svc)
 	svc.configure(main)
+	svc.resync_jitter_ms = 0
 
 
 func test_spectate_cannot_act() -> void:
@@ -121,7 +127,7 @@ func test_leave_on_exit() -> void:
 
 func _delta(base_seq: int, extra := {}) -> Dictionary:
 	var d := {"baseSeq": base_seq, "hashV": 2, "patch": {"state": {"turnNumber": 5,
-			"sequenceNumber": base_seq + 1}, "players": [{"i": 0, "life": 7}]}}
+			"sequenceNumber": 42}, "players": [{"i": 0, "life": 7}]}}
 	d.merge(extra, true)
 	return d
 
@@ -130,24 +136,62 @@ func _pings() -> Array:
 	return main.sent.filter(func(m: Dictionary) -> bool: return m["type"] == "PING")
 
 
-func test_delta_applies_and_wrong_base_pings_once() -> void:
+## seq e baseSeq stanno sull'involucro e sono diversi da sequenceNumber.
+func test_delta_uses_envelope_seq_and_state_seq_after_post() -> void:
 	svc.spectate("m1")
 	await wait_frames(2)
-	var seq: int = svc.state.sequence_number
-	main.emit_env("GAME_DELTA", _delta(seq))
-	assert_eq(svc.state.sequence_number, seq + 1)
+	assert_eq(svc._last_seq, 1000, "stateSeq della risposta POST")
+	main.emit_env("GAME_DELTA", _delta(1000), "m1", 1500)
+	assert_eq(svc.state.sequence_number, 42)
 	assert_eq(svc.state.turn_number, 5)
 	assert_eq(svc.state.players[0].life, 7)
+	assert_eq(svc._last_seq, 1500)
 	assert_null(svc.prompt)
 	assert_eq(_pings().size(), 0)
-	# base sbagliata: un PING con seq e causa
-	main.emit_env("GAME_DELTA", _delta(seq + 50))
+	# successivo in catena
+	main.emit_env("GAME_DELTA", _delta(1500), "m1", 1600)
+	assert_eq(svc._last_seq, 1600)
+	assert_eq(_pings().size(), 0)
+
+
+func test_old_or_duplicate_frames_ignored_without_ping() -> void:
+	svc.spectate("m1")
+	await wait_frames(2)
+	main.emit_env("GAME_DELTA", _delta(1000), "m1", 1500)
+	var states := []
+	svc.state_changed.connect(func(s: GameState): states.append(s))
+	main.emit_env("GAME_DELTA", _delta(1000), "m1", 1500)
+	main.emit_env("GAME_DELTA", _delta(7), "m1", 1200)
+	main.emit_env("GAME_STATE", _state_with_prompt(), "m1", 1400)
+	assert_eq(states.size(), 0)
+	assert_eq(svc._last_seq, 1500)
+	assert_eq(_pings().size(), 0)
+
+
+func test_wrong_base_pings_once_with_envelope_seq_and_full_state_resets_limit() -> void:
+	svc.spectate("m1")
+	await wait_frames(2)
+	main.emit_env("GAME_DELTA", _delta(1000), "m1", 1500)
+	main.emit_env("GAME_DELTA", _delta(777), "m1", 1600)
 	assert_eq(_pings().size(), 1)
-	assert_eq(_pings()[0]["payload"], {"matchId": "m1", "seq": seq + 1, "cause": "base"})
-	# secondo delta fuori base subito dopo: nessun nuovo PING
-	main.emit_env("GAME_DELTA", _delta(seq + 60))
+	assert_eq(_pings()[0]["payload"], {"matchId": "m1", "seq": 1500, "cause": "base"})
+	main.emit_env("GAME_DELTA", _delta(778), "m1", 1700)
+	assert_eq(_pings().size(), 1, "limite di frequenza")
+	main.emit_env("GAME_DELTA", _delta(1500, {"hashV": 99}), "m1", 1800)
 	assert_eq(_pings().size(), 1)
-	# hashV sconosciuto: stesso limite
-	main.emit_env("GAME_DELTA", _delta(seq + 1, {"hashV": 99}))
+	assert_eq(svc._last_seq, 1500)
+	# uno stato completo azzera il limite
+	main.emit_env("GAME_STATE", _state_with_prompt(), "m1", 2000)
+	assert_eq(svc._last_seq, 2000)
+	main.emit_env("GAME_DELTA", _delta(5), "m1", 2100)
+	assert_eq(_pings().size(), 2)
+	assert_eq(_pings()[1]["payload"]["seq"], 2000)
+
+
+func test_delta_without_state_asks_resync() -> void:
+	svc.spectating = true
+	svc.match_id = "m1"
+	svc._main_only = true
+	main.emit_env("GAME_DELTA", _delta(1), "m1", 10)
 	assert_eq(_pings().size(), 1)
-	assert_eq(svc.state.sequence_number, seq + 1)
+	assert_eq(_pings()[0]["payload"]["cause"], "delta_gap")

@@ -82,7 +82,7 @@ func _ticket() -> Dictionary:
 func _go_live(acts := true) -> void:
 	server.replies["ATTACH"] = [
 		'{"type":"ATTACHED","payload":{"matchId":"m1","audience":"0","engine":"forge","acts":%s}}' % str(acts).to_lower(),
-		'{"type":"GAME_STATE","payload":%s}' % _fixture(),
+		'{"type":"GAME_STATE","seq":1798382338805017,"payload":%s}' % _fixture(),
 	]
 	main.ticket_replies = [_ticket()]
 	svc.attach("m1")
@@ -192,7 +192,7 @@ func test_reconnect_uses_since_seq_and_no_resend() -> void:
 	assert_has(get_signal_parameters(svc, "connection_changed", 0), "reconnecting")
 	assert_true(await _wait_for(func(): return server.count_of("ATTACH") == 2))
 	var att: Dictionary = server.received.filter(func(r): return r["type"] == "ATTACH")[1]
-	assert_eq(int(att["payload"]["sinceSeq"]), 5676131)
+	assert_eq(int(att["payload"]["sinceSeq"]), 1798382338805017, "seq dell'involucro, non sequenceNumber")
 	assert_true(await _wait_for(func(): return svc.status == "live"))
 	await get_tree().create_timer(0.3).timeout
 	assert_eq(server.count_of("GAME_ACTION"), 1)

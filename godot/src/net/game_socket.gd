@@ -17,6 +17,8 @@ var jar: CookieJar = null
 var ping_interval: float = 25.0
 var pong_timeout: float = 10.0
 var last_url: String = ""
+## `seq` dell'involucro dell'ultimo GAME_STATE ricevuto (-1 se assente): è il valore di `sinceSeq`.
+var last_seq: int = -1
 
 var handshake_timeout: float = 15.0
 
@@ -150,6 +152,7 @@ func _handle_text(text: String) -> void:
 		"ATTACHED":
 			attached.emit(payload)
 		"GAME_STATE":
+			last_seq = Card.to_int(m.get("seq"), -1)
 			var gs := GameState.from_dict(payload)
 			if gs == null:
 				protocol_error.emit("GAME_STATE", "stato non valido")

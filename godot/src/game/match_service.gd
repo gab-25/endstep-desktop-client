@@ -47,6 +47,8 @@ var _ended := false
 var _seen_seq: Dictionary = {}
 var _left := false
 var _last_resync := -1
+## Ritardo casuale massimo prima del PING di risincronizzazione (ms); 0 nei test.
+var resync_jitter_ms := 500
 
 
 ## `main_socket`: EndstepSocket o equivalente. `factory`: se valida sostituisce la creazione
@@ -165,14 +167,19 @@ func _join_spectate() -> void:
 	if gs == null:
 		_end_with_error("Visione non riuscita")
 		return
-	_apply_state(gs)
+	# Dopo il POST la base è `stateSeq` (0 se manca), come il sito.
+	_apply_state(gs, Card.to_int(gs.raw.get("stateSeq"), 0), true)
 	_set_status("live")
 
 
-func _on_delta(p: Dictionary) -> void:
-	# Come il sito: vale solo se parte dallo stato che abbiamo; altrimenti si chiede lo stato.
+## `seq`: seq dell'involucro del GAME_DELTA (-1 se assente).
+func _on_delta(p: Dictionary, seq: int = -1) -> void:
+	if seq >= 0 and seq <= _last_seq:
+		return # vecchio o duplicato: ignorato senza PING, come il sito
 	if state == null:
+		_request_resync("delta_gap")
 		return
+	# Come il sito: vale solo se parte dallo stato che abbiamo; altrimenti si chiede lo stato.
 	if Card.to_int(p.get("baseSeq"), -2) != _last_seq:
 		_request_resync("base")
 		return
@@ -181,15 +188,21 @@ func _on_delta(p: Dictionary) -> void:
 	if gs == null:
 		_request_resync("apply")
 		return
-	_apply_state(gs)
+	_apply_state(gs, seq if seq >= 0 else gs.sequence_number, false)
 
 
-## PING {matchId, seq, cause} sul socket principale, al massimo uno ogni RESYNC_INTERVAL_MS.
+## PING {matchId, seq, cause} sul socket principale, al massimo uno ogni RESYNC_INTERVAL_MS, con
+## un ritardo casuale di 0..resync_jitter_ms (0 = subito).
 func _request_resync(cause: String) -> void:
 	var now := Time.get_ticks_msec()
 	if _last_resync >= 0 and now - _last_resync < RESYNC_INTERVAL_MS:
 		return
 	_last_resync = now
+	if resync_jitter_ms > 0 and is_inside_tree():
+		var session := _session
+		await get_tree().create_timer(randf() * resync_jitter_ms / 1000.0).timeout
+		if session != _session or _ended:
+			return
 	if _main != null:
 		_main.send("PING", {"matchId": match_id, "seq": _last_seq, "cause": cause})
 
@@ -309,7 +322,8 @@ func _on_main_ready(is_ready: bool) -> void:
 
 func _on_main_envelope(msg: Dictionary) -> void:
 	var payload: Dictionary = msg.get("payload") if msg.get("payload") is Dictionary else {}
-	_handle_main(str(msg.get("type", "")), payload, str(msg.get("matchId", payload.get("matchId", ""))))
+	_handle_main(str(msg.get("type", "")), payload, str(msg.get("matchId", payload.get("matchId", ""))),
+			Card.to_int(msg.get("seq"), -1))
 
 
 ## Senza il segnale dell'involucro: il matchId si cerca solo nel payload.
@@ -319,7 +333,7 @@ func _on_main_message(type: String, payload: Dictionary) -> void:
 
 ## `id`: matchId dell'involucro o del payload ("" se assente). Gli id diversi si scartano;
 ## in modalità solo principale si scartano anche i messaggi senza id.
-func _handle_main(type: String, payload: Dictionary, id: String) -> void:
+func _handle_main(type: String, payload: Dictionary, id: String, seq: int = -1) -> void:
 	if id != "" and id != match_id:
 		return
 	if _main_only and id == "" and type in ["GAME_STATE", "GAME_EVENT", "GAME_DELTA", "ACTION_ERROR", "GAME_OVER"]:
@@ -341,12 +355,14 @@ func _handle_main(type: String, payload: Dictionary, id: String) -> void:
 				_end_with_error("La partita è terminata")
 		"GAME_DELTA":
 			if spectating or _main_only:
-				_on_delta(payload)
+				_on_delta(payload, seq)
 		"GAME_STATE":
 			if _main_only:
+				if seq >= 0 and state != null and seq <= _last_seq:
+					return
 				var gs := GameState.from_dict(payload)
 				if gs != null:
-					_apply_state(gs)
+					_apply_state(gs, seq if seq >= 0 else gs.sequence_number, true)
 		"GAME_EVENT":
 			if _main_only:
 				_on_event(payload)
@@ -435,12 +451,18 @@ func _on_attached(info: Dictionary) -> void:
 
 
 func _on_state(gs: GameState) -> void:
-	_apply_state(gs)
+	var seq := _game.last_seq if _game != null else -1
+	if seq >= 0 and state != null and seq <= _last_seq:
+		return
+	_apply_state(gs, seq if seq >= 0 else gs.sequence_number, true)
 
 
-func _apply_state(gs: GameState) -> void:
+## `seq`: seq dell'involucro (o stateSeq dopo il POST di spectate). `full`: stato completo, non delta.
+func _apply_state(gs: GameState, seq: int, full := true) -> void:
 	state = gs
-	_last_seq = gs.sequence_number
+	_last_seq = seq
+	if full:
+		_last_resync = -1
 	if local_seat < 0 and user_name != "" and not spectating:
 		for i in gs.players.size():
 			if gs.players[i].name == user_name:
