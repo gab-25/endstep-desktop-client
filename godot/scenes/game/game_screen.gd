@@ -393,11 +393,10 @@ func _load_backlog() -> void:
 	var path := "/api/matches/%s/backlog" % match_id.uri_encode()
 	var origin := str(chat_socket.get("cell_origin")) if chat_socket != null else ""
 	var bearer := str(chat_socket.get("cell_bearer")) if chat_socket != null else ""
-	var r: ApiResult
-	if origin not in ["", "<null>"] and bearer not in ["", "<null>"]:
-		r = await api.request(HTTPClient.METHOD_GET, origin.trim_suffix("/") + path, null, bearer)
-	else:
-		r = await api.request(HTTPClient.METHOD_GET, path)
+	# Senza credenziali della cell niente richiesta: l'origine principale risponde 421.
+	if origin in ["", "<null>"] or bearer in ["", "<null>"]:
+		return
+	var r: ApiResult = await api.request(HTTPClient.METHOD_GET, origin.trim_suffix("/") + path, null, bearer)
 	if is_instance_valid(self) and r != null and r.ok:
 		apply_backlog(r.data)
 

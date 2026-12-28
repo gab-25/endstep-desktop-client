@@ -42,6 +42,7 @@ var _reconnect := false
 var _fetch_only := false
 var _cleanup_only := false
 var _match_over := false
+var _concede_match_sent := false
 var _last_progress := 0.0
 
 var _api: ApiClient
@@ -68,7 +69,7 @@ var _types_seen: Dictionary = {} # tipo di pendingAction -> numero
 var _actions_sent: Dictionary = {} # tipo di azione -> numero
 var _mulliganed := false
 var _conceded_game := false
-var _conceded_game_id := ""
+var _conceded_game_no := 0 # il gameId è lo stesso in tutte le gare: si usa matchScore.gameNumber
 var _conceded_match := false
 var _tried: Dictionary = {} # "turno:carta" già provata
 var _last_action := ""
@@ -161,6 +162,8 @@ func _run() -> void:
 		g.event_received.connect(func(_e): _bump(_game_counts, "GAME_EVENT"))
 		g.game_over.connect(func(p): _record_over("partita", p))
 		g.action_error.connect(func(p): print("ACTION_ERROR (socket di partita): %s" % JSON.stringify(Redact.value(p))))
+		g.attached.connect(func(info): print("ATTACHED: acts %s, audience %s, chiavi %s" % [info.get("acts"), info.get("audience"), info.keys()]))
+		g.refreshed.connect(func(a): print("REFRESHED: acts %s" % a))
 		return g)
 	root.add_child(_ms)
 	_ms.prompt_changed.connect(func(_p): _on_prompt())
@@ -186,8 +189,18 @@ func _run() -> void:
 
 	var reconnect_done := false
 	_last_progress = _elapsed
+	var last_acts := _ms.acts
+	var last_game_no := -1
 	while not _done and _ms.status != "ended":
 		await process_frame
+		if _ms.acts != last_acts:
+			last_acts = _ms.acts
+			print("acts -> %s (turno %d)" % [last_acts, _ms.state.turn_number if _ms.state != null else -1])
+		var gn := Card.to_int(_ms.state.raw["matchScore"].get("gameNumber"), -1) \
+				if _ms.state != null and _ms.state.raw.get("matchScore") is Dictionary else -1
+		if gn != last_game_no:
+			last_game_no = gn
+			print("gara %d: stato con turno %d, acts %s" % [gn, _ms.state.turn_number if _ms.state != null else -1, _ms.acts])
 		if _elapsed - _last_progress > 120.0 and not _conceded_match:
 			var pr := _ms.prompt
 			print("BLOCCO: nessuno stato da 120 s. MatchService status %s, acts %s, main_only %s, last_seq %d, prompt %s pv %d, can_act %s, principale %s, partita %s" % [
@@ -195,7 +208,7 @@ func _run() -> void:
 				pr.prompt_version if pr != null else -1, _ms.can_act, JSON.stringify(_main_counts),
 				JSON.stringify(_game_counts)])
 			_conceded_match = true
-			_ms.concede_match()
+			_concede_match_sent = _ms.concede_match()
 		if _reconnect and not reconnect_done and _ms.state != null and _ms.state.turn_number >= 3:
 			reconnect_done = true
 			await _verify_reconnect()
@@ -228,26 +241,21 @@ func _on_state() -> void:
 				if st.raw.get("matchScore") is Dictionary else 1
 		if _bo3 and not _conceded_game:
 			_conceded_game = true
-			_conceded_game_id = st.game_id
+			_conceded_game_no = game_no
 			print("turno %d: CONCEDE gara %d (MatchService.concede_game, acts %s)" % [st.turn_number, game_no, _ms.acts])
 			var outcomes := _outcomes.size()
-			_ms.concede_game()
+			print("CONCEDE inviato: %s" % _ms.concede_game())
 			_check_concede(outcomes, game_no)
-		elif not _bo3 or (st.game_id != _conceded_game_id and st.game_id != ""):
+		elif not _bo3 or game_no > _conceded_game_no:
 			_conceded_match = true
 			print("turno %d: CONCEDE_MATCH (gara %d)" % [st.turn_number, game_no])
-			_ms.concede_match()
+			_concede_match_sent = _ms.concede_match()
 
 
-## Diagnosi: se la gara non finisce entro 5 s, CONCEDE sul socket principale (come il sito).
-func _check_concede(outcomes: int, game_no: int) -> void:
-	if await _wait(func() -> bool: return _outcomes.size() > outcomes, 5.0):
-		print("CONCEDE via MatchService: gara finita")
-		return
-	print("CONCEDE via MatchService: nessun GAME_OUTCOME in 5 s, invio sul socket principale")
-	var ok := _sock.send("GAME_ACTION", Messages.game_action(_match_id, GameActions.concede(game_no))["payload"])
+## Solo controllo: la gara deve finire entro 5 s. CONCEDE non si reinvia mai.
+func _check_concede(outcomes: int, _game_no: int) -> void:
 	var done := await _wait(func() -> bool: return _outcomes.size() > outcomes, 5.0)
-	print("CONCEDE sul principale (inviato %s): gara finita %s" % [ok, done])
+	print("CONCEDE via MatchService: gara finita %s" % done)
 
 
 func _on_prompt() -> void:
@@ -268,11 +276,18 @@ func _on_prompt() -> void:
 		_last_action = str(action["type"])
 		_last_sent = action
 		_bump(_actions_sent, _last_action)
+	elif _ms.can_act and _ms.prompt != null and _ms.prompt.prompt_version == pv:
+		# Non partita (principale in riconnessione): come un giocatore che riclicca, si riprova
+		# dopo 1 s. Non è un reinvio: il server non l'ha mai ricevuta.
+		print("azione %s non inviata (socket non pronto): nuovo tentativo tra 1 s" % action["type"])
+		await _wait(func() -> bool: return false, 1.0)
+		_on_prompt()
+		return
 	_on_state()
 
 
-## Come un giocatore: dopo un rifiuto ripete una volta la stessa scelta (se il server chiede di
-## usare il principale, MatchService ci è già passato), poi ripiega sulla scelta più semplice.
+## Dopo un rifiuto si ripiega una volta sulla scelta più semplice (_fallback), mai sulla stessa
+## azione; dopo un SIDEBOARD_SUBMIT o un abbandono respinto non si invia nulla.
 func _on_rejected(msg: String) -> void:
 	_rejections += 1
 	print("ACTION_ERROR: %s" % Redact.text(msg))
@@ -282,12 +297,16 @@ func _on_rejected(msg: String) -> void:
 	var pv := p.prompt_version
 	var tries := int(_retries.get(pv, 0))
 	_retries[pv] = tries + 1
-	if tries >= 2:
+	if tries >= 1:
 		return
 	await _wait(func() -> bool: return false, ACTION_DELAY)
 	if _ms.prompt == null or _ms.prompt.prompt_version != pv or not _ms.can_act:
 		return
-	var a := _last_sent if tries == 0 and not _last_sent.is_empty() else _fallback(p)
+	if str(_last_sent.get("type", "")) in ["SIDEBOARD_SUBMIT", "SIDEBOARD_WITHDRAW", "CONCEDE", "CONCEDE_MATCH"]:
+		return
+	var a := _fallback(p)
+	if a == _last_sent:
+		return
 	if _ms.send_action(a):
 		_last_action = str(a["type"])
 		_last_sent = a
@@ -338,7 +357,7 @@ func _choose(p: PendingAction) -> Dictionary:
 			# Non pagabile in automatico (`canAutoPay` false: il server offre anche magie che non si
 			# possono pagare) o AUTO_PAY non è bastato: si annulla.
 			if _last_action == "AUTO_PAY" or p.raw.get("canAutoPay") == false:
-				return GameActions.decline() if p.raw.get("cancelIsDecline") == true else GameActions.cancel()
+				return GameActions.cancel() # sempre CANCEL, come il sito (anche con cancelIsDecline)
 			return GameActions.auto_pay()
 		"DECLARE_ATTACKERS":
 			var ids := []
@@ -473,6 +492,8 @@ func _on_main_envelope(msg: Dictionary) -> void:
 			_bump(_main_after_reconnect, type)
 	if _reconnected and type == "GAME_ATTACH_TICKET":
 		_attach_sent_after_reconnect += 1
+	if type in ["ERROR", "ACTION_ERROR", "ACTION_REFUSED"]:
+		print("principale %s: %s" % [type, JSON.stringify(Redact.value(p))])
 	match type:
 		"REPLAY_READY":
 			_replay_ready.append(p)
@@ -750,7 +771,8 @@ func _abort(why: String) -> void:
 
 
 func _cleanup_and_quit(code: int) -> void:
-	if _match_id != "" and _sock != null and not _match_over:
+	# CONCEDE_MATCH una volta sola: se è già partito non si rimanda.
+	if _match_id != "" and _sock != null and not _match_over and not _concede_match_sent:
 		var ok := _sock.send("GAME_ACTION", Messages.game_action(_match_id, GameActions.concede_match())["payload"])
 		print("pulizia: CONCEDE_MATCH inviato %s" % ok)
 		await _wait(func() -> bool: return _match_over, 8.0, true)

@@ -150,6 +150,11 @@ func _start_bot_match(home: Control, decks: OptionButton, play: Button, status: 
 		play.disabled = false
 		decks.disabled = false
 		return
+	if BotMatch.resumed:
+		status.text = "Riprendi la partita già aperta"
+		await get_tree().create_timer(1.2).timeout
+		if not is_instance_valid(home) or _current != home:
+			return
 	var screen: GameScreen = GAME_SCREEN.instantiate()
 	screen.closed.connect(func() -> void: _show_home())
 	_swap(screen)

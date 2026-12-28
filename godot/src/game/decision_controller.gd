@@ -582,8 +582,11 @@ func _render() -> void:
 			msg = _prompt.message if _prompt.message != "" else "Paga il costo"
 			sub = "Clic sulle terre evidenziate, oppure paga in automatico."
 			if _prompt.raw.get("cancellable") != false:
-				buttons.append({"label": "Annulla", "action": _cancel_payment})
+				buttons.append({"label": "Rifiuta" if _prompt.raw.get("cancelIsDecline") == true else "Annulla",
+					"action": _cancel_payment})
+			# Come il sito (`autoPayRefused`): con canAutoPay false il pagamento automatico non c'è.
 			buttons.append({"label": "Paga in automatico", "primary": true,
+				"disabled": _prompt.raw.get("canAutoPay") == false,
 				"action": func() -> void: _send(GameActions.auto_pay())})
 		"DECLARE_ATTACKERS":
 			for id in _option_ids():
@@ -685,8 +688,10 @@ static func _zone_name(zone: String) -> String:
 
 # --- PRIORITY e PAY_MANA ------------------------------------------------------------------------
 
+## Sempre CANCEL, come il sito (`onCancel: {type: "CANCEL"}` in GameView; `cancelIsDecline` cambia
+## solo il senso, "Didn't pay"). Confermato dal replay pauper (pv 263).
 func _cancel_payment() -> void:
-	_send(GameActions.decline() if _prompt.raw.get("cancelIsDecline") == true else GameActions.cancel())
+	_send(GameActions.cancel())
 
 
 func _play(id: int) -> void:

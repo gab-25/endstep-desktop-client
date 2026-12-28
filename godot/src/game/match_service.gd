@@ -7,9 +7,11 @@ extends GameFeed
 
 ## Azioni senza promptVersion.
 const EXEMPT := ["SET_PHASE_STOPS", "SET_AUTO_YIELDS", "CONCEDE", "CONCEDE_MATCH"]
-## Azioni che vanno sempre sul socket principale: dal vivo (Task 18) sul socket di partita ricevono
-## ACTION_ERROR `not_direct` (CONCEDE e CONCEDE_MATCH hanno le loro funzioni).
-const VIA_MAIN := ["SIDEBOARD_SUBMIT"]
+## Azioni che vanno sempre sul socket principale, come il sito (`useWebSocket-*.js`, insieme `Ne`):
+## sul socket di partita ricevono ACTION_ERROR `not_direct` (visto dal vivo, Task 18).
+const VIA_MAIN := ["CONCEDE", "CONCEDE_MATCH", "SIDEBOARD_SUBMIT", "SIDEBOARD_WITHDRAW", "CHEAT"]
+## Codici di ACTION_ERROR del socket di partita che tolgono il diritto di agire da lì (sito: `Pe`).
+const ACTS_LOST := ["not_allowed", "act_expired", "not_here", "not_direct"]
 const RESYNC_INTERVAL_MS := 5500
 const MAX_REFUSALS := 3
 const MAX_RECONNECTS := 5
@@ -24,6 +26,9 @@ var ticket_timeout: float = 10.0
 ## Attesa massima del socket principale (o del primo stato in modalità solo principale).
 var main_wait_timeout: float = 60.0
 var main_poll_interval: float = 1.0
+## Rinnovo del diritto di agire dal socket di partita (sito: `je` = 60 s): GAME_ATTACH sul principale,
+## ticket al socket di partita con REFRESH, risposta REFRESHED {acts}. 0 = disattivato.
+var acts_refresh_interval: float = 60.0
 var audience: String = ""
 var acts: bool = false
 ## Spettatore (`spectate`): nessuna azione, nessuna richiesta, posto -1.
@@ -50,6 +55,9 @@ var _ended := false
 var _seen_seq: Dictionary = {}
 var _left := false
 var _last_resync := -1
+var _last_via_main := false # l'ultima azione è partita dal principale
+var _refresh_asked := false
+var _refresh_timer: Timer = null
 ## Ritardo casuale massimo prima del PING di risincronizzazione (ms); 0 nei test.
 var resync_jitter_ms := 500
 
@@ -220,6 +228,7 @@ func concede_game() -> bool:
 	if state != null and state.raw.get("matchScore") is Dictionary:
 		n = Card.to_int(state.raw["matchScore"].get("gameNumber"), 1)
 	_last_action_pv = -1
+	_last_via_main = true
 	var env := Messages.game_action(match_id, GameActions.concede(n))
 	return _main.send(env["type"], env["payload"])
 
@@ -228,6 +237,8 @@ func concede_game() -> bool:
 func concede_match() -> bool:
 	if _ended or _main == null or spectating:
 		return false
+	_last_action_pv = -1
+	_last_via_main = true
 	var env := Messages.game_action(match_id, {"type": "CONCEDE_MATCH"})
 	return _main.send(env["type"], env["payload"])
 
@@ -269,11 +280,14 @@ func _dispatch(action: Dictionary, with_version: bool) -> bool:
 
 func _route(env: Dictionary) -> bool:
 	if _main_only or VIA_MAIN.has(str(env["payload"].get("type", ""))):
+		_last_via_main = true
 		return _main.send(env["type"], env["payload"])
 	# Come il sito: sul socket di partita solo se ATTACHED dice acts true, altrimenti sul principale.
 	# Con acts true e socket assente (riconnessione) non si ripiega sul principale.
 	if acts:
+		_last_via_main = false
 		return _game != null and _game.send_action(env)
+	_last_via_main = true
 	return _main.send(env["type"], env["payload"])
 
 
@@ -328,6 +342,13 @@ func _on_main_ready(is_ready: bool) -> void:
 		return
 	if is_ready and _waiting_main and not _ended:
 		_request_ticket()
+	elif is_ready and not _ended and not _main_only and _game != null and status == "live":
+		# Come il sito dopo una riconnessione del principale: si dichiara di nuovo il socket di
+		# partita e (in più rispetto al sito, che aspetta il timer) si rinnova subito `acts`, che dal
+		# vivo scadeva (`act_expired`) dopo la riconnessione.
+		_main.send("GAME_ATTACH_STATE", {"matchId": match_id, "attached": true})
+		_refresh_asked = false
+		_refresh_acts(true)
 
 
 func _on_main_envelope(msg: Dictionary) -> void:
@@ -350,7 +371,9 @@ func _handle_main(type: String, payload: Dictionary, id: String, seq: int = -1) 
 		return
 	match type:
 		"GAME_ATTACH_TICKET":
-			if _awaiting_ticket and id == match_id:
+			if _refresh_asked and id == match_id and _game != null and not _awaiting_ticket:
+				_on_refresh_ticket(payload)
+			elif _awaiting_ticket and id == match_id:
 				_awaiting_ticket = false
 				_on_ticket(payload)
 		"GAME_OVER":
@@ -358,7 +381,8 @@ func _handle_main(type: String, payload: Dictionary, id: String, seq: int = -1) 
 			if not _ended and _is_match_over(payload):
 				_finish_match(payload)
 		"ACTION_ERROR":
-			if _main_only or not acts:
+			# Anche con acts true se l'ultima azione è partita dal principale (sideboard, abbandono).
+			if _main_only or not acts or _last_via_main:
 				_on_action_error(payload)
 		"SPECTATE_ENDED":
 			if spectating and not _ended:
@@ -437,6 +461,8 @@ func _open_game(path: String, ticket: String) -> void:
 	_game.action_error.connect(_on_action_error)
 	_game.game_over.connect(_on_game_over)
 	_game.closed.connect(_on_game_closed.bind(_game))
+	if _game.has_signal("refreshed"):
+		_game.refreshed.connect(_on_refreshed)
 	var origin := cell_origin
 	if origin == "" and _main != null:
 		origin = str(_main.get("cell_origin"))
@@ -456,9 +482,48 @@ func _on_attached(info: Dictionary) -> void:
 	acts = info.get("acts") == true
 	_refusals = 0
 	_failed_reconnects = 0
+	_refresh_asked = false
 	if audience.is_valid_int():
 		local_seat = int(audience)
+	# Come il sito: si dichiara al principale che la partita arriva dal socket diretto.
+	if _main != null:
+		_main.send("GAME_ATTACH_STATE", {"matchId": match_id, "attached": true})
+	_start_refresh_timer()
 	_set_status("live")
+
+
+# --- rinnovo di acts (sito: refreshTimer, REFRESH/REFRESHED) --------------------------
+
+func _start_refresh_timer() -> void:
+	if acts_refresh_interval <= 0.0 or not is_inside_tree():
+		return
+	if _refresh_timer == null:
+		_refresh_timer = Timer.new()
+		_refresh_timer.timeout.connect(func() -> void: _refresh_acts(false))
+		add_child(_refresh_timer)
+	_refresh_timer.start(acts_refresh_interval)
+
+
+## GAME_ATTACH sul principale per un nuovo ticket. Come il sito, il rinnovo periodico solo finché
+## `acts` vale; `force` (dopo una riconnessione del principale) anche se è già decaduto.
+func _refresh_acts(force: bool) -> void:
+	if _ended or _main_only or _game == null or status != "live" or _refresh_asked or _awaiting_ticket:
+		return
+	if not acts and not force:
+		return
+	if _main.send("GAME_ATTACH", Messages.game_attach(match_id)["payload"]):
+		_refresh_asked = true
+
+
+func _on_refresh_ticket(p: Dictionary) -> void:
+	_refresh_asked = false
+	var ticket := "" if p.has("refused") else str(p.get("ticket", ""))
+	if ticket == "" or not _game.has_method("send_message") or not _game.send_message("REFRESH", {"ticket": ticket}):
+		acts = false
+
+
+func _on_refreshed(now_acts: bool) -> void:
+	acts = now_acts
 
 
 func _on_state(gs: GameState) -> void:
@@ -513,16 +578,14 @@ static func _prompt_differs(a: PendingAction, b: PendingAction) -> bool:
 
 func _on_action_error(payload: Dictionary) -> void:
 	var msg := str(payload.get("message", payload.get("error", "Azione respinta")))
-	if payload.get("retryOnMain") == true:
-		# Dal vivo (Task 18): `act_expired` (gara 2 di un al meglio di 3) o `not_direct` (sideboard)
-		# sul socket di partita. L'azione non è stata applicata e non si reinvia. Da qui si usa solo
-		# il principale (azioni e stato, che il principale porta comunque con il matchId): con il
-		# socket di partita non più "diretto" la partita si bloccava.
-		if not _main_only:
-			_enter_main_only()
+	# Come il sito: questi codici tolgono `acts`, le azioni successive vanno sul principale; lo
+	# stato continua ad arrivare dal socket di partita (niente modalità solo principale). Il sito
+	# reinvia da solo sul principale l'azione respinta con `retryOnMain`; qui no (Global
+	# Constraints): la richiesta si riattiva e l'utente risponde di nuovo.
+	if ACTS_LOST.has(str(payload.get("code", ""))):
 		acts = false
-		if not payload.has("message"):
-			msg = "Azione non accettata: riprova."
+	if payload.get("retryOnMain") == true and not payload.has("message"):
+		msg = "Azione non accettata: riprova."
 	# Riattiva solo se l'ultima azione rispondeva alla richiesta corrente.
 	if prompt != null and local_seat >= 0 and _last_action_pv >= 0 and _last_action_pv == prompt.prompt_version:
 		can_act = true

@@ -64,6 +64,27 @@ func test_bot_match_sequence() -> void:
 		assert_false(r["headers"].has("cookie"), "niente cookie verso la cell")
 
 
+## 421 CELL_MISDIRECTED: bearer per l'altra cell (POST /api/cells/token, con i cookie) e nuovo
+## tentativo; le chiamate successive usano la nuova cell.
+func test_cell_misdirected_gets_token_and_retries() -> void:
+	http.set_route_seq("/api/lobbies", [
+		{"status": 421, "body": '{"code":"CELL_MISDIRECTED","cell":"c2","origin":"x"}', "headers": JSON_H},
+		{"status": 201, "body": '{"id":"L9"}', "headers": JSON_H},
+	])
+	http.set_route("/api/cells/token", 200, '{"origin":"%s","bearer":"ecb2.other"}' % http.url(), JSON_H)
+	http.set_route("/api/lobbies/L9", 200, "{}", JSON_H)
+	http.set_route("/api/lobbies/L9/seats/me/deck", 200, "{}", JSON_H)
+	http.set_route("/api/lobbies/L9/launch", 201, '{"matchId":"M9"}', JSON_H)
+	var id: String = await BotMatch.start("D7", api, sock)
+	assert_eq(id, "M9")
+	assert_eq(_calls(), ["POST /api/lobbies", "POST /api/cells/token", "POST /api/lobbies",
+		"PATCH /api/lobbies/L9", "PUT /api/lobbies/L9/seats/me/deck", "POST /api/lobbies/L9/launch"])
+	assert_eq(_body(1), {"cell": "c2"})
+	assert_false(http.requests[1]["headers"].has("authorization"), "token chiesto con i cookie")
+	for i in [2, 3, 4, 5]:
+		assert_eq(http.requests[i]["headers"].get("authorization"), "Bearer ecb2.other")
+
+
 func test_bot_match_failure_closes_lobby() -> void:
 	http.set_route("/api/lobbies", 201, '{"id":"L2"}', JSON_H)
 	http.set_route("/api/lobbies/L2", 200, "{}", JSON_H)

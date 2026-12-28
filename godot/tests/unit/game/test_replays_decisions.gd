@@ -114,7 +114,7 @@ func test_replays_decisions_roundtrip() -> void:
 	var failures: Array = []
 	var checked := 0
 	var kinds := {}
-	var known: Array = []
+	var skipped := 0
 	for path in replay_paths():
 		var rf := ReplayFile.load(path)
 		if rf == null:
@@ -125,29 +125,26 @@ func test_replays_decisions_roundtrip() -> void:
 		for pair in decision_pairs(rf):
 			var st: Dictionary = pair["state"]
 			var rec: Dictionary = pair["action"]
+			if _not_offered_by_site(st["pendingAction"], rec):
+				skipped += 1
+				continue
 			var got := _try_all(st, rec)
 			checked += 1
 			var pa: Dictionary = st["pendingAction"]
 			var kind := "%s/%s -> %s" % [pa.get("type"), pa.get("contextType"), rec["type"]]
 			kinds[kind] = int(kinds.get(kind, 0)) + 1
-			if not got.has(str(rec["type"])) and _known_gap(pa, rec, got):
-				known.append("%s pv %s: %s" % [path.get_file(), pa.get("promptVersion"), kind])
-			elif not got.has(str(rec["type"])):
+			if not got.has(str(rec["type"])):
 				failures.append("%s pv %s: %s, il controller produce %s" % [path.get_file(),
 					pa.get("promptVersion"), kind, got])
-	gut.p("richieste verificate: %d, tipi: %s" % [checked, kinds.keys()])
-	if not known.is_empty():
-		gut.p("differenze note dal sito: %s" % [known])
+	gut.p("richieste verificate: %d (saltate %d), tipi: %s" % [checked, skipped, kinds.keys()])
 	assert_gt(checked, 0)
 	assert_eq(failures, [], "richieste senza un'azione dello stesso tipo")
 
 
-## Differenze note tra il controller e quanto registrato dal sito, da chiarire (vedi report del
-## Task 18): PAY_MANA con `cancelIsDecline` (pagamento per Spell Pierce dell'avversario, senza
-## `canAutoPay`) a cui il sito ha risposto CANCEL, mentre il controller manda DECLINE (Task 12).
-static func _known_gap(pa: Dictionary, rec: Dictionary, got: Array) -> bool:
-	return pa.get("type") == "PAY_MANA" and pa.get("cancelIsDecline") == true \
-		and rec.get("type") == "CANCEL" and got.has("DECLINE")
+## Risposte registrate da tools/play_bot_game.gd che l'interfaccia del sito non offre: AUTO_PAY
+## con `canAutoPay` false (il sito disattiva il pagamento automatico, `autoPayRefused`).
+static func _not_offered_by_site(pa: Dictionary, rec: Dictionary) -> bool:
+	return pa.get("type") == "PAY_MANA" and pa.get("canAutoPay") == false and rec.get("type") == "AUTO_PAY"
 
 
 ## Tipi di azione che il controller produce per la richiesta di `st`, provando la scelta registrata

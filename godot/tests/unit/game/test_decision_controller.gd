@@ -457,8 +457,18 @@ func test_pay_mana_tap_and_cancel() -> void:
 	_click(1)
 	assert_eq(feed.sent, [GameActions.tap_mana(1)])
 	feed.push(_pay_state(true, 62))
-	_bar().button("Annulla").pressed.emit()
-	assert_eq(feed.sent[1], GameActions.decline(), "cancelIsDecline")
+	assert_null(_bar().button("Annulla"))
+	_bar().button("Rifiuta").pressed.emit()
+	assert_eq(feed.sent[1], GameActions.cancel(), "cancelIsDecline: CANCEL come il sito, cambia solo l'etichetta")
+
+
+func test_pay_mana_auto_disabled_without_can_auto_pay() -> void:
+	var d := _pay_state()
+	d["pendingAction"]["canAutoPay"] = false
+	feed.push(d)
+	assert_true(_bar().button("Paga in automatico").disabled)
+	feed.push(_pay_state(false, 70))
+	assert_false(_bar().button("Paga in automatico").disabled)
 
 
 func test_auto_pass_until_end_turn() -> void:

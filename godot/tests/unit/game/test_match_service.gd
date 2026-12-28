@@ -517,10 +517,13 @@ func test_sideboard_submit_goes_on_main() -> void:
 	assert_true(svc.acts, "le altre azioni restano sul socket di partita")
 
 
-## Dal vivo (Task 18): nella gara 2 di un al meglio di 3 il socket di partita risponde a ogni azione
-## ACTION_ERROR {code: "act_expired", retryOnMain: true}. Nessun reinvio automatico: la richiesta
-## si riattiva e le azioni successive vanno sul principale.
+## Dal vivo (Task 18): nella gara 2 di un al meglio di 3 il socket di partita rispondeva
+## ACTION_ERROR {code: "act_expired", retryOnMain: true}. Come il sito: `acts` decade e le azioni
+## successive vanno sul principale, lo stato continua dal socket di partita. Nessun reinvio
+## automatico (il sito lo fa, i Global Constraints no) e la partita non si chiude per l'attesa
+## del principale.
 func test_retry_on_main_switches_route_without_resending() -> void:
+	svc.main_wait_timeout = 0.2
 	await _go_live()
 	watch_signals(svc)
 	assert_true(svc.send_action({"type": "PASS_PRIORITY"}))
@@ -529,18 +532,66 @@ func test_retry_on_main_switches_route_without_resending() -> void:
 	assert_true(await _wait_for(func(): return svc.can_act))
 	assert_signal_emitted(svc, "action_rejected")
 	assert_false(svc.acts)
-	await get_tree().create_timer(0.3).timeout
+	await get_tree().create_timer(0.5).timeout
+	assert_eq(svc.status, "live", "nessuna chiusura per mancanza di stato dal principale")
+	assert_eq(svc.end_reason, "")
 	assert_eq(main.count_of("GAME_ACTION"), 0, "nessun reinvio automatico")
 	assert_eq(server.count_of("GAME_ACTION"), 1)
 	assert_true(svc.send_action({"type": "PASS_PRIORITY"}))
 	assert_eq(main.count_of("GAME_ACTION"), 1, "la nuova risposta va sul principale")
 	assert_eq(int(main.sent[main.sent.size() - 1]["payload"]["promptVersion"]), svc.prompt.prompt_version)
-	# Da qui lo stato arriva dal principale (modalità solo principale, come il sito).
+	# Lo stato continua dal socket di partita; quello del principale è un duplicato.
 	var d: Dictionary = JSON.parse_string(_fixture())
 	d["sequenceNumber"] = 777
 	d["pendingAction"]["promptVersion"] = 50
 	main.emit_env("GAME_STATE", d, "m1", 10)
-	assert_eq(svc.state.sequence_number, 777, "stato dal principale")
+	assert_ne(svc.state.sequence_number, 777, "principale ignorato")
+	server.send_all('{"type":"GAME_STATE","seq":1798382338805099,"payload":%s}' % JSON.stringify(d))
+	assert_true(await _wait_for(func(): return svc.state.sequence_number == 777))
 	assert_eq(svc.prompt.prompt_version, 50)
 	assert_true(svc.can_act)
+
+
+## Il rifiuto di un'azione partita dal principale (SIDEBOARD_SUBMIT) arriva sul principale anche
+## con acts true: la finestra deve riattivarsi.
+func test_main_action_error_after_via_main_action_reenables() -> void:
+	await _go_live()
+	watch_signals(svc)
+	assert_true(svc.send_action(GameActions.sideboard_submit([0])))
+	assert_false(svc.can_act)
+	main.emit_env("ACTION_ERROR", {"message": "Deck non valido"})
+	assert_true(svc.can_act)
+	assert_signal_emitted_with_parameters(svc, "action_rejected", ["Deck non valido"])
+
+
+## Come il sito: dopo ATTACHED, GAME_ATTACH_STATE sul principale; ogni acts_refresh_interval un
+## GAME_ATTACH sul principale, il ticket va al socket di partita con REFRESH e REFRESHED aggiorna acts.
+func test_acts_refresh_cycle() -> void:
+	svc.acts_refresh_interval = 0.3
+	await _go_live()
+	assert_true(await _wait_for(func(): return main.count_of("GAME_ATTACH_STATE") == 1))
+	main.ticket_replies = [{"path": "/play/x/ws", "ticket": "tk2", "expiresAt": 2}]
+	assert_true(await _wait_for(func(): return main.count_of("GAME_ATTACH") == 2))
+	assert_true(await _wait_for(func(): return server.count_of("REFRESH") == 1))
+	var r: Dictionary = server.received.filter(func(m): return m["type"] == "REFRESH")[0]
+	assert_eq(r["payload"]["ticket"], "tk2")
+	assert_eq(server.count_of("ATTACH"), 1, "nessun nuovo socket")
+	server.send_all('{"type":"REFRESHED","payload":{"acts":false}}')
+	assert_true(await _wait_for(func(): return not svc.acts))
 	assert_eq(svc.status, "live")
+
+
+## Dopo una riconnessione del principale (dal vivo poi `act_expired`): GAME_ATTACH_STATE e rinnovo
+## immediato di acts, anche se era già decaduto.
+func test_main_reconnect_refreshes_acts() -> void:
+	svc.acts_refresh_interval = 0.0
+	await _go_live()
+	svc.acts = false
+	main.ticket_replies = [{"path": "/play/x/ws", "ticket": "tk3", "expiresAt": 2}]
+	main.ready_changed.emit(false)
+	main.ready_changed.emit(true)
+	assert_eq(main.count_of("GAME_ATTACH_STATE"), 2)
+	assert_true(await _wait_for(func(): return server.count_of("REFRESH") == 1))
+	server.send_all('{"type":"REFRESHED","payload":{"acts":true}}')
+	assert_true(await _wait_for(func(): return svc.acts))
+	assert_eq(server.count_of("ATTACH"), 1)

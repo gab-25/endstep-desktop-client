@@ -170,6 +170,20 @@ func test_backlog_from_cell_with_bearer() -> void:
 	assert_eq(http.requests[0]["headers"].get("authorization"), "Bearer ecb1.test")
 
 
+func test_backlog_skipped_without_cell_credentials() -> void:
+	var http := FakeHttpServer.new()
+	add_child_autofree(http)
+	http.start()
+	var api := ApiClient.new()
+	api.base_url = http.url()
+	add_child_autofree(api)
+	screen.api = api
+	feed.connection_changed.emit("reconnecting")
+	feed.connection_changed.emit("live")
+	await get_tree().create_timer(0.3).timeout
+	assert_eq(http.requests.size(), 0, "niente richiesta all'origine principale (421)")
+
+
 func test_chat_receives_and_sends() -> void:
 	sock.envelope_received.emit({"type": "CHAT", "matchId": "m1", "timestamp": 3000,
 		"payload": {"message": "hey", "messageId": "c", "userId": "u2", "username": "Bot"}})

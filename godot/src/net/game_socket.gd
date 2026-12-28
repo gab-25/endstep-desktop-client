@@ -8,6 +8,8 @@ signal state_received(state: GameState)
 signal event_received(event: Dictionary)
 signal action_error(payload: Dictionary)
 signal game_over(payload: Dictionary)
+## Risposta a REFRESH {ticket}: il diritto di agire da questo socket è rinnovato o no.
+signal refreshed(acts: bool)
 signal closed(reason: String)
 signal protocol_error(where: String, detail: String)
 
@@ -90,6 +92,14 @@ func send_action(action: Dictionary) -> bool:
 	return true
 
 
+## Messaggio di controllo (es. REFRESH {ticket}). Il payload non si logga: può contenere un ticket.
+func send_message(type: String, payload: Dictionary) -> bool:
+	if _peer == null or _peer.get_ready_state() != WebSocketPeer.STATE_OPEN:
+		return false
+	Log.info("game ws >> " + type)
+	return _peer.send_text(Messages.encode(type, payload)) == OK
+
+
 func _process(delta: float) -> void:
 	if _peer == null:
 		return
@@ -164,6 +174,8 @@ func _handle_text(text: String) -> void:
 			action_error.emit(payload)
 		"GAME_OVER":
 			game_over.emit(payload)
+		"REFRESHED":
+			refreshed.emit(payload.get("acts") == true)
 		"GAME_DELTA":
 			Log.warn("game ws: GAME_DELTA inatteso, invio RESYNC")
 			if _peer != null:
