@@ -18,6 +18,9 @@ class SnapFeed:
 		prompt_changed.emit(prompt)
 	func send_action(_a: Dictionary) -> bool:
 		return false
+	## Come MatchService: con questo metodo le file delle fasi mostrano gli stop e accettano clic.
+	func set_phase_stops(_my: Array, _opp: Array, _apu: Dictionary = {}) -> void:
+		pass
 
 
 static func _card(id: int, name: String, extra := {}) -> Dictionary:

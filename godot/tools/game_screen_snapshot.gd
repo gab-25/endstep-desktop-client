@@ -20,6 +20,9 @@ class FeedStub:
 		prompt = state.pending_action
 		state_changed.emit(state)
 		prompt_changed.emit(prompt)
+	## Come MatchService: con questo metodo le file delle fasi mostrano gli stop e accettano clic.
+	func set_phase_stops(_my: Array, _opp: Array, _apu: Dictionary = {}) -> void:
+		pass
 
 
 func _init() -> void:
