@@ -185,6 +185,12 @@ func title() -> String:
 	return tr("Choose targets") if _p.type == "CHOOSE_TARGETS" else tr("Choose cards")
 
 
+## Larghezza utile: fino a 7 carte per riga (più la barra di scorrimento), almeno i filtri.
+func preferred_width() -> float:
+	var n := clampi(_opts.size(), 1, 7)
+	return maxf(n * (CARD_SIZE.x + 10.0) - 10.0 + 16.0, 640.0)
+
+
 func subtitle() -> String:
 	return DecisionOverlays.with_source(_p.message, _p)
 

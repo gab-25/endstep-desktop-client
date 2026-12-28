@@ -52,6 +52,12 @@ func _hand(st: GameState) -> Array[Card]:
 	return out
 
 
+## Larghezza utile del contenuto: le carte della mano su una riga.
+func preferred_width() -> float:
+	var n := maxi(_count, 1)
+	return n * CARD_SIZE.x + (n - 1) * 12.0
+
+
 func card_count() -> int:
 	return _count
 

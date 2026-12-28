@@ -36,6 +36,11 @@ const ORDER_TYPES := ["ORDER_BLOCKERS", "ORDER_ATTACKERS", "ORDER_ABILITIES"]
 ## Larghezza della finestra rispetto allo schermo, per tipo (come il mockup).
 const WIDTHS := {"mulligan": 0.7, "choose": 0.72, "arrange": 0.70, "damage": 0.66,
 	"sideboard": 0.84, "generic": 0.5}
+## Larghezza massima della finestra: a risoluzioni grandi segue il contenuto fino a qui.
+const MAX_PANEL_WIDTH := 1280.0
+const MIN_PANEL_WIDTH := 480.0
+## Margini interni della finestra (sinistra + destra).
+const PANEL_PAD := 44.0
 
 ## `func(action: Dictionary) -> bool`.
 var send: Callable = Callable()
@@ -461,8 +466,15 @@ func _set_open(open: bool) -> void:
 
 func _fit_width() -> void:
 	var w := size.x if size.x > 0.0 else get_viewport_rect().size.x
-	_panel.custom_minimum_size.x = maxf(480.0, w * float(WIDTHS.get(_kind, 0.6)))
-	_src.custom_minimum_size.x = _panel.custom_minimum_size.x - 44.0
+	# Tetto: una frazione dello schermo (finestre strette) e MAX_PANEL_WIDTH (schermi grandi).
+	var cap := minf(MAX_PANEL_WIDTH, w * float(WIDTHS.get(_kind, 0.6)))
+	var want := cap
+	if _body != null and _body.has_method("preferred_width"):
+		want = float(_body.preferred_width()) + PANEL_PAD
+	_panel.custom_minimum_size.x = maxf(MIN_PANEL_WIDTH, minf(want, cap))
+	_src.custom_minimum_size.x = _panel.custom_minimum_size.x - PANEL_PAD
+	# La finestra è in un CenterContainer: tornando alla misura minima resta centrata.
+	_panel.size.x = _panel.custom_minimum_size.x
 
 
 static func _set_text(l: Label, text: String) -> void:

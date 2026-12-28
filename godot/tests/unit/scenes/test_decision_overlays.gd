@@ -679,9 +679,34 @@ func test_footer_buttons_right_aligned_without_info() -> void:
 	assert_true(row.size_flags_horizontal & Control.SIZE_EXPAND != 0, "senza testo i bottoni restano a destra")
 
 
+func _window() -> Control:
+	return ov.get_node("Veil").get_parent().get_child(1).get_child(0) as Control
+
+
 func test_fit_width_follows_resize() -> void:
 	_show(_mulligan(), _hand7())
 	ov.set_anchors_preset(Control.PRESET_TOP_LEFT)
-	ov.size = Vector2(2000, 1000)
-	var w := (ov.get_node("Veil").get_parent().get_child(1).get_child(0) as Control).custom_minimum_size.x
-	assert_almost_eq(w, 2000 * 0.7, 1.0)
+	ov.size = Vector2(1000, 700)
+	assert_almost_eq(_window().custom_minimum_size.x, 1000 * 0.7, 1.0, "finestra stretta: la frazione dello schermo")
+
+
+## A risoluzioni grandi la finestra segue il contenuto (7 carte da 140 + spazi + margini), con un
+## massimo, ed è centrata: niente pannello da 1870 px con le carte in mezzo.
+func test_overlay_width_fits_content_when_large() -> void:
+	_show(_mulligan(), _hand7())
+	ov.set_anchors_preset(Control.PRESET_TOP_LEFT)
+	ov.size = Vector2(2560, 1440)
+	await wait_process_frames(3)
+	var want := 7 * 140.0 + 6 * 12.0 + 44.0
+	assert_almost_eq(_window().custom_minimum_size.x, want, 1.0)
+	assert_almost_eq(_window().size.x, want, 2.0)
+	var r := _window().get_global_rect()
+	assert_almost_eq(r.get_center().x, ov.get_global_rect().get_center().x, 2.0, "centrata")
+	# Pochi bersagli: finestra piccola, non metà schermo.
+	_show(_library_prompt())
+	await wait_process_frames(3)
+	assert_lt(_window().size.x, 1000.0)
+	# Il sideboard resta largo ma con un tetto.
+	_show(_sideboard(), [], _sb_extra())
+	await wait_process_frames(3)
+	assert_lte(_window().custom_minimum_size.x, DecisionOverlays.MAX_PANEL_WIDTH)

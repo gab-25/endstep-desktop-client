@@ -253,6 +253,12 @@ func title() -> String:
 	return tr("Assign damage") if _p.type == "ASSIGN_DAMAGE" else tr("Divide the shield")
 
 
+## Larghezza utile: una colonna per bersaglio.
+func preferred_width() -> float:
+	var n := maxi(_targets.size(), 1)
+	return maxf(n * (CARD_SIZE.x + 22.0) - 22.0, 560.0)
+
+
 func subtitle() -> String:
 	return DecisionOverlays.with_source(_p.message, _p)
 

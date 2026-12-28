@@ -155,6 +155,11 @@ func title() -> String:
 	return tr("Decision")
 
 
+## Bottoni e testo: una finestra media.
+func preferred_width() -> float:
+	return 640.0
+
+
 func subtitle() -> String:
 	var t := DecisionOverlays.with_source(_p.message, _p)
 	return t if t != "" else tr("The game asks for a decision.")

@@ -249,6 +249,14 @@ func title() -> String:
 	return tr("Arrange Cards")
 
 
+## Larghezza utile: le carte su una riga per corsia (al massimo 6), due corsie affiancate per
+## scry e surveil.
+func preferred_width() -> float:
+	var n := clampi(_cards.size(), 1, 6)
+	var lane := n * (CARD_SIZE.x + 10.0) - 10.0 + 22.0
+	return lane * 2.0 + 14.0 if _two else lane
+
+
 func subtitle() -> String:
 	return DecisionOverlays.with_source(_p.message, _p)
 
