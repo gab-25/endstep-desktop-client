@@ -50,10 +50,23 @@ func test_bad_state_emits_protocol_error() -> void:
 	assert_signal_not_emitted(sock, "state_received")
 
 
-func test_delta_triggers_resync() -> void:
-	server.replies["ATTACH"] = ['{"type":"GAME_DELTA","payload":{"seq":5}}']
+## Come il sito: il GAME_DELTA si consegna (con il seq dell'involucro) e il RESYNC lo decide il
+## servizio partita, non il socket.
+func test_delta_is_delivered_without_resync() -> void:
+	server.replies["ATTACH"] = ['{"type":"GAME_DELTA","seq":7,"payload":{"baseSeq":5}}']
+	watch_signals(sock)
 	sock.open(server.origin(), "/x/ws", "t")
-	assert_true(await _wait_for(func(): return server.count_of("RESYNC") > 0))
+	assert_true(await _wait_for(func(): return get_signal_emit_count(sock, "delta_received") > 0))
+	assert_eq(get_signal_parameters(sock, "delta_received"), [{"baseSeq": 5}, 7])
+	await get_tree().create_timer(0.2).timeout
+	assert_eq(server.count_of("RESYNC"), 0)
+
+
+func test_request_resync_sends_resync() -> void:
+	sock.open(server.origin(), "/x/ws", "t")
+	assert_true(await _wait_for(func(): return server.count_of("ATTACH") > 0))
+	assert_true(sock.request_resync())
+	assert_true(await _wait_for(func(): return server.count_of("RESYNC") == 1))
 
 
 func test_action_not_resent_after_reconnect() -> void:

@@ -15,6 +15,9 @@ const ACTS_LOST := ["not_allowed", "act_expired", "not_here", "not_direct"]
 ## Testo di action_rejected per un ACTION_ERROR con retryOnMain (l'azione non è stata applicata).
 const MSG_RETRY_ON_MAIN := "La connessione alla partita è stata rinnovata: ripeti la scelta"
 const RESYNC_INTERVAL_MS := 5500
+## RESYNC sul socket di partita: al massimo uno ogni 3 s; dopo 3 senza stato completo il sito
+## chiude il socket (malformed) e resta sul principale.
+const GAME_RESYNC_MAX_TRIES := 3
 ## Codice di chiusura del socket di partita a fine partita (sito: `gameEnded`).
 const CLOSE_GAME_ENDED := 1001
 const CLOSE_NORMAL := 1000
@@ -63,6 +66,10 @@ var _last_resync := -1
 var _last_via_main := false # l'ultima azione è partita dal principale
 var _refresh_asked := false
 var _refresh_timer: Timer = null
+## Intervallo minimo tra due RESYNC sul socket di partita (sito: 3 s). Iniettabile nei test.
+var game_resync_interval_ms := 3000
+var _game_resync_at := -1 # istante dell'ultimo RESYNC in attesa di stato, -1 se nessuno
+var _game_resync_tries := 0
 ## Ritardo casuale massimo prima del PING di risincronizzazione (ms); 0 nei test.
 var resync_jitter_ms := 500
 
@@ -496,12 +503,16 @@ func _delay() -> void:
 
 func _open_game(path: String, ticket: String) -> void:
 	_drop_game()
+	_game_resync_at = -1
+	_game_resync_tries = 0
 	_game = game_socket_factory.call()
 	if _game.get_parent() == null:
 		add_child(_game)
 	_game.attached.connect(_on_attached)
 	_game.state_received.connect(_on_state)
 	_game.event_received.connect(_on_event)
+	if _game.has_signal("delta_received"):
+		_game.delta_received.connect(_on_game_delta)
 	_game.action_error.connect(_on_action_error)
 	_game.game_over.connect(_on_game_over)
 	_game.closed.connect(_on_game_closed.bind(_game))
@@ -590,9 +601,46 @@ func _on_refreshed(now_acts: bool) -> void:
 
 func _on_state(gs: GameState) -> void:
 	var seq := _game.last_seq if _game != null else -1
-	if seq >= 0 and state != null and seq <= _last_seq:
+	# Come il sito (`te`): dopo un RESYNC vale anche lo stesso seq.
+	var asked := _game_resync_at >= 0
+	if seq >= 0 and state != null and (seq < _last_seq or (seq == _last_seq and not asked)):
 		return
+	_game_resync_at = -1
+	_game_resync_tries = 0
 	_apply_state(gs, seq, true)
+
+
+## GAME_DELTA dal socket di partita (sito: `oe`): vale solo se parte dall'ultimo stato applicato
+## (`baseSeq == _last_seq`); i frame vecchi si ignorano; altrimenti RESYNC con limite di frequenza.
+func _on_game_delta(p: Dictionary, seq: int) -> void:
+	if _main_only or _ended or spectating:
+		return
+	if seq >= 0 and seq <= _last_seq:
+		return
+	var next: Variant = null
+	if state != null and Card.to_int(p.get("baseSeq"), -2) == _last_seq and p.get("patch") is Dictionary:
+		next = GameDelta.apply(state.raw, p)
+	var gs: GameState = GameState.from_dict(next) if next is Dictionary else null
+	if gs != null:
+		_apply_state(gs, seq, false)
+		return
+	_request_game_resync()
+
+
+func _request_game_resync() -> void:
+	var now := Time.get_ticks_msec()
+	if _game_resync_at >= 0 and now - _game_resync_at < game_resync_interval_ms:
+		return
+	if _game_resync_at >= 0 and _game_resync_tries >= GAME_RESYNC_MAX_TRIES:
+		Log.warn("match: nessuno stato dopo %d RESYNC, solo principale" % _game_resync_tries)
+		_game_resync_at = -1
+		_game_resync_tries = 0
+		_enter_main_only()
+		return
+	_game_resync_tries = _game_resync_tries + 1 if _game_resync_at >= 0 else 1
+	_game_resync_at = now
+	if _game == null or not _game.request_resync():
+		_game_resync_at = -1
 
 
 ## `seq`: seq dell'involucro (o stateSeq dopo il POST di spectate). `full`: stato completo, non delta.

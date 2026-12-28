@@ -843,3 +843,60 @@ func test_exit_tree_with_freed_main() -> void:
 	remove_child(ms)
 	ms.free()
 	assert_true(true, "nessun errore")
+
+
+# --- GAME_DELTA sul socket di partita (come il sito, `oe`) -----------------------------------------
+
+const BASE_SEQ := 1798382338805017
+
+
+func _game_delta(base: int, seq: int, turn: int) -> String:
+	return JSON.stringify({"type": "GAME_DELTA", "seq": seq, "payload": {"baseSeq": base, "hashV": 2,
+		"patch": {"state": {"turnNumber": turn}}, "pendingAction": {"type": "PRIORITY", "promptVersion": 100 + turn}}})
+
+
+func test_game_socket_delta_chain_applied_without_requests() -> void:
+	await _go_live()
+	watch_signals(svc)
+	server.send_all(_game_delta(BASE_SEQ, BASE_SEQ + 1, 7))
+	server.send_all(_game_delta(BASE_SEQ + 1, BASE_SEQ + 2, 8))
+	server.send_all(_game_delta(BASE_SEQ, BASE_SEQ + 1, 99)) # vecchio: ignorato
+	assert_true(await _wait_for(func(): return svc.state.turn_number == 8))
+	await get_tree().create_timer(0.3).timeout
+	assert_eq(svc.state.turn_number, 8)
+	assert_eq(svc.prompt.prompt_version, 108)
+	assert_true(svc.can_act)
+	assert_eq(server.count_of("RESYNC"), 0)
+	assert_eq(main.count_of("PING"), 0)
+
+
+func test_game_socket_bad_base_one_resync_with_limit() -> void:
+	await _go_live()
+	server.send_all(_game_delta(5, BASE_SEQ + 1, 7))
+	server.send_all(_game_delta(6, BASE_SEQ + 2, 8))
+	server.send_all(_game_delta(7, BASE_SEQ + 3, 9))
+	assert_true(await _wait_for(func(): return server.count_of("RESYNC") >= 1))
+	await get_tree().create_timer(0.3).timeout
+	assert_eq(server.count_of("RESYNC"), 1, "al massimo uno ogni 3 s")
+	assert_eq(main.count_of("PING"), 0)
+	# Lo stato completo (anche con lo stesso seq) chiude la richiesta; poi un nuovo buco ne chiede un'altra.
+	var d: Dictionary = JSON.parse_string(_fixture())
+	d["turnNumber"] = 42
+	server.send_all(JSON.stringify({"type": "GAME_STATE", "seq": BASE_SEQ, "payload": d}))
+	assert_true(await _wait_for(func(): return svc.state.turn_number == 42))
+	server.send_all(_game_delta(9, BASE_SEQ + 5, 10))
+	assert_true(await _wait_for(func(): return server.count_of("RESYNC") == 2))
+
+
+## Come il sito: dopo 3 RESYNC senza stato completo si lascia il socket di partita (solo principale).
+func test_game_socket_resync_gives_up_after_three() -> void:
+	svc.game_resync_interval_ms = 100
+	svc.resync_jitter_ms = 0
+	await _go_live()
+	for i in 4:
+		server.send_all(_game_delta(5, BASE_SEQ + 1 + i, 7))
+		await get_tree().create_timer(0.2).timeout
+	assert_true(await _wait_for(func(): return svc._main_only))
+	assert_eq(server.count_of("RESYNC"), 3)
+	assert_eq(_attach_states(), [true, false])
+	assert_true(await _wait_for(func(): return main.count_of("PING") == 1), "stato chiesto sul principale")
