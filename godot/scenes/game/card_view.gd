@@ -21,6 +21,10 @@ const CORNER := 0.045
 const ROUNDED_SHADER := preload("res://assets/shaders/rounded_card.gdshader")
 const HOVER_SCALE := 1.08
 const HOVER_RAISE := 0.10
+## Bordo verde delle carte giocabili che "respira" (mockup a7: 1,8 s, alone da 8 a 20 px).
+const BREATH_PERIOD := 1.8
+## Luminosità della carta scurita (le altre carte della mano mentre una è sollevata).
+const DIM_BRIGHTNESS := 0.7
 
 ## Se false il passaggio del mouse non ingrandisce né solleva la carta (lo fa chi la dispone,
 ## come HandFan); i segnali `hovered` partono comunque.
@@ -31,9 +35,43 @@ var catalog: Node = null
 var card: Card = null
 var highlight: String = "":
 	set(v):
+		if v == highlight:
+			return
 		highlight = v
+		_breath_t = 0.0
+		set_process(highlight == "playable" and breathing_enabled())
 		if _frame != null:
 			_frame.queue_redraw()
+## Scurita (brightness 0.7) mentre un'altra carta della mano è sollevata.
+var dimmed: bool = false:
+	set(v):
+		if v == dimmed:
+			return
+		dimmed = v
+		if _visual != null:
+			var col := Color(DIM_BRIGHTNESS, DIM_BRIGHTNESS, DIM_BRIGHTNESS) if dimmed else Color.WHITE
+			if is_inside_tree() and is_visible_in_tree():
+				create_tween().tween_property(_visual, "modulate", col, 0.15)
+			else:
+				_visual.modulate = col
+## Zona in più (coordinate locali, senza scala) che conta come "sopra la carta" per il mouse: la
+## carta sollevata della mano copre anche il posto che ha lasciato libero.
+var hit_extra: Rect2 = Rect2()
+## Spostamento e rotazione passeggeri della grafica (scossa del danno, slancio dell'attacco).
+## Si sommano al sollevamento del passaggio del mouse; il nodo resta dov'è.
+var fx_offset: Vector2 = Vector2.ZERO:
+	set(v):
+		fx_offset = v
+		_apply_visual()
+var fx_rotation: float = 0.0:
+	set(v):
+		fx_rotation = v
+		_apply_visual()
+## 0..1: quanto è applicato l'ingrandimento del passaggio del mouse (animato).
+var hover_amount: float = 0.0:
+	set(v):
+		hover_amount = v
+		_apply_visual()
 ## Ruota la carta solo quando il valore cambia: chi la dispone (ventaglio della mano) può
 ## impostare una rotazione propria senza che un nuovo `bind` o un'immagine arrivata la azzerino.
 var tapped: bool = false:
@@ -68,6 +106,7 @@ var _hovering := false
 var _press_pos := Vector2.ZERO
 var _pressing := false
 var _drag_sent := false
+var _breath_t := 0.0
 
 
 func _ready() -> void:
@@ -91,6 +130,49 @@ func _ready() -> void:
 	gui_input.connect(_on_gui_input)
 	if card != null:
 		_refresh()
+	set_process(highlight == "playable" and breathing_enabled())
+
+
+## Effetti attivi nelle impostazioni (visuals/effects diverso da "off").
+static func breathing_enabled() -> bool:
+	var tree := Engine.get_main_loop() as SceneTree
+	var s: Node = tree.root.get_node_or_null("Settings") if tree != null else null
+	if s == null or not s.has_method("get_value"):
+		return true
+	return str(s.get_value("visuals", "effects")) != "off"
+
+
+func _process(delta: float) -> void:
+	if highlight != "playable":
+		set_process(false)
+		return
+	_breath_t = fmod(_breath_t + delta, BREATH_PERIOD)
+	_frame.queue_redraw()
+
+
+## 0..1: fase del respiro del bordo verde (0 a riposo, 1 al massimo).
+func breath() -> float:
+	return 0.5 - 0.5 * cos(TAU * _breath_t / BREATH_PERIOD)
+
+
+func _has_point(point: Vector2) -> bool:
+	if Rect2(Vector2.ZERO, size).has_point(point):
+		return true
+	return hit_extra.has_area() and hit_extra.has_point(point)
+
+
+## Nodo della grafica (ombra, immagine, cornice), per gli effetti.
+func visual() -> Control:
+	return _visual
+
+
+func _apply_visual() -> void:
+	if _visual == null:
+		return
+	var amt := hover_amount if hover_zoom else 0.0
+	_visual.scale = Vector2.ONE * lerpf(1.0, HOVER_SCALE, amt)
+	_visual.position = Vector2(0, -size.y * HOVER_RAISE * amt) + fx_offset
+	_visual.rotation_degrees = fx_rotation
 
 
 func _build() -> void:
@@ -369,9 +451,13 @@ func _draw_frame() -> void:
 	var r := Rect2(Vector2.ZERO, size)
 	if highlight != "" and COLORS.has(highlight):
 		var col: Color = COLORS[highlight]
-		# Alone e bordo seguono gli angoli arrotondati della carta.
+		# Alone e bordo seguono gli angoli arrotondati della carta. Il verde delle giocabili
+		# respira: alone da 8 a 20 px, opacità da 0,35 a 0,7 (mockup a7).
+		var b := breath() if highlight == "playable" and is_processing() else 0.0
+		var spread := lerpf(3.0, 6.5, b)
+		var alpha := lerpf(0.14, 0.22, b)
 		for i in range(3, 0, -1):
-			_frame.draw_style_box(_ring(col * Color(1, 1, 1, 0.14), float(i) * 3.0, 3), r)
+			_frame.draw_style_box(_ring(col * Color(1, 1, 1, alpha), float(i) * spread, 3), r)
 		_frame.draw_style_box(_ring(col, 1.0, 2), r)
 	if _is_sick():
 		_dashed_rect(r.grow(2.0), Color(1, 1, 1, 0.6))
@@ -424,8 +510,7 @@ func _end_hover() -> void:
 		if is_inside_tree() and is_visible_in_tree():
 			_tween_hover(false)
 		else:
-			_visual.scale = Vector2.ONE
-			_visual.position = Vector2.ZERO
+			hover_amount = 0.0
 	if card != null:
 		hovered.emit(card.id, false)
 
@@ -439,11 +524,8 @@ func _tween_hover(on: bool) -> void:
 		on = false
 	if _hover_tween != null and _hover_tween.is_valid():
 		_hover_tween.kill()
-	_hover_tween = create_tween().set_parallel(true)
-	var target_scale := Vector2.ONE * (HOVER_SCALE if on else 1.0)
-	var target_pos := (Vector2(0, -size.y * HOVER_RAISE) if on else Vector2.ZERO)
-	_hover_tween.tween_property(_visual, "scale", target_scale, 0.12)
-	_hover_tween.tween_property(_visual, "position", target_pos, 0.12)
+	_hover_tween = create_tween()
+	_hover_tween.tween_property(self, "hover_amount", 1.0 if on else 0.0, 0.12)
 
 
 func _on_gui_input(ev: InputEvent) -> void:

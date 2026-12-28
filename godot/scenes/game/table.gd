@@ -557,7 +557,6 @@ func _build() -> void:
 	# Dorsi piccoli (circa 38×53 px a 1600×900), quasi del tutto visibili, con il numero accanto.
 	opp_hand.card_height = 0.86
 	opp_hand.overlap = 0.7
-	opp_hand.max_spread_deg = 0.0
 	opp_hand.resized.connect(func() -> void: _place_opp_count.call_deferred())
 	_set_rect(opp_hand, 0.4, 0.0, 0.6, 0.068)
 	add_child(opp_hand)
@@ -573,8 +572,8 @@ func _build() -> void:
 	add_child(_opp_count)
 	var my_hand := HandFan.new()
 	my_hand.name = "Hand"
-	my_hand.card_height = 0.74
-	_set_rect(my_hand, 0.27, 0.78, 0.73, 1.045)
+	# Alta 252 px a 1600×900: carte larghe circa 150 px, in parte sotto il bordo (HandFan).
+	_set_rect(my_hand, 0.27, 0.72, 0.73, 1.0)
 	add_child(my_hand)
 	_hands = {"top": opp_hand, "bottom": my_hand}
 
@@ -1293,6 +1292,10 @@ func _on_card_hovered(card_id: int, inside: bool) -> void:
 	if _preview == null:
 		return
 	var v := view_for(card_id)
+	# Le carte della tua mano si sollevano e si ingrandiscono da sole (HandFan): niente seconda
+	# immagine di lato.
+	if inside and v != null and (_hands["bottom"] as HandFan).views().has(v):
+		return
 	if inside and v != null:
 		_place_preview(v)
 		_preview.show_card(v.card)

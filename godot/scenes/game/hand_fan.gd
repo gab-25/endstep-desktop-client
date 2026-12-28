@@ -1,28 +1,50 @@
 class_name HandFan
 extends Control
-## Mano a ventaglio. Le carte poggiano sul bordo inferiore (in alto se `flipped`, per la mano
-## dell'avversario) e ruotano attorno al centro. Al passaggio del mouse la carta si raddrizza, sale
-## e si ingrandisce. I nodi CardView arrivano dal tavolo: qui si spostano e si dispongono.
+## Mano a ventaglio. La tua mano (in basso) è come su Arena, secondo il mockup
+## `mockup-carte-mano-anim-a7.html`: carte di circa 150 px a 1600×900, su un arco da -12° a +12°,
+## in parte sotto il bordo inferiore. Al passaggio del mouse la carta si raddrizza, sale e si
+## ingrandisce (×1,42), le vicine si scostano e le altre si scuriscono. La mano dell'avversario
+## (`flipped`) è una fila di dorsi in alto. I nodi CardView arrivano dal tavolo: qui si spostano e
+## si dispongono.
 
-const ARC_RADIUS := 3.2
-const MAX_SPREAD_DEG := 36.0
+# --- mano in basso (misure del mockup, in larghezze della carta: 150 px a 1600×900) -------------
+## Larghezza della carta rispetto all'altezza del controllo (150 px su 252).
+const CARD_W := 0.595
+## Distanza tra i centri di due carte vicine (70 px).
+const SPACING := 70.0 / 150.0
+## Inclinazione massima delle carte ai lati e passo tra due carte.
+const MAX_ANGLE := 12.0
+const ANGLE_STEP := 4.0
+## Raggio dell'arco su cui le carte ai lati si abbassano (14 px a 12°).
+const ARC := 640.0 / 150.0
+## Parte della carta sotto il bordo inferiore del controllo (70 px).
+const HIDDEN := 70.0 / 150.0
+## Origine della rotazione e dell'ingrandimento: 140% dell'altezza dall'alto, cioè 0,9 altezze
+## sotto il centro della carta (transform-origin: 50% 140%).
+const PIVOT_BELOW := 0.9
+## Al passaggio del mouse: sollevamento (118 px), ingrandimento, scostamento delle vicine
+## (26 px) e luminosità delle altre.
+const LIFT := 118.0 / 150.0
+const HOVER_SCALE := 1.42
+const NEIGHBOUR_SHIFT := 26.0 / 150.0
+const DIM := 0.7
+const TWEEN_TIME := 0.22
+
+# --- dorsi dell'avversario ----------------------------------------------------------------------
 const OVERLAP := 0.78
-const HOVER_SCALE := 1.35
-const HOVER_RAISE := 0.38
 
-## Mano dell'avversario: ventaglio capovolto in alto, niente sollevamento.
+## Mano dell'avversario: fila di dorsi in alto, niente sollevamento.
 var flipped: bool = false
-## Altezza della carta rispetto all'altezza del controllo.
+## Solo `flipped`: altezza della carta rispetto all'altezza del controllo.
 var card_height: float = 0.78
-## Apertura massima del ventaglio in gradi (0: carte dritte in fila).
-var max_spread_deg: float = MAX_SPREAD_DEG
-## Sovrapposizione tra carte vicine (frazione della larghezza visibile per carta).
+## Solo `flipped`: sovrapposizione tra carte vicine (frazione della larghezza visibile per carta).
 var overlap: float = OVERLAP
 
 var _views: Array[CardView] = []
 var _base: Dictionary = {} # CardView -> {pos, rot, scale}
 var _hovered: CardView = null
 var _tweens: Dictionary = {}
+var _hover_serial := 0
 
 
 func _init() -> void:
@@ -34,8 +56,9 @@ func set_cards(views: Array) -> void:
 	for old in _tweens.keys():
 		if not is_instance_valid(old) or not views.has(old):
 			_kill(old)
-			if is_instance_valid(old):
-				old.z_index = 0
+	for old in _views:
+		if is_instance_valid(old) and not views.has(old):
+			_reset_card(old)
 	_views.clear()
 	var i := 0
 	for v: CardView in views:
@@ -52,43 +75,104 @@ func set_cards(views: Array) -> void:
 		i += 1
 	if _hovered != null and not _views.has(_hovered):
 		_hovered = null
-	_layout()
+	_layout(false)
 
 
 func views() -> Array[CardView]:
 	return _views.duplicate()
 
 
-func _layout() -> void:
+func hovered_card() -> CardView:
+	return _hovered
+
+
+## Posizioni delle carte della mano in basso (funzione pura, per il layout e i test). `n` carte in
+## un controllo `area`; `hovered` è l'indice della carta sotto il mouse (-1 nessuna). Per ogni
+## carta: `center` (coordinate del controllo), `rot` in gradi, `width` in pixel (già ingrandita),
+## `dim` (true se va scurita).
+static func fan_slots(n: int, area: Vector2, hovered := -1) -> Array:
+	var out: Array = []
+	if n <= 0:
+		return out
+	var w := area.y * CARD_W
+	var h := w * CardView.DEFAULT_SIZE.y / CardView.DEFAULT_SIZE.x
+	var step := minf(ANGLE_STEP, 2.0 * MAX_ANGLE / maxf(n - 1, 1))
+	var mid := (n - 1) / 2.0
+	var spacing := w * SPACING
+	if n > 1:
+		# Le carte ai lati, ruotate, restano dentro il controllo (a destra c'è la barra delle
+		# decisioni): spostamento della rotazione più mezza carta ruotata.
+		var edge := deg_to_rad(step * mid)
+		var extra := PIVOT_BELOW * h * sin(edge) + w / 2.0 * cos(edge) + h / 2.0 * sin(edge)
+		spacing = minf(spacing, (area.x / 2.0 - extra) / mid)
+	spacing = maxf(spacing, w * 0.15)
+	var y0 := area.y + HIDDEN * w - h / 2.0
+	var shift := NEIGHBOUR_SHIFT * w
+	for i in n:
+		var d := i - mid
+		var x := area.x / 2.0 + d * spacing
+		if hovered >= 0 and i != hovered:
+			x += -shift if i < hovered else shift
+		if i == hovered:
+			out.append({"center": Vector2(x, y0 - LIFT * w - PIVOT_BELOW * h * (HOVER_SCALE - 1.0)),
+				"rot": 0.0, "width": w * HOVER_SCALE, "dim": false})
+			continue
+		var ang := d * step
+		var r := deg_to_rad(ang)
+		# Rotazione attorno all'origine sotto la carta, poi l'abbassamento sull'arco.
+		var c := Vector2(x + PIVOT_BELOW * h * sin(r), y0 + PIVOT_BELOW * h * (1.0 - cos(r)) \
+				+ ARC * w * (1.0 - cos(r)))
+		out.append({"center": c, "rot": ang, "width": w, "dim": hovered >= 0})
+	return out
+
+
+func _layout(animate := false) -> void:
 	_base.clear()
 	var n := _views.size()
 	if n == 0:
 		return
+	if flipped:
+		_layout_backs()
+		return
+	var rest := fan_slots(n, size)
+	var hi := _views.find(_hovered) if _hovered != null else -1
+	var now := fan_slots(n, size, hi) if hi >= 0 else rest
+	for i in n:
+		var v := _views[i]
+		var b: Dictionary = rest[i]
+		_base[v] = {"pos": (b["center"] as Vector2) - CardView.DEFAULT_SIZE / 2.0, "rot": b["rot"],
+			"scale": float(b["width"]) / CardView.DEFAULT_SIZE.x}
+		_place(v, now[i], animate)
+	_update_hit_area()
+	# Ordine dei figli = ordine del ventaglio; la carta sollevata per ultima, così vince il mouse
+	# dove copre le vicine (la scelta del controllo sotto il mouse segue l'albero, non lo z_index).
+	for i in n:
+		move_child(_views[i], i)
+	if hi >= 0:
+		move_child(_hovered, get_child_count() - 1)
+
+
+## Dorsi dell'avversario: fila dritta che poggia sul bordo superiore.
+func _layout_backs() -> void:
+	var n := _views.size()
 	var s := size.y * card_height / CardView.DEFAULT_SIZE.y
 	var cw := CardView.DEFAULT_SIZE.x * s
 	var ch := CardView.DEFAULT_SIZE.y * s
 	var spacing := minf(cw * overlap, (size.x - cw) / maxf(n - 1, 1))
 	spacing = maxf(spacing, cw * 0.15)
-	# Le carte ruotano attorno a un punto sotto la mano (sopra, se capovolta), come un ventaglio.
-	var radius := ch * ARC_RADIUS
-	var step := rad_to_deg(asin(clampf(spacing / radius, -1.0, 1.0)))
-	step = minf(step, max_spread_deg / maxf(n - 1, 1))
 	var mid := (n - 1) / 2.0
-	var dir := -1.0 if flipped else 1.0
-	var pivot := Vector2(size.x / 2.0, (ch / 2.0 - radius) if flipped else (size.y - ch / 2.0 + radius))
 	for i in n:
 		var v := _views[i]
-		var ang := (i - mid) * step * dir
-		var c := pivot + Vector2(0, -radius * dir).rotated(deg_to_rad(ang))
-		if max_spread_deg <= 0.0:
-			# Fila dritta: stesso passo, nessuna rotazione.
-			c = Vector2(size.x / 2.0 + (i - mid) * spacing, pivot.y - radius * dir)
-		var b := {"pos": c - CardView.DEFAULT_SIZE / 2.0, "rot": ang, "scale": s}
+		var c := Vector2(size.x / 2.0 + (i - mid) * spacing, ch / 2.0)
+		var b := {"pos": c - CardView.DEFAULT_SIZE / 2.0, "rot": 0.0, "scale": s}
 		_base[v] = b
-		if v == _hovered:
-			_apply_hover(v, false)
-		else:
-			_apply(v, b)
+		_kill(v)
+		v.size = CardView.DEFAULT_SIZE
+		v.pivot_offset = CardView.DEFAULT_SIZE / 2.0
+		v.position = b["pos"]
+		v.rotation_degrees = 0.0
+		v.scale = Vector2.ONE * s
+		v.z_index = 0
 
 
 ## Ascissa (nelle coordinate del controllo) del bordo destro dell'ultima carta, senza rotazioni.
@@ -102,51 +186,78 @@ func content_right() -> float:
 	return r
 
 
-func _apply(v: CardView, b: Dictionary) -> void:
+func _place(v: CardView, slot: Dictionary, animate: bool) -> void:
 	_kill(v)
 	v.size = CardView.DEFAULT_SIZE
 	v.pivot_offset = CardView.DEFAULT_SIZE / 2.0
-	v.position = b["pos"]
-	v.rotation_degrees = b["rot"]
-	v.scale = Vector2.ONE * float(b["scale"])
-	v.z_index = 0
+	var pos: Vector2 = (slot["center"] as Vector2) - CardView.DEFAULT_SIZE / 2.0
+	var sc := Vector2.ONE * float(slot["width"]) / CardView.DEFAULT_SIZE.x
+	var rot: float = slot["rot"]
+	v.z_index = 20 if v == _hovered else 0
+	v.dimmed = bool(slot["dim"])
+	if not animate or not is_visible_in_tree():
+		v.position = pos
+		v.rotation_degrees = rot
+		v.scale = sc
+		return
+	# Come il mockup: 0,22 s con un leggero rimbalzo (cubic-bezier(.2,.8,.2,1.2)).
+	var t := create_tween().set_parallel(true).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	t.tween_property(v, "position", pos, TWEEN_TIME)
+	t.tween_property(v, "rotation_degrees", rot, TWEEN_TIME)
+	t.tween_property(v, "scale", sc, TWEEN_TIME)
+	_tweens[v] = t
+
+
+## La carta sollevata resta "sotto il mouse" anche nello spazio che ha lasciato in basso: senza,
+## il mouse sulla parte bassa della carta la farebbe ricadere e risalire di continuo.
+func _update_hit_area() -> void:
+	for v in _views:
+		v.hit_extra = Rect2()
+	if _hovered == null or not _base.has(_hovered):
+		return
+	var i := _views.find(_hovered)
+	var slot: Dictionary = fan_slots(_views.size(), size, i)[i]
+	var s := float(slot["width"]) / CardView.DEFAULT_SIZE.x
+	var center: Vector2 = slot["center"]
+	var w := float(_base[_hovered]["scale"]) * CardView.DEFAULT_SIZE.x
+	var bottom := center.y + CardView.DEFAULT_SIZE.y * s / 2.0
+	# Rettangolo del posto lasciato libero (largo quanto la carta a riposo), fino in fondo.
+	var r := Rect2(center.x - w / 2.0, bottom - 2.0, w, size.y + HIDDEN * w - bottom + 2.0)
+	if r.size.y <= 0.0:
+		return
+	# In coordinate locali della carta (scala `s`, rotazione 0, perno al centro).
+	var local := Rect2((r.position - center) / s + CardView.DEFAULT_SIZE / 2.0, r.size / s)
+	_hovered.hit_extra = local
 
 
 func _on_hovered(_id: int, inside: bool, v: CardView) -> void:
 	if flipped or v.get_parent() != self or not _base.has(v):
 		return
 	if inside:
-		_hovered = v
-		_apply_hover(v, true)
-	else:
+		_hover_serial += 1
 		if _hovered == v:
-			_hovered = null
-		_kill(v)
-		v.z_index = 0
-		var b: Dictionary = _base[v]
-		var t := create_tween().set_parallel(true)
-		t.tween_property(v, "position", b["pos"], 0.12)
-		t.tween_property(v, "rotation_degrees", b["rot"], 0.12)
-		t.tween_property(v, "scale", Vector2.ONE * float(b["scale"]), 0.12)
-		_tweens[v] = t
+			return
+		_hovered = v
+		_layout(true)
+	elif _hovered == v:
+		# Rimandato: l'uscita arriva anche mentre il tavolo si libera (non si possono spostare figli).
+		_unhover.call_deferred(v, _hover_serial)
 
 
-func _apply_hover(v: CardView, animate: bool) -> void:
-	var b: Dictionary = _base[v]
-	var s := float(b["scale"]) * HOVER_SCALE
-	var pos: Vector2 = b["pos"] - Vector2(0, CardView.DEFAULT_SIZE.y * float(b["scale"]) * HOVER_RAISE)
-	v.z_index = 20
-	_kill(v)
-	if not animate:
-		v.position = pos
-		v.rotation_degrees = 0.0
-		v.scale = Vector2.ONE * s
+func _unhover(v: CardView, serial: int) -> void:
+	if _hovered != v or serial != _hover_serial or not is_instance_valid(v) or v.get_parent() != self:
 		return
-	var t := create_tween().set_parallel(true)
-	t.tween_property(v, "position", pos, 0.12)
-	t.tween_property(v, "rotation_degrees", 0.0, 0.12)
-	t.tween_property(v, "scale", Vector2.ONE * s, 0.12)
-	_tweens[v] = t
+	_hovered = null
+	_layout(true)
+
+
+func _reset_card(v: CardView) -> void:
+	_kill(v)
+	v.z_index = 0
+	v.dimmed = false
+	v.hit_extra = Rect2()
+	if v == _hovered:
+		_hovered = null
 
 
 func _kill(v: CardView) -> void:
