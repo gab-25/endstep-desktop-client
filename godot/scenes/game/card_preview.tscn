@@ -3,7 +3,6 @@
 [ext_resource type="Script" path="res://scenes/game/card_preview.gd" id="1"]
 
 [node name="CardPreview" type="Control"]
-custom_minimum_size = Vector2(200, 0)
 layout_mode = 3
 anchors_preset = 0
 offset_right = 200.0

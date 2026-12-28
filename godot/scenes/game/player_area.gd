@@ -5,8 +5,12 @@ extends Control
 ## in quest'area; altrimenti nella fila davanti. I nodi CardView arrivano dal tavolo, che li
 ## possiede e li riusa: qui si spostano e si dispongono soltanto.
 
-## Altezza della carta rispetto all'altezza dell'area.
-const CARD_HEIGHT := 0.42
+## Altezza massima della carta rispetto all'altezza dell'area (con poche carte); con le file
+## piene la carta si riduce finché la fila sta nella larghezza.
+const CARD_HEIGHT := 0.48
+## Centri delle due file (dietro e davanti) in frazione dell'altezza.
+const BACK_ROW := 0.255
+const FRONT_ROW := 0.745
 const GAP := 0.014
 const MARGIN := 0.04
 const ATTACH_OFFSET := 0.2
@@ -150,8 +154,8 @@ func _deferred_layout() -> void:
 func _layout() -> void:
 	var h := size.y
 	var card_h := h * CARD_HEIGHT * row_scale
-	var back_y := h * 0.27
-	var front_y := h * 0.73
+	var back_y := h * BACK_ROW
+	var front_y := h * FRONT_ROW
 	if not top:
 		var t := back_y
 		back_y = front_y

@@ -403,3 +403,19 @@ func test_download_cap_of_four() -> void:
 		server.release("/img/id-%d-n.jpg" % i)
 	await wait_until(func(): return cat._dl_active == 0 and cat._dl_queue.is_empty(), 10)
 	assert_eq(_count("/img/"), 8)
+
+
+## Le immagini scaricate e quelle lette dal disco hanno le mipmap (filtro LINEAR_WITH_MIPMAPS).
+func test_textures_have_mipmaps() -> void:
+	_serve_cards([_entry("Elvish Mystic", "abc-1")])
+	_serve_image("/img/abc-1-n.jpg")
+	cat.texture("Elvish Mystic")
+	await wait_for_signal(cat.texture_ready, 5)
+	var t: Texture2D = cat.texture("Elvish Mystic")
+	assert_true(t.get_image().has_mipmaps(), "scaricata")
+	cat.max_textures = 1
+	cat._tex.clear()
+	var t2: Texture2D = cat.texture("Elvish Mystic")
+	assert_ne(t2, cat.placeholder())
+	assert_true(t2.get_image().has_mipmaps(), "letta dal disco")
+	assert_true(cat.placeholder().get_image().has_mipmaps(), "segnaposto")

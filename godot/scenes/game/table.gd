@@ -65,6 +65,9 @@ var _cmd_views: Dictionary = {} # posto -> Array[CardView] della zona di comando
 var _turn_order: HBoxContainer
 var _turn_names: Array = []
 var _turn_active := -1
+var _preview_side := "left"
+## Controlli fuori dal tavolo che l'anteprima non deve coprire (la chat di GameScreen).
+var preview_obstacles: Array = []
 
 ## Rettangoli (in frazioni del tavolo) dei riquadri avversari e di quello ingrandito.
 const PANEL_RECTS := {
@@ -75,7 +78,13 @@ const PANEL_RECTS := {
 	"top_right": [0.505, 0.015, 0.87, 0.33],
 	"focus": [0.2, 0.05, 0.8, 0.66],
 }
-const PREVIEW_RECTS := {"left": [0.02, 0.21, 0.155, 0.80], "right": [0.845, 0.21, 0.98, 0.80]}
+## Anteprima: larghezza in frazione del tavolo (circa 320 px a 1600×900), limiti in pixel e
+## distanza dagli ostacoli (ritratti, chat, barra delle decisioni) e dai bordi.
+const PREVIEW_WIDTH := 0.2
+const PREVIEW_MIN_W := 180.0
+const PREVIEW_MAX_W := 460.0
+const PREVIEW_GAP := 12.0
+const PREVIEW_EDGE := 0.02
 const ARROW_GAP := 8.0
 const SLOTS_BY_COUNT := {3: ["top_left", "top_right"], 4: ["left", "top", "right"]}
 
@@ -130,7 +139,7 @@ func layout_for(player_count: int) -> void:
 		_phases.anchor_bottom = 0.58
 		_set_rect(_right, 0.805, 0.645, 0.99, 0.8)
 	else:
-		_set_rect(_board, 0.17, 0.09, 0.745, 0.78)
+		_set_rect(_board, 0.17, 0.075, 0.745, 0.79)
 		_set_rect(bottom_area, 0, 0.5, 1, 1)
 		_phases.anchor_left = 0.835
 		_phases.anchor_right = 0.835
@@ -367,28 +376,92 @@ func arrow_point(seat: int, from: Vector2) -> Vector2:
 	return c + d * minf(minf(tx, ty), 1.0)
 
 
-## Lato dell'anteprima: "left" (normale) o "right" (la carta è in un riquadro che sta sotto
+## Lato dell'anteprima: "left" (normale) o "right" (la carta indicata starebbe sotto
 ## l'anteprima a sinistra).
 func preview_side() -> String:
-	return "right" if _preview.anchor_left > 0.5 else "left"
+	return _preview_side
 
 
-func _set_preview_side(side: String) -> void:
-	var r: Array = PREVIEW_RECTS[side]
-	if _preview.anchor_left != r[0]:
-		_set_rect(_preview, r[0], r[1], r[2], r[3])
+## Rettangolo dell'anteprima visibile (immagine o riquadro di testo), in coordinate globali.
+func preview_rect() -> Rect2:
+	return _preview.shown_rect()
 
 
-## La carta sta in un riquadro avversario che si sovrappone all'anteprima a sinistra.
-func _covers_preview(v: CardView) -> bool:
-	var pr: Array = PREVIEW_RECTS["left"]
-	var prev := Rect2(pr[0], pr[1], pr[2] - pr[0], pr[3] - pr[1])
-	for seat in _panels:
-		var panel: OpponentPanel = _panels[seat]
-		if panel.is_ancestor_of(v):
-			var r: Array = PANEL_RECTS["focus" if seat == _focus_seat else _slots.get(seat, "top")]
-			return Rect2(r[0], r[1], r[2] - r[0], r[3] - r[1]).intersects(prev)
-	return false
+func preview() -> CardPreview:
+	return _preview
+
+
+## Riquadro del ritratto ("top" o "bottom": nome, vita, zone).
+func hud_root(pos: String) -> Control:
+	return _huds[pos]["root"]
+
+
+## Rettangoli (globali) che l'anteprima non deve coprire: ritratti, barra delle decisioni, chat.
+func _preview_blockers() -> Array[Rect2]:
+	var out: Array[Rect2] = []
+	var cs: Array = [_huds["top"]["root"], _huds["bottom"]["root"]]
+	cs.append_array(_decision.get_children())
+	cs.append_array(preview_obstacles)
+	for c in cs:
+		if c is Control and is_instance_valid(c) and (c as Control).is_visible_in_tree():
+			var r := (c as Control).get_global_rect()
+			if r.has_area():
+				out.append(r)
+	return out
+
+
+## Rettangolo (globale) dell'anteprima su un lato: colonna al bordo, larga circa il 20% del
+## tavolo, centrata in verticale nella fascia libera tra gli ostacoli che la colonna incrocia.
+func _preview_rect_for(side: String) -> Rect2:
+	var area := get_global_rect()
+	var w := clampf(area.size.x * PREVIEW_WIDTH, PREVIEW_MIN_W, PREVIEW_MAX_W)
+	var edge := area.size.x * PREVIEW_EDGE
+	var x := area.position.x + edge if side == "left" else area.end.x - edge - w
+	var top := area.position.y + PREVIEW_GAP
+	var bottom := area.end.y - PREVIEW_GAP
+	var mid := (top + bottom) / 2.0
+	# Fascia libera più alta tra gli ostacoli che incrociano la colonna.
+	var cuts: Array[Rect2] = []
+	for r in _preview_blockers():
+		if r.position.x < x + w and r.end.x > x:
+			cuts.append(r)
+	var bands: Array = [[top, bottom]]
+	for r in cuts:
+		var next: Array = []
+		for b in bands:
+			var a: float = b[0]
+			var z: float = b[1]
+			if r.end.y + PREVIEW_GAP <= a or r.position.y - PREVIEW_GAP >= z:
+				next.append(b)
+				continue
+			if r.position.y - PREVIEW_GAP > a:
+				next.append([a, r.position.y - PREVIEW_GAP])
+			if r.end.y + PREVIEW_GAP < z:
+				next.append([r.end.y + PREVIEW_GAP, z])
+		bands = next
+	var best: Array = [mid, mid]
+	for b in bands:
+		if b[1] - b[0] > best[1] - best[0]:
+			best = b
+	# Finestra troppo bassa per stare fuori dagli ostacoli: meglio coprirli che sparire.
+	if best[1] - best[0] < PREVIEW_MIN_W / CardPreview.ASPECT * 0.6:
+		best = [top, bottom]
+	var h := minf(best[1] - best[0], w / CardPreview.ASPECT)
+	w = h * CardPreview.ASPECT
+	if side == "right":
+		x = area.end.x - edge - w
+	return Rect2(x, (best[0] + best[1] - h) / 2.0, w, h)
+
+
+## Mette l'anteprima a sinistra, o a destra se a sinistra coprirebbe la carta indicata.
+func _place_preview(v: CardView) -> void:
+	var side := "left"
+	var r := _preview_rect_for(side)
+	if v != null and v.global_bounds().intersects(r):
+		side = "right"
+		r = _preview_rect_for(side)
+	_preview_side = side
+	_preview.fit_to(Rect2(r.position - get_global_rect().position, r.size))
 
 
 func fx_point(seat: int, kind: String) -> Vector2:
@@ -446,7 +519,7 @@ func _build() -> void:
 	_board.name = "Board"
 	_board.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	# A destra si ferma prima della PhaseStrip (bordo destro 83,5%, larga circa 8%).
-	_set_rect(_board, 0.17, 0.09, 0.745, 0.78)
+	_set_rect(_board, 0.17, 0.075, 0.745, 0.79)
 	add_child(_board)
 	var top_area := PlayerArea.new()
 	top_area.name = "TopArea"
@@ -563,8 +636,6 @@ func _build() -> void:
 	_preview = CARD_PREVIEW.instantiate()
 	_preview.catalog = catalog
 	_preview.name = "Preview"
-	_set_rect(_preview, PREVIEW_RECTS["left"][0], PREVIEW_RECTS["left"][1], PREVIEW_RECTS["left"][2],
-			PREVIEW_RECTS["left"][3])
 	_preview.z_index = 30
 	add_child(_preview)
 
@@ -587,7 +658,9 @@ func _build() -> void:
 	_zone_popup.name = "ZoneList"
 	_set_rect(_zone_popup, 0.36, 0.2, 0.64, 0.8)
 	_zone_popup.visible = false
-	_zone_popup.entry_selected.connect(func(c: Card) -> void: _preview.show_card(c))
+	_zone_popup.entry_selected.connect(func(c: Card) -> void:
+		_place_preview(null)
+		_preview.show_card(c))
 	_zone_popup.closed.connect(func() -> void: _preview.show_card(null))
 	_overlay_root.add_child(_zone_popup)
 
@@ -1221,7 +1294,7 @@ func _on_card_hovered(card_id: int, inside: bool) -> void:
 		return
 	var v := view_for(card_id)
 	if inside and v != null:
-		_set_preview_side("right" if _covers_preview(v) else "left")
+		_place_preview(v)
 		_preview.show_card(v.card)
 	elif not inside and _preview.card != null and _preview.card.id == card_id:
 		_preview.show_card(null)

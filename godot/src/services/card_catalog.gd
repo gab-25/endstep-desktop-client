@@ -115,7 +115,7 @@ func texture(card_name: String, size: String = "normal") -> Texture2D:
 	if FileAccess.file_exists(path):
 		var img := Image.load_from_file(path)
 		if img != null and not img.is_empty():
-			_tex_put(key, ImageTexture.create_from_image(img))
+			_tex_put(key, card_texture(img))
 			_touch(key + ".jpg")
 			return _tex[key]
 		DirAccess.remove_absolute(path)
@@ -322,7 +322,7 @@ func _download(key: String, url: String) -> void:
 		Log.warn("immagine carta non scaricata", {"key": key})
 	else:
 		_img_fail.erase(key)
-		_tex_put(key, ImageTexture.create_from_image(img))
+		_tex_put(key, card_texture(img))
 		_store(key + ".jpg", body)
 		for w in waiters:
 			texture_ready.emit(w["name"], w["size"])
@@ -475,11 +475,19 @@ func _save_index() -> void:
 
 # --- immagini procedurali ----------------------------------------------------------------------
 
+## Texture di una carta con le mipmap: le immagini si disegnano molto più piccole dell'originale
+## e senza mipmap il testo sfarfalla e i bordi si seghettano (filtro LINEAR_WITH_MIPMAPS).
+static func card_texture(img: Image) -> ImageTexture:
+	if not img.has_mipmaps():
+		img.generate_mipmaps()
+	return ImageTexture.create_from_image(img)
+
+
 static func _make_tex(fill: Color, border: Color) -> Texture2D:
 	var img := Image.create(CARD_W, CARD_H, false, Image.FORMAT_RGBA8)
 	img.fill(border)
 	img.fill_rect(Rect2i(12, 12, CARD_W - 24, CARD_H - 24), fill)
-	return ImageTexture.create_from_image(img)
+	return card_texture(img)
 
 
 ## Dorso a strisce diagonali, come nel mockup.
@@ -493,4 +501,4 @@ static func _make_back() -> Texture2D:
 			var stripe := ((x + y) / 24) % 2 == 0
 			var border := x < 12 or y < 12 or x >= CARD_W - 12 or y >= CARD_H - 12
 			img.set_pixel(x, y, edge if border else (a if stripe else b))
-	return ImageTexture.create_from_image(img)
+	return card_texture(img)

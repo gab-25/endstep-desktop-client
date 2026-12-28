@@ -124,6 +124,8 @@ func _build_layer() -> void:
 	_chat.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	_chat.send_requested.connect(_send_chat)
 	root.add_child(_chat)
+	# L'anteprima delle carte del tavolo non copre la chat, aperta o chiusa.
+	_table.preview_obstacles = [_chat]
 	# Aperta o chiusa, con qualunque finestra: la chat resta tutta dentro.
 	_chat.resized.connect(_fit_chat)
 	root.resized.connect(_fit_chat)

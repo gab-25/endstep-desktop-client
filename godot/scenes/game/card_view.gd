@@ -16,6 +16,9 @@ const COLORS := {
 	"selected": Color("#e0a84a"),
 }
 const DRAG_THRESHOLD := 8.0
+## Raggio degli angoli in frazione della larghezza (come le carte vere).
+const CORNER := 0.045
+const ROUNDED_SHADER := preload("res://assets/shaders/rounded_card.gdshader")
 const HOVER_SCALE := 1.08
 const HOVER_RAISE := 0.10
 
@@ -46,7 +49,10 @@ var summoning_sick: bool = false:
 		if _frame != null:
 			_frame.queue_redraw()
 
+static var _rounded: ShaderMaterial
+
 var _visual: Control
+var _shadow: Panel
 var _art: TextureRect
 var _counters_text := ""
 var _sick_override := false
@@ -94,10 +100,21 @@ func _build() -> void:
 	add_child(_visual)
 	resized.connect(func() -> void: _visual.pivot_offset = size / 2.0)
 	_visual.pivot_offset = size / 2.0
+	# Ombra morbida sotto la carta: stesso rettangolo arrotondato dell'immagine.
+	_shadow = Panel.new()
+	_shadow.name = "Shadow"
+	_shadow.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_shadow.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_shadow.add_theme_stylebox_override("panel", _shadow_box())
+	_visual.add_child(_shadow)
+	resized.connect(func() -> void: _shadow.add_theme_stylebox_override("panel", _shadow_box()))
 	_art = TextureRect.new()
 	_art.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_art.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	_art.stretch_mode = TextureRect.STRETCH_SCALE
+	# Le immagini (488×680) si disegnano molto più piccole: mipmap contro lo sfarfallio.
+	_art.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+	_art.material = rounded_material()
 	_art.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_visual.add_child(_art)
 
@@ -173,6 +190,33 @@ func _build() -> void:
 	_frame.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_frame.draw.connect(_draw_frame)
 	_visual.add_child(_frame)
+
+
+## Materiale condiviso degli angoli arrotondati (shader, niente lavoro sulla CPU).
+static func rounded_material() -> ShaderMaterial:
+	if _rounded == null:
+		_rounded = ShaderMaterial.new()
+		_rounded.shader = ROUNDED_SHADER
+		_rounded.set_shader_parameter("radius", CORNER)
+		_rounded.set_shader_parameter("aspect", DEFAULT_SIZE.x / DEFAULT_SIZE.y)
+	return _rounded
+
+
+## Raggio degli angoli in pixel per la larghezza attuale.
+func corner_radius() -> float:
+	var w := size.x if size.x > 0.0 else DEFAULT_SIZE.x
+	return w * CORNER
+
+
+func _shadow_box() -> StyleBoxFlat:
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color("#0a0806")
+	sb.set_corner_radius_all(int(round(corner_radius())))
+	sb.anti_aliasing = true
+	sb.shadow_color = Color(0, 0, 0, 0.55)
+	sb.shadow_size = 9
+	sb.shadow_offset = Vector2(0, 4)
+	return sb
 
 
 func bind(c: Card) -> void:
@@ -325,11 +369,24 @@ func _draw_frame() -> void:
 	var r := Rect2(Vector2.ZERO, size)
 	if highlight != "" and COLORS.has(highlight):
 		var col: Color = COLORS[highlight]
+		# Alone e bordo seguono gli angoli arrotondati della carta.
 		for i in range(3, 0, -1):
-			_frame.draw_rect(r.grow(float(i) * 3.0), Color(col, 0.10), false, 3.0)
-		_frame.draw_rect(r.grow(1.0), col, false, 2.0)
+			_frame.draw_style_box(_ring(col * Color(1, 1, 1, 0.14), float(i) * 3.0, 3), r)
+		_frame.draw_style_box(_ring(col, 1.0, 2), r)
 	if _is_sick():
 		_dashed_rect(r.grow(2.0), Color(1, 1, 1, 0.6))
+
+
+## Bordo arrotondato (senza riempimento) allargato di `grow` pixel attorno alla carta.
+func _ring(col: Color, grow: float, width: int) -> StyleBoxFlat:
+	var sb := StyleBoxFlat.new()
+	sb.draw_center = false
+	sb.border_color = col
+	sb.set_border_width_all(width)
+	sb.set_expand_margin_all(grow)
+	sb.set_corner_radius_all(int(round(corner_radius() + grow)))
+	sb.anti_aliasing = true
+	return sb
 
 
 func _dashed_rect(r: Rect2, col: Color) -> void:
