@@ -5,7 +5,8 @@ extends Node
 ##   le opzioni sul campo, sulla pila o giocatori. Si sceglie sul tavolo (carte evidenziate, frecce)
 ##   e la DecisionBar mostra messaggio e bottoni;
 ## - "bar": i tipi che DecisionBar.show_prompt accetta (Task 13);
-## - "overlay": il resto, a DecisionOverlays.show_prompt (Task 14).
+## - "overlay": il resto (mulligan, scelte da zone nascoste, scry, ordini, danno, sideboard,
+##   richieste sconosciute), nelle finestre di DecisionOverlays sopra il tavolo.
 ##
 ## Tasti (sezione `keys` di Settings, es. "Space", "C", "Ctrl+Z", "F3"):
 ## - pass (Spazio): preme il bottone principale (passa, conferma, attacca…);
@@ -50,8 +51,8 @@ const BLUE := Color("#5fb4ff")
 
 ## Iniettabile (test); di default l'autoload Settings.
 var settings: Node = null
-## DecisionOverlays (Task 14). Se null le richieste "overlay" mostrano solo il messaggio.
-var overlays: Node = null
+## Finestre sopra il tavolo; le crea `bind`.
+var overlays: DecisionOverlays = null
 var feed: GameFeed = null
 var table: Table = null
 ## Passaggio automatico locale in corso: "" oppure una chiave di AUTO_LABELS.
@@ -112,6 +113,12 @@ func bind(f: GameFeed, t: Table) -> void:
 		_arrows = Arrows.new()
 		_arrows.table = table
 		table.overlay_layer().add_child(_arrows)
+		overlays = DecisionOverlays.new()
+		overlays.send = _send
+		overlays.catalog = table.catalog
+		table.overlay_layer().add_child(overlays)
+	if overlays != null:
+		overlays.local_seat = f.local_seat
 	feed.prompt_changed.connect(_on_prompt)
 	feed.state_changed.connect(_on_state)
 	feed.action_rejected.connect(_on_rejected)
@@ -121,12 +128,13 @@ func bind(f: GameFeed, t: Table) -> void:
 
 
 func _free_ui() -> void:
-	for n in [_bar, _menu, _arrows]:
+	for n in [_bar, _menu, _arrows, overlays]:
 		if n != null and is_instance_valid(n):
 			n.queue_free()
 	_bar = null
 	_menu = null
 	_arrows = null
+	overlays = null
 
 
 # --- accesso per test e altre scene -------------------------------------------------------------
@@ -194,6 +202,8 @@ func _on_state(st: GameState) -> void:
 		_prompt = p
 	if _active() and _family == "board" and _prompt == feed.prompt:
 		_render()
+	elif _active() and _prompt == feed.prompt and _overlay_shown():
+		overlays.update_prompt(_prompt, st)
 
 
 func _on_prompt(p: PendingAction) -> void:
@@ -220,13 +230,17 @@ func _on_prompt(p: PendingAction) -> void:
 		_clear_board()
 		if _bar != null:
 			_bar.clear()
+		_clear_overlays()
 		return
 	if p.type == "PRIORITY" and feed.can_act and _should_auto_pass():
 		_family = "board"
 		_clear_board()
+		_clear_overlays()
 		_send(GameActions.pass_priority())
 		return
 	_family = family(p)
+	if _family != "overlay":
+		_clear_overlays()
 	match _family:
 		"board":
 			_render()
@@ -240,16 +254,26 @@ func _on_prompt(p: PendingAction) -> void:
 			_show_fallback(p)
 
 
-## Richiesta che la barra non sa mostrare: finestre sopra il tavolo se ci sono, altrimenti il
-## messaggio del server con "OK" che rinuncia (decline). TODO(Task 14): ripiego definitivo.
+## Richiesta per le finestre sopra il tavolo; quelle sconosciute o con campi mancanti finiscono
+## nella finestra generica (message, opzioni, "OK" che passa o rinuncia).
 func _show_fallback(p: PendingAction) -> void:
-	if overlays != null and is_instance_valid(overlays) and overlays.has_method("show_prompt"):
+	if _bar != null:
 		_bar.clear()
-		overlays.show_prompt(p, feed.state)
+	if overlays == null or not is_instance_valid(overlays):
 		return
-	_bar.show_message(p.message, "Decisione non ancora gestita in questo client")
-	_bar.set_buttons([{"label": "OK", "primary": true, "action": func() -> void: _send(GameActions.decline())}])
-	_bar.set_enabled(not _sent)
+	overlays.local_seat = feed.local_seat
+	overlays.show_prompt(p, feed.state)
+	overlays.set_enabled(not _sent)
+
+
+func _clear_overlays() -> void:
+	if overlays != null and is_instance_valid(overlays):
+		overlays.clear()
+
+
+func _overlay_shown() -> bool:
+	return _family == "overlay" and overlays != null and is_instance_valid(overlays) \
+		and overlays.is_open()
 
 
 func _on_rejected(msg: String) -> void:
@@ -264,6 +288,9 @@ func _on_rejected(msg: String) -> void:
 	yield_always = false
 	if _family == "board":
 		_render()
+	elif _overlay_shown():
+		overlays.set_enabled(true)
+		overlays.show_note(msg)
 	elif _bar != null:
 		_bar.set_enabled(true)
 		_bar.show_note(msg)
@@ -277,6 +304,8 @@ func _send(action: Dictionary) -> bool:
 		_note = "Azione non inviata: connessione in corso…"
 		if _family == "board":
 			_render()
+		elif _overlay_shown():
+			overlays.show_note(_note)
 		elif _bar != null:
 			_bar.show_note(_note)
 		return false
@@ -288,6 +317,8 @@ func _send(action: Dictionary) -> bool:
 			_menu.visible = false
 		if _family == "board":
 			_render()
+		elif _overlay_shown():
+			overlays.set_enabled(false)
 		elif _bar != null:
 			_bar.set_enabled(false)
 	return ok
@@ -781,6 +812,8 @@ func handle_key(ev: InputEventKey) -> bool:
 				and not _confirm_empty and not _sent:
 			_no_attack()
 			return true
+		if _overlay_shown():
+			return overlays.press_primary()
 		return _bar.press_primary()
 	if _matches(ev, _key_spec("undo")):
 		if _active() and _prompt.raw.get("canUndo") == true:

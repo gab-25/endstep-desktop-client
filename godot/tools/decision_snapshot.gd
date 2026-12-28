@@ -1,7 +1,8 @@
 extends SceneTree
-## Uso: bash scripts/godot.sh -s tools/decision_snapshot.gd -- [--kind=blockers|attackers|targets|priority|yesno|number|ability|type|mode|name] [--wait=ms]
+## Uso: bash scripts/godot.sh -s tools/decision_snapshot.gd -- [--kind=blockers|attackers|targets|priority|yesno|number|ability|type|mode|name|mulligan|library|scry|damage|sideboard|generic] [--wait=ms]
 ## Tavolo con uno stato sintetico e una decisione sul tavolo (come il mockup "Sul tavolo:
-## bloccanti" di `mockup-decisioni-9c34.html`), guidata dal DecisionController. Salva
+## bloccanti" di `mockup-decisioni-9c34.html`), guidata dal DecisionController; mulligan,
+## library, scry, damage, sideboard e generic sono le finestre sopra il tavolo. Salva
 ## user://screenshots/decision_<kind>.png. Serve un display, non --headless.
 
 
@@ -81,6 +82,59 @@ static func _state(kind: String) -> Dictionary:
 		"name":
 			pending = {"type": "CHOOSE_CARD_NAME", "message": "Choose a card name", "sourceCardName": "Pithing Needle",
 				"promptVersion": 10}
+		"mulligan":
+			hand = []
+			for nm in ["Forest", "Llanowar Elves", "Quirion Ranger", "Forest", "Timberwatch Elf",
+					"Lead the Stampede", "Avenging Hunter"]:
+				hand.append(_card(60 + hand.size(), nm, {"zone": "Hand",
+					"types": ["Land"] if nm == "Forest" else ["Creature"]}))
+			pending = {"type": "MULLIGAN", "message": "Keep this 7-card hand, or mulligan?",
+				"stringOptions": ["Keep 7", "Mulligan"], "promptVersion": 3}
+			extra = {"turnNumber": 1, "phase": "BEGINNING", "step": "UPKEEP"}
+		"library":
+			var opts: Array = []
+			for nm in ["Forest", "Forest", "Forest", "Elvish Mystic", "Priest of Titania", "Generous Ent",
+					"Winding Way", "Lead the Stampede", "Timberwatch Elf", "Quirion Ranger"]:
+				var t: Array = ["Land"] if nm == "Forest" else (["Sorcery"] if nm in ["Winding Way", "Lead the Stampede"] else ["Creature"])
+				opts.append({"id": 200 + opts.size(), "name": nm, "zone": "Library", "types": t})
+			pending = {"type": "CHOOSE_CARDS", "message": "Search your library for a Forest card",
+				"cardOptions": opts, "min": 0, "max": 1, "sourceCardName": "Land Grant", "promptVersion": 90}
+		"scry":
+			pending = {"type": "ARRANGE_CARDS", "message": "Arrange cards for Scry",
+				"cardOptions": [{"id": 134, "name": "Winding Way", "zone": "Library", "types": ["Sorcery"]},
+					{"id": 76, "name": "Generous Ent", "zone": "Library", "types": ["Creature"]}],
+				"min": 0, "max": 2, "sourceCardName": "Undercity", "contextType": "scry", "promptVersion": 423}
+		"damage":
+			pending = {"type": "ASSIGN_DAMAGE",
+				"message": "Avenging Hunter deals 11 damage — divide it among the blockers; assign lethal to each before it tramples over.",
+				"cardOptions": [
+					{"id": 21, "name": "Troll of Khazad-dûm", "zone": "Battlefield", "types": ["Creature"],
+						"power": "6", "toughness": "5", "lethalDamage": 6},
+					{"id": 20, "name": "Chittering Rats", "zone": "Battlefield", "types": ["Creature"],
+						"power": "2", "toughness": "2", "lethalDamage": 2},
+					{"id": -1, "name": "Avversario (defender)", "zone": "Defender", "types": ["Player"]}],
+				"min": 3, "max": 3, "maxValue": 11, "sourceCardName": "Avenging Hunter",
+				"contextType": "combat_damage", "promptVersion": 409}
+			extra = {"phase": "COMBAT_DAMAGE", "step": "COMBAT_DAMAGE"}
+		"sideboard":
+			var deck := {"Forest": 16, "Llanowar Elves": 4, "Elvish Mystic": 4, "Quirion Ranger": 4,
+				"Timberwatch Elf": 4, "Avenging Hunter": 4, "Generous Ent": 4, "Lead the Stampede": 4,
+				"Winding Way": 4, "Priest of Titania": 4, "Land Grant": 4, "Masked Vandal": 4}
+			var side := {"Lignify": 3, "Faerie Macabre": 4, "Gleeful Sabotage": 4, "Moment's Peace": 4}
+			var cards: Array = []
+			for group in [deck, side]:
+				for nm in group:
+					for i in group[nm]:
+						cards.append({"id": cards.size(), "name": nm, "zone": "Sideboard", "types": ["Creature"]})
+			pending = {"type": "CHOOSE_CARDS", "message": "Sideboard for Tu", "cardOptions": cards,
+				"min": 60, "max": 75, "contextType": "sideboard", "promptVersion": 441,
+				"sideboardState": {"self": "EDITING", "opponent": "SUBMITTED", "sealed": false,
+					"deadlineMs": 1798380000000 + 87000, "mainCount": 60, "mode": "SIDEBOARD"}}
+			extra = {"sideboarding": true, "clock": {"serverNowMs": 1798380000000},
+				"matchScore": {"gamesPlayed": 1, "gameNumber": 2}}
+		"generic":
+			pending = {"type": "VOTE", "message": "Will of the council — vote for grace or condemnation.",
+				"stringOptions": ["Grace", "Condemnation"], "sourceCardName": "Council's Judgment", "promptVersion": 11}
 		_:
 			pending = {"type": "PRIORITY", "message": "Choose a spell or ability to play, or pass priority",
 				"cardOptions": [{"id": 60, "name": "Elvish Visionary", "zone": "Hand"},
@@ -137,6 +191,13 @@ func _init() -> void:
 		"mode":
 			ctl.decision_bar().button("Counter target spell").set_pressed(true)
 			ctl.decision_bar().button("Draw a card").set_pressed(true)
+		"library":
+			ctl.overlays.body().toggle(203)
+		"scry":
+			ctl.overlays.body().toggle(76)
+		"sideboard":
+			ctl.overlays.body().swap(60) # Lignify dentro
+			ctl.overlays.body().swap(16) # Llanowar Elves fuori
 		"name":
 			ctl.decision_bar().type_name("Lightning B")
 			ctl.decision_bar()._show_suggestions(["Lightning Bolt", "Lightning Helix", "Lightning Greaves"])

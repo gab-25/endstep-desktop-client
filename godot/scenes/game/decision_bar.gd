@@ -694,7 +694,7 @@ func _set_text(l: Label, text: String, font_size: int) -> void:
 		l.custom_minimum_size.x = 0
 
 
-func _make_button(text: String, primary: bool) -> Button:
+static func _make_button(text: String, primary: bool) -> Button:
 	var b := Button.new()
 	b.text = text
 	b.focus_mode = Control.FOCUS_NONE # lo Spazio è del DecisionController, non del bottone a fuoco
@@ -747,7 +747,7 @@ func _make_button(text: String, primary: bool) -> Button:
 
 
 ## Voce di un elenco o chip di una scelta (mockup `.opt` e `.chip`): bordo oro quando è scelta.
-func _option_button(text: String, toggle: bool, chip: bool) -> Button:
+static func _option_button(text: String, toggle: bool, chip: bool) -> Button:
 	var b := Button.new()
 	b.text = text
 	b.toggle_mode = toggle
@@ -780,7 +780,7 @@ func _option_button(text: String, toggle: bool, chip: bool) -> Button:
 	return b
 
 
-func _round_button(text: String) -> Button:
+static func _round_button(text: String) -> Button:
 	var b := Button.new()
 	b.text = text
 	b.focus_mode = Control.FOCUS_NONE
