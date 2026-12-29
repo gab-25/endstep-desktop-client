@@ -1,7 +1,11 @@
 extends SceneTree
 ## Ricognizione di lobby, tavoli, deck e chat del tavolo (fase 3, Task 3).
 ##
-## Uso: bash scripts/godot.sh --headless --audio-driver Dummy -s tools/recon_lobby.gd
+## Uso: bash scripts/godot.sh --headless --audio-driver Dummy -s tools/recon_lobby.gd [-- --lifecycle]
+##
+## Con --lifecycle fa solo la prova del ciclo di vita del tavolo contro il bot: avvio, lettura del
+## tavolo e di `lobbies/mine` durante la partita, abbandono, lettura e chiusura dopo la fine
+## (file `lifecycle_*.json`).
 ##
 ## Solo account ospite: due ospiti creati da questo strumento (l'host e un secondo giocatore),
 ## con cookie jar propri in tools/recon_lobby/ (mai tools/xdg). Solo tavoli privati
@@ -59,10 +63,48 @@ func _run() -> void:
 	if _host.is_empty():
 		await _abort("ospite host non pronto")
 		return
+	if "--lifecycle" in OS.get_cmdline_user_args():
+		await _lifecycle()
+		await _cleanup_and_quit()
+		return
 	await _reads()
 	await _decks()
 	await _tables()
 	await _cleanup_and_quit()
+
+
+func _lifecycle() -> void:
+	var h := _host
+	var d := await _call(h, HTTPClient.METHOD_POST, "/api/decks", {"name": "Recon lifecycle",
+		"format": "constructed", "cards": [{"name": "Forest", "quantity": 60}], "sideboard": []}, "")
+	if _id(d) == "":
+		return
+	(h["decks"] as Array).append(_id(d))
+	var t := await _cell(h, HTTPClient.METHOD_POST, "/lobbies", {"name": "Recon lifecycle",
+		"config": {"podSize": 2, "formatId": "casual", "format": "constructed", "gamesPerMatch": 1,
+		"vsBot": true, "aiOpponent": true}, "isPrivate": true}, "")
+	var id := _id(t)
+	if id == "":
+		return
+	h["lobbies"][id] = true
+	var b := "/lobbies/" + id
+	await _cell(h, HTTPClient.METHOD_PUT, b + "/seats/me/deck", {"deckId": _id(d)}, "")
+	await _rget(h, "/api/lobbies/mine", "lifecycle_mine_before")
+	var l := await _cell(h, HTTPClient.METHOD_POST, b + "/launch", null, "")
+	var mid := str(l.data.get("matchId", "")) if l.data is Dictionary else ""
+	if mid == "":
+		return
+	await _cell(h, HTTPClient.METHOD_GET, b, null, "lifecycle_lobby_right_after_launch")
+	await _wait(func() -> bool: return _match_started.has(mid), 10.0)
+	await _sleep(3.0)
+	await _cell(h, HTTPClient.METHOD_GET, b, null, "lifecycle_lobby_playing")
+	await _rget(h, "/api/lobbies/mine", "lifecycle_mine_playing")
+	await _concede(h, mid)
+	await _cell(h, HTTPClient.METHOD_GET, b, null, "lifecycle_lobby_after_over")
+	await _sleep(3.0)
+	await _cell(h, HTTPClient.METHOD_GET, b, null, "lifecycle_lobby_after_over_3s")
+	await _cell(h, HTTPClient.METHOD_DELETE, b, null, "lifecycle_lobby_delete")
+	h["lobbies"].erase(id)
 
 
 # --- ospiti e socket ---------------------------------------------------------------------------
@@ -426,6 +468,13 @@ func _cleanup_and_quit() -> void:
 	for p in [_host, _g2]:
 		if p.is_empty():
 			continue
+		# Partite rimaste aperte (abort o timeout a metà): si abbandonano prima di chiudere.
+		var act := await _rget(p, "/api/matches/active", "")
+		if act.data is Array:
+			for m in act.data:
+				var mid := str(m.get("id", m.get("matchId", ""))) if m is Dictionary else ""
+				if mid != "" and not _match_over.has(mid):
+					await _concede(p, mid)
 		for lid in (p["lobbies"] as Dictionary).keys():
 			await _cell(p, HTTPClient.METHOD_DELETE, "/lobbies/" + str(lid), null, "")
 		for d in p["decks"]:
@@ -497,7 +546,8 @@ func _log(p: Dictionary, method: int, path: String, body: Variant, r: ApiResult,
 
 static func _short(path: String) -> String:
 	var re := RegEx.create_from_string("[0-9a-f]{8}-[0-9a-f-]{27}")
-	return re.sub(path, "{id}", true)
+	var code := RegEx.create_from_string("by-code/[^/?#]+")
+	return code.sub(re.sub(path, "{id}", true), "by-code/{code}", true)
 
 
 func _id(r: ApiResult) -> String:

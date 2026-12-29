@@ -88,3 +88,21 @@ func test_log_writes_redacted_line() -> void:
 	assert_false(content.contains("est1.abc.def"))
 	assert_false(content.contains("ecb1.a.b"))
 	assert_true(content.contains("<redacted>"))
+
+
+func test_redacts_invite_code_keys() -> void:
+	var out: Dictionary = Redact.value({"invite_code": "9D8E0GAT", "inviteCode": "ABCD1234", "name": "Recon"})
+	assert_eq(out["invite_code"], Redact.MARK)
+	assert_eq(out["inviteCode"], Redact.MARK)
+	assert_eq(out["name"], "Recon")
+
+
+func test_redacts_by_code_path_segment() -> void:
+	assert_eq(Redact.text("POST cell:/api/lobbies/by-code/9D8E0GAT/join -> 200"),
+		"POST cell:/api/lobbies/by-code/" + Redact.MARK + "/join -> 200")
+	assert_eq(Redact.url("https://c1.endstep.cc/api/lobbies/by-code/ABCD1234/join"),
+		"https://c1.endstep.cc/api/lobbies/by-code/" + Redact.MARK + "/join")
+
+
+func test_redacts_join_link() -> void:
+	assert_eq(Redact.text("https://endstep.cc/join/ABCD1234"), "https://endstep.cc/join/" + Redact.MARK)

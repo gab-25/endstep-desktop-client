@@ -4,18 +4,22 @@ extends RefCounted
 ## restituisce copie.
 ##
 ## Chiavi oscurate (confronto case-insensitive): ticket, bearer, socketTicket, password,
-## turnstileToken, cookie, Set-Cookie, Authorization. Nelle stringhe: `ticket=` nelle URL,
-## token `est1.`/`ecb1.` ovunque, valori delle righe header cookie/set-cookie/authorization.
+## turnstileToken, cookie, Set-Cookie, Authorization, invite_code/inviteCode. Nelle stringhe:
+## `ticket=` nelle URL, codici d'invito in `by-code/<codice>` e `/join/<codice>`, token
+## `est1.`/`ecb1.` ovunque, valori delle righe header cookie/set-cookie/authorization.
 
 const MARK := "<redacted>"
 const SECRET_KEYS := [
 	"ticket", "bearer", "socketticket", "password", "turnstiletoken",
 	"cookie", "set-cookie", "authorization",
 	"access_token", "refresh_token", "token", "accesstoken", "refreshtoken",
+	"invite_code", "invitecode",
 ]
 
 static var _url_re: RegEx = _compile("(?i)ticket=[^&#\\s]*")
 static var _token_re: RegEx = _compile("(est1|ecb1)\\.[A-Za-z0-9._\\-]+")
+## Codici d'invito nelle URL: `/lobbies/by-code/<codice>/…` e il link `/join/<codice>`.
+static var _code_re: RegEx = _compile("(by-code/|/join/)[A-Za-z0-9]{4,16}(?![A-Za-z0-9])")
 static var _header_re: RegEx = _compile("(?im)^([ \\t]*(?:cookie|set-cookie|authorization)[ \\t]*:)[^\\n]*")
 
 
@@ -43,11 +47,12 @@ static func value(v: Variant) -> Variant:
 static func text(s: String) -> String:
 	var out := _header_re.sub(s, "$1 " + MARK, true)
 	out = _url_re.sub(out, "ticket=…", true)
+	out = _code_re.sub(out, "$1" + MARK, true)
 	return _token_re.sub(out, MARK, true)
 
 
 static func url(u: String) -> String:
-	return _url_re.sub(u, "ticket=…", true)
+	return _code_re.sub(_url_re.sub(u, "ticket=…", true), "$1" + MARK, true)
 
 
 static func _compile(pattern: String) -> RegEx:
