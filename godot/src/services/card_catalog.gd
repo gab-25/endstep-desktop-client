@@ -92,6 +92,11 @@ func info(card_name: String) -> Dictionary:
 	return _info.get(card_name, {})
 
 
+## true finché il nome è in coda o in volo verso il batch (anche "A // B" in attesa della faccia).
+func is_pending(card_name: String) -> bool:
+	return _queued.has(card_name) or _split_pending.has(card_name)
+
+
 func placeholder() -> Texture2D:
 	if _placeholder == null:
 		_placeholder = _make_tex(Color("#2a2218"), Color("#a99a82"))
