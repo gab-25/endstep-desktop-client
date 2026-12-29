@@ -10,7 +10,7 @@ extends Control
 ##   bot), "Link copied" per 2 s.
 ## - **Posti** (`TableSeatRow`): giocatori con Host/You, stato (Ready, Not ready, Choosing a deck);
 ##   nel proprio posto il deck con la scelta fra i soli deck adatti al tavolo
-##   (`Formats.deck_fits_table`) e, dopo un avvio rifiutato, "Not legal in … · N issues" con
+##   (`Formats.deck_fits_table`) e, se non è legale, "Not legal in … · N issues" con
 ##   "Fix it in the editor" (`Shell.open_deck`). Il bot del tavolo vsBot non è un posto: riga
 ##   propria (Forge AI con profilo e deck, oppure Auto-pilot che "Mirrors your deck"). Per l'host
 ##   "Add a bot", "Remove the bot" e "Remove from table".
@@ -27,18 +27,24 @@ extends Control
 ##   esempio dopo "Leave seat"); con una partita aperta sopra non si fa nulla (la Shell torna a
 ##   Gioca a partita finita);
 ## - `open` fallito (tavolo aperto per id): Gioca con il messaggio del server;
-## - `readyDeadlineAt` passata senza `LOBBY_CLOSED`: il tavolo si rilegge a +5 s e a +30 s;
+## - `readyDeadlineAt` passata: Begin si spegne a 0:00; il server chiude il tavolo (`LOBBY_CLOSED`),
+##   e il polling di riserva del servizio resta;
 ## - `match_started`: la partita si apre (`Shell.open_game`) solo per freeplay, constructed,
 ##   commander o formato assente, come il sito; draft e sealed (fase 4) danno un toast.
-## La config del tavolo si ricorda per il tipo (`TableMemory`) quando parte la partita dell'host.
+## La config del tavolo si ricorda per il tipo (`TableMemory`) quando il `launch` dell'host
+## restituisce la partita (`Fe` del sito).
+##
+## Legalità (`nn` del sito): appena il deck è scelto, per il formato del tavolo (non draft, sealed,
+## casual, Momir Basic, Forgetful Fish) si carica il deck completo (`Decks.fetch`) e lo si
+## controlla con `DeckLegality`; un verdetto negativo dà "Not legal in {format} · N issues" e
+## "Choose a legal deck" prima di Begin. Tavoli abbinati dalla coda (`blindPairing`): niente
+## visibilità, codice né invito, e l'host non cambia nulla (come il sito).
 ##
 ## `before_leave()` non tocca il tavolo (la Shell la chiama anche due volte): uscire dal tavolo è
 ## solo "Leave seat" o "Close table".
 
 const BLUE := Color("#5fb4ff")
 const COPIED_SECS := 2.0
-## Riletture del tavolo dopo la scadenza del ready check, se il server non l'ha chiuso.
-const DEADLINE_CHECKS := [5.0, 30.0]
 const DECKS_STALE_SECS := 30.0
 ## Formati che aprono la partita (TableView: `/game/`); gli altri vanno a draft o sealed (fase 4).
 const GAME_FORMATS := ["constructed", "commander", "freeplay"]
@@ -65,6 +71,8 @@ var clipboard_set: Callable = func(t: String) -> void: DisplayServer.clipboard_s
 var open_id := ""
 
 var service: TableService = null
+## Legalità del deck per il formato del tavolo (`DeckLegality`, cache di 60 s); iniettabile.
+var legality: Node = null
 
 var _built := false
 var _loading: Label
@@ -108,8 +116,9 @@ var _launching := false
 var _leaving := false
 var _copied_until := 0.0
 var _copy_error := ""
-var _deadline_done := 0
-var _deadline_seen := 0.0
+## Verdetto di validate-deck del proprio deck per il formato del tavolo (`nn` del sito):
+## `{key, legal (true|false|null), issues}`; `key` = deck|formatId|updatedAt.
+var _legality: Dictionary = {}
 ## Deck proprio segnato non legale dall'ultimo `launch` rifiutato (finché non cambia).
 var _illegal_deck := ""
 var _issues_hidden := false
@@ -193,7 +202,7 @@ func _open() -> void:
 	if not is_inside_tree() or service.is_closed:
 		return
 	if not ok:
-		var err := service.last_error if service.last_error != "" else tr("Lobby not found")
+		var err := service.last_error if service.last_error != "" else tr("Couldn't load the table")
 		_back_to_play(err)
 
 
@@ -522,7 +531,6 @@ func _build_options() -> PanelContainer:
 	_options.game_requested.connect(_on_game_requested)
 	col.add_child(_options)
 	_chat = TableChat.new()
-	_chat.clock = func() -> float: return clock.call()
 	_chat.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	col.add_child(_chat)
 	return p
@@ -654,7 +662,7 @@ func facts() -> Dictionary:
 		"game": game, "vs_bot": vs_bot, "ffa": ffa, "max": max_players, "bots": bots,
 		"seated": seated, "open": 0 if vs_bot else maxi(0, max_players - seated),
 		"deck_free": game == "momir", "shared": game == "fish", "locked": t.status != "waiting",
-		"ranked": c.get("ranked") == true}
+		"ranked": c.get("ranked") == true, "blind": t.raw.get("blindPairing") == true}
 
 
 func my_deck_id() -> String:
@@ -685,7 +693,70 @@ func _deck_name(id: String) -> String:
 
 func _my_deck_legal() -> bool:
 	var id := my_deck_id()
-	return id == "" or id != _illegal_deck
+	if id == "":
+		return true
+	if id == _illegal_deck:
+		return false
+	return not (_legality.get("key") == _legality_key() and _legality.get("legal") == false)
+
+
+## Formato del tavolo controllato prima di Begin (`en` del sito): non draft, sealed, casual,
+## Momir Basic, Forgetful Fish.
+static func checks_legality(bucket: String, format_id: String) -> bool:
+	return not bucket in ["draft", "sealed"] and not format_id in [Formats.CASUAL, "momir-basic",
+		"forgetful-fish", ""]
+
+
+func _legality_key() -> String:
+	var t := _table()
+	var id := my_deck_id()
+	if t == null or id == "":
+		return ""
+	var f := facts()
+	if not checks_legality(f["bucket"], f["format_id"]):
+		return ""
+	var d := _deck(id)
+	return "%s|%s|%s" % [id, f["format_id"], d.updated_at if d != null else ""]
+
+
+## Fa partire il controllo del deck scelto per il formato del tavolo quando cambia deck, formato
+## o versione del deck (come la chiave della query `deckLegality` del sito).
+func _check_legality() -> void:
+	var key := _legality_key()
+	if key == "" or _legality.get("key") == key or decks == null or not decks.has_method("fetch"):
+		if key == "":
+			_legality = {}
+		return
+	_legality = {"key": key, "legal": null, "issues": []}
+	var fid: String = facts()["format_id"]
+	var deck: Deck = await decks.fetch(my_deck_id())
+	if not is_inside_tree() or _legality.get("key") != key or deck == null:
+		return
+	if legality == null:
+		legality = DeckLegality.new()
+		add_child(legality)
+	if not legality.verdict.is_connected(_on_verdict):
+		legality.verdict.connect(_on_verdict)
+	legality.check(deck, fid)
+
+
+func _on_verdict(r: Dictionary) -> void:
+	var key := _legality_key()
+	if _legality.get("key") != key or key == "" or str(r.get("format", "")) != str(facts()["format_id"]):
+		return
+	_legality["legal"] = r.get("legal")
+	_legality["issues"] = r.get("issues") if r.get("issues") is Array else []
+	_render()
+
+
+## Problemi del proprio deck: quelli del `launch` rifiutato, altrimenti quelli del controllo.
+func _deck_issue_count() -> int:
+	var id := my_deck_id()
+	if id != "" and id == _illegal_deck and not _shown_issues().is_empty():
+		return _shown_issues().size()
+	if _legality.get("key") == _legality_key() and _legality.get("legal") == false:
+		return maxi(1, (_legality.get("issues", []) as Array).size())
+	return 0
 
 
 ## Azione principale (`mn` di TableView): `{kind: "begin"|"pick"|"status", label, target}`.
@@ -709,7 +780,7 @@ func action() -> Dictionary:
 			return {"kind": "pick", "target": "yours", "label": tr("Choose your deck")}
 		if not f["deck_free"] and not _my_deck_legal():
 			return {"kind": "pick", "target": "yours", "label": tr("Choose a legal deck")}
-		return {"kind": "begin", "label": tr("Begin the duel")}
+		return {"kind": "begin", "label": _begin_label(tr("Begin the duel"), f)}
 	if f["ffa"]:
 		if mine == "":
 			return {"kind": "pick", "target": "yours", "label": tr("Choose your deck")}
@@ -722,7 +793,7 @@ func action() -> Dictionary:
 				if is_host():
 					return {"kind": "pick", "target": "bot:" + str(b.get("id", "")), "label": tr("Choose the bots' decks")}
 				return {"kind": "status", "label": tr("Waiting for the host to choose the bots' decks")}
-		return {"kind": "begin", "label": tr("Begin the pod")}
+		return {"kind": "begin", "label": _begin_label(tr("Begin the pod"), f)}
 	if f["shared"] and str(t.config.get("sharedDeckId", "")) in ["", "<null>"]:
 		if is_host():
 			return {"kind": "pick", "target": "shared", "label": tr("Choose the shared deck")}
@@ -733,7 +804,15 @@ func action() -> Dictionary:
 		return {"kind": "pick", "target": "yours", "label": tr("Choose a legal deck")}
 	if humans.size() < 2:
 		return {"kind": "status", "label": tr("Waiting for an opponent")}
-	return {"kind": "begin", "label": tr("Begin the duel")}
+	return {"kind": "begin", "label": _begin_label(tr("Begin the duel"), f)}
+
+
+## "Begin with {deck}" con il deck scelto e noto (`p` di `mn`).
+func _begin_label(fallback: String, f: Dictionary) -> String:
+	var name := _deck_name(my_deck_id())
+	if f["deck_free"] or f["shared"] or name == "":
+		return fallback
+	return tr("Begin with %s") % name
 
 
 ## Stato dei "pronti" (`pn` di TableView, testo breve); "" se non si mostra.
@@ -782,7 +861,8 @@ func _render() -> void:
 		return
 	var f := facts()
 	var host: bool = is_host()
-	var editable: bool = host and not f["locked"]
+	var editable: bool = host and not f["locked"] and not f["blind"]
+	_check_legality()
 	# Intestazione.
 	if not _name_edit.visible:
 		_title.text = tr("Practice") if f["vs_bot"] else t.name
@@ -801,7 +881,8 @@ func _render() -> void:
 		sub += " · [color=#%s]%s[/color]" % [col.to_html(false), tally.replace("[", "[lb]")]
 	_sub.text = sub
 	var vis := t.visibility if t.visibility != "" else "private"
-	_vis_box.visible = not f["vs_bot"]
+	# Come il sito (`!vsBot && !blindPairing`): i tavoli abbinati dalla coda non si mostrano né invitano.
+	_vis_box.visible = not f["vs_bot"] and not f["blind"]
 	for v in _vis:
 		var b: Button = _vis[v]
 		b.set_pressed_no_signal(v == vis)
@@ -811,26 +892,39 @@ func _render() -> void:
 		if v[0] == vis:
 			_vis_note.text = tr(v[2])
 	var link := service.invite_link()
-	_invite_box.visible = not f["vs_bot"] and t.invite_code != ""
+	_invite_box.visible = not f["vs_bot"] and not f["blind"] and t.invite_code != ""
 	_code.text = t.invite_code
 	_copy.text = tr("Link copied") if float(clock.call()) < _copied_until else tr("Copy invite link")
 	# Posti.
 	_seats_meta.text = tr("%d of %d seated") % [f["seated"] + (1 if f["vs_bot"] else 0), f["max"]]
-	_add_bot.visible = host and not f["vs_bot"] and f["open"] > 0 and not f["locked"]
-	_render_seats(f, host)
+	_add_bot.visible = editable and not f["vs_bot"] and f["open"] > 0
+	_render_seats(f, editable)
 	var hidden: Array = []
 	for s in t.seats:
 		if s.raw.get("identityHidden") == true:
 			hidden.append(s.user_id)
 	_chat.set_hidden(hidden)
 	# Opzioni.
-	_opts_meta.text = "" if editable else tr("Only the host changes these")
-	_options.set_table(t, host)
+	_opts_meta.text = _set_by(f, host)
+	_options.set_table(t, host and not f["blind"])
 	# Barra.
 	_render_bar(f, host, link)
 
 
-func _render_seats(f: Dictionary, host: bool) -> void:
+## "Set by the {ladder} ladder" (ranked), "Set by {host}" o "Set by the host" per chi non è host.
+func _set_by(f: Dictionary, host: bool) -> String:
+	if f["ranked"]:
+		return tr("Set by the %s ladder") % _format_words(f)
+	if host:
+		return ""
+	for s in _table().seats:
+		if s.is_host and not s.is_bot:
+			return tr("Set by the host") if s.raw.get("identityHidden") == true else tr("Set by %s") % s.username
+	return ""
+
+
+## `can_edit`: host di un tavolo che si può cambiare (non avviato, non abbinato dalla coda).
+func _render_seats(f: Dictionary, can_edit: bool) -> void:
 	for r in _seat_rows:
 		_seat_list.remove_child(r)
 		r.queue_free()
@@ -865,11 +959,11 @@ func _render_seats(f: Dictionary, host: bool) -> void:
 				info["state"] = tr("Not ready")
 		if mine:
 			info["deck"] = _my_deck_box(s, f)
-		if host and not mine and not f["locked"]:
+		if can_edit and not mine and not f["locked"]:
 			info["actions"] = [["kick:" + s.user_id, tr("Remove from table")]]
 		_add_row(info)
 	if f["vs_bot"]:
-		_add_row(_vs_bot_info(f, host))
+		_add_row(_vs_bot_info(f, can_edit))
 	var n := 0
 	for b in f["bots"]:
 		n += 1
@@ -880,9 +974,9 @@ func _render_seats(f: Dictionary, host: bool) -> void:
 		var dn := _deck_name(did)
 		info["deck"] = {"title": dn if dn != "" else (tr("Choose its deck") if did == "" else tr("Deck")),
 			"sub": tr("The bot plays it"), "cover": _cover(did),
-			"button": (tr("Change") + " ▾" if did != "" else tr("Choose") + " ▾") if host and not f["locked"] else "",
+			"button": (tr("Change") + " ▾" if did != "" else tr("Choose") + " ▾") if can_edit and not f["locked"] else "",
 			"button_id": "bot:" + id}
-		if host and not f["locked"]:
+		if can_edit and not f["locked"]:
 			var seat_index := -1
 			for s in t.seats:
 				if s.is_bot and s.user_id == id:
@@ -892,7 +986,7 @@ func _render_seats(f: Dictionary, host: bool) -> void:
 	if f["open"] > 0:
 		var info := {"kind": "open", "name": tr("Open seat") if f["open"] == 1 else tr("%d open seats") % f["open"],
 			"actions": []}
-		if t.invite_code != "" and not f["vs_bot"]:
+		if t.invite_code != "" and not f["vs_bot"] and not f["blind"]:
 			info["actions"] = [["copy", tr("Copy invite link")]]
 		_add_row(info)
 
@@ -913,12 +1007,12 @@ func _my_deck_box(s: SeatInfo, f: Dictionary) -> Dictionary:
 		"button": (tr("Change") + " ▾" if s.deck_id != "" else tr("Choose") + " ▾") if can else ""}
 	if s.deck_id == "":
 		box["title"] = tr("Choose your deck")
-		box["sub"] = tr("%s decks only") % _format_words(f)
+		box["sub"] = ""
 	else:
 		box["title"] = s.deck_name if s.deck_name != "" else tr("Your deck")
-		if s.deck_id == _illegal_deck and not _shown_issues().is_empty():
+		var n := _deck_issue_count()
+		if n > 0:
 			box["bad"] = true
-			var n := _shown_issues().size()
 			box["sub"] = tr("Not legal in %s · %s") % [_format_words(f),
 				tr("1 issue") if n == 1 else tr("%d issues") % n]
 			box["fix"] = true
@@ -1016,14 +1110,29 @@ func _render_bar(f: Dictionary, host: bool, _link: String) -> void:
 	_leave.disabled = _leaving
 	_close.disabled = _leaving
 	var a := action()
-	if _launching:
-		a = {"kind": "status", "label": tr("Starting…")}
+	if _launching and (f["vs_bot"] or _others_ready()):
+		a = {"kind": "status", "label": tr("Starting…")} # `ot` del sito: la partita sta partendo
 	_begin.visible = a["kind"] != "status" and not f["locked"]
-	_begin.text = str(a["label"]).to_upper() if a["kind"] == "begin" else str(a["label"])
+	_begin.disabled = _launching or _deadline_passed()
+	_begin.text = str(a["label"])
 	_begin.add_theme_font_size_override("font_size", 17 if a["kind"] == "begin" else 15)
 	_status.visible = not _begin.visible
 	_status.text = str(a["label"])
 	_render_countdown()
+
+
+## true se il ready check del tavolo è scaduto (il server chiude il tavolo con `LOBBY_CLOSED`).
+func _deadline_passed() -> bool:
+	var t := _table()
+	var dl: Variant = t.raw.get("readyDeadlineAt") if t != null else null
+	return (dl is int or dl is float) and float(clock.call()) >= float(dl) / 1000.0
+
+
+## true se tutti gli altri giocatori seduti sono pronti (`it` di TableView).
+func _others_ready() -> bool:
+	var t := _table()
+	var me := _me()
+	return _humans().all(func(s: SeatInfo) -> bool: return s.user_id == me or t.is_ready(s.user_id))
 
 
 func _render_countdown() -> void:
@@ -1039,11 +1148,10 @@ func _render_countdown() -> void:
 	_countdown.text = (tr("Waiting for your opponent · %s") if t.is_ready(_me()) else tr("Press Begin within %s")) % mmss
 
 
-## Ogni secondo: conto alla rovescia, "Link copied", messaggi senza eco, scadenza del ready check.
+## Ogni secondo: conto alla rovescia (a 0:00 Begin si spegne) e "Link copied".
 func tick() -> void:
 	if not _built or service == null:
 		return
-	_chat.tick()
 	var t := _table()
 	if t == null:
 		return
@@ -1051,16 +1159,7 @@ func tick() -> void:
 		_copy.text = tr("Copy invite link")
 		_render()
 	_render_countdown()
-	var dl: Variant = t.raw.get("readyDeadlineAt")
-	if (dl is int or dl is float) and t.status == "waiting" and not service.is_closed:
-		if float(dl) != _deadline_seen:
-			_deadline_seen = float(dl)
-			_deadline_done = 0
-		var over := float(clock.call()) - float(dl) / 1000.0
-		if _deadline_done < DEADLINE_CHECKS.size() and over >= DEADLINE_CHECKS[_deadline_done]:
-			_deadline_done += 1
-			# Il server chiude il tavolo con `LOBBY_CLOSED`; se non arriva, lo si rilegge (404 chiude).
-			service.refresh()
+	_begin.disabled = _launching or _deadline_passed()
 
 
 # --- azioni -------------------------------------------------------------------------------------
@@ -1108,7 +1207,7 @@ func copy_invite() -> void:
 
 
 func _on_visibility(v: String) -> void:
-	if not is_host() or _table() == null or _table().visibility == v:
+	if not is_host() or _table() == null or _table().visibility == v or facts()["blind"]:
 		_render()
 		return
 	await service.update({"visibility": v})
@@ -1224,7 +1323,9 @@ func open_picker(target: String) -> void:
 			if target.begins_with("bot:"):
 				heading = tr("Choose its deck")
 				current = ""
-	_picker.open(fit, heading, current, tr("No decks fit this table yet. Build one in Decks."))
+	# Testi del selettore del sito: "No {format} decks." oppure "No decks yet.".
+	var empty := tr("No %s decks.") % _format_words(f) if not list.is_empty() else tr("No decks yet.")
+	_picker.open(fit, heading, current, empty)
 
 
 func deck_picker() -> DeckPicker:
@@ -1305,8 +1406,13 @@ func _on_begin() -> void:
 			_issues_hidden = false
 			_render()
 			var mine := my_deck_id()
+			var host := is_host()
+			var cfg: Dictionary = _table().config.duplicate(true)
 			var id: String = await service.launch()
 			_launching = false
+			# Come `Fe` del sito: la config si ricorda solo quando il launch dell'host dà la partita.
+			if id != "" and host:
+				TableMemory.remember(settings, cfg)
 			if not is_inside_tree():
 				return
 			if id == "" and not service.last_issues.is_empty() and service.issues_title.begins_with(tr("Your deck")):
@@ -1359,8 +1465,6 @@ func _on_match_started(match_id: String) -> void:
 	if not is_inside_tree() or match_id == "" or shell == null:
 		return
 	var t := _table()
-	if t != null and is_host():
-		TableMemory.remember(settings, t.config)
 	var fmt: Variant = t.config.get("format") if t != null else null
 	if fmt == null or str(fmt) == "" or str(fmt) in GAME_FORMATS:
 		shell.open_game(match_id)
@@ -1459,3 +1563,7 @@ func error_text() -> String:
 
 func loading_visible() -> bool:
 	return _loading.visible
+
+
+func set_by_text() -> String:
+	return _opts_meta.text

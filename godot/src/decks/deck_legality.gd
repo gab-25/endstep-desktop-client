@@ -48,8 +48,10 @@ func _api() -> ApiClient:
 	return s.api if s != null else null
 
 
-func check(deck: Deck) -> void:
-	_latest = request_for(deck)
+## Controlla `deck` (dopo `VALIDATE_DELAY`). `format_id` sceglie il formato del verdetto (per
+## esempio quello del tavolo, `nn` di TableView); vuoto: quello del deck (`own_format`).
+func check(deck: Deck, format_id: String = "") -> void:
+	_latest = request_for(deck, format_id)
 	_timer.start()
 
 
@@ -61,9 +63,10 @@ static func own_format(deck: Deck) -> String:
 	return "Commander" if deck.format == "commander" else Formats.CASUAL
 
 
-## `{key, format, body, empty}` della richiesta per `deck`, fotografata adesso.
-static func request_for(deck: Deck) -> Dictionary:
-	var own := own_format(deck)
+## `{key, format, body, empty}` della richiesta per `deck`, fotografata adesso; `format_id` come
+## in `check`.
+static func request_for(deck: Deck, format_id: String = "") -> Dictionary:
+	var own := format_id if format_id != "" else own_format(deck)
 	var formats: Array = SITE_FORMATS.duplicate()
 	for f in [own, Formats.CASUAL]:
 		if not formats.has(f):

@@ -19,6 +19,7 @@ class FakeService extends TableService:
 	var launch_reply := "match-1"
 	var launch_issues: Array[String] = []
 	var open_ok := true
+	var _open_error := "Lobby not found"
 	var open_reply: Dictionary = {}
 	var chat_ok := true
 
@@ -33,7 +34,7 @@ class FakeService extends TableService:
 		calls.append(["open", id])
 		await _frame()
 		if not open_ok:
-			last_error = "Lobby not found"
+			last_error = _open_error
 			return false
 		set_table(open_reply)
 		return true
@@ -102,6 +103,26 @@ class FakeService extends TableService:
 			"reply_to": {}, "mine": true, "pending": true})
 		chat_changed.emit()
 		return true
+
+
+## Decks con `fetch` (deck completo dopo un frame).
+class FetchDecks extends Fakes.FakeDecks:
+	var fetched: Array = []
+	func fetch(id: String) -> Deck:
+		fetched.append(id)
+		await (Engine.get_main_loop() as SceneTree).process_frame
+		for d in decks:
+			if d.id == id:
+				return d
+		return null
+
+
+## `DeckLegality` finto: registra i controlli, il test manda il verdetto.
+class FakeLegality extends Node:
+	signal verdict(result: Dictionary)
+	var checks: Array = []
+	func check(deck: Deck, format_id: String = "") -> void:
+		checks.append([deck.id, format_id])
 
 
 class LobbyShell extends Fakes.FakeShell:
@@ -237,6 +258,7 @@ func test_non_host_options_read_only() -> void:
 	assert_eq(o.value_text("spectators"), "On")
 	assert_eq(o.value_text("rewind"), "Off")
 	assert_false(screen.rename_button().visible)
+	assert_eq(screen.set_by_text(), "Set by player_a", "testo del sito per chi non è host")
 	assert_true(screen.visibility_button("private").disabled)
 	assert_false(screen.add_bot_button().visible)
 	assert_false(screen.close_button().visible)
@@ -312,7 +334,17 @@ func test_deck_picker_filters_incompatible() -> void:
 	mine = _row("player", 0)
 	assert_eq(mine.info()["deck"]["title"], "Elves", "nome del deck dai Decks")
 	assert_eq(mine.info()["deck"]["sub"], "60 cards")
-	assert_eq(screen.begin_button().text, "BEGIN THE DUEL")
+	assert_eq(screen.begin_button().text, "Begin with Elves", "come il sito con il deck scelto")
+	# Nessun deck adatto: i testi del selettore del sito.
+	_make(_detail({"config": {"formatId": "Vintage", "seatDecks": {}}}))
+	await wait_process_frames(2)
+	decks.decks = decks.decks.filter(func(dk: Deck) -> bool: return dk.format == "commander")
+	_row("player", 0).button("deck").pressed.emit()
+	assert_eq(screen.deck_picker().deck_ids(), [])
+	assert_eq(screen.deck_picker().get("_empty").text, "No Vintage decks.")
+	decks.decks.clear()
+	screen.open_picker("yours")
+	assert_eq(screen.deck_picker().get("_empty").text, "No decks yet.")
 
 
 func test_copy_invite_link() -> void:
@@ -348,6 +380,8 @@ func test_add_and_remove_bot() -> void:
 	assert_eq(bot.info()["name"], "Forge AI")
 	assert_eq(bot.state_text(), "Ready")
 	assert_eq(screen.title_text(), "Practice")
+	assert_eq(screen.chat().lines(), [])
+	assert_true(screen.chat().get("_hello").visible, "\"Say hello\" sotto \"No table talk yet.\" (sito)")
 	assert_eq(_row("open"), null, "contro il bot nessun posto libero")
 	bot.button("remove_vsbot").pressed.emit()
 	await wait_process_frames(2)
@@ -375,24 +409,38 @@ func test_add_and_remove_bot() -> void:
 # --- avvio --------------------------------------------------------------------------------------
 
 func test_start_opens_game() -> void:
+	# MATCH_STATUS all'host (dopo un 202): partita aperta, config non ricordata (solo con il launch).
 	_make(_detail())
 	await wait_process_frames(2)
-	assert_eq(screen.begin_button().text, "BEGIN THE DUEL")
+	svc.match_started.emit("match-0")
+	assert_eq(shell.games, ["match-0"])
+	assert_eq(TableMemory.read(settings, "constructed"), {}, "come Fe: solo dal launch dell'host")
+	shell.games.clear()
+	_make(_detail())
+	await wait_process_frames(2)
+	assert_eq(screen.begin_button().text, "Begin with Elves")
 	screen.begin_button().pressed.emit()
 	screen.begin_button().pressed.emit() # doppio clic durante l'avvio: niente
-	assert_eq(screen.status_text(), "Starting…")
+	assert_true(screen.begin_button().disabled, "spento durante l'avvio")
+	assert_eq(screen.status_text(), "", "l'avversario non è pronto: niente \"Starting…\" (ot del sito)")
 	await wait_process_frames(3)
 	assert_eq(svc.calls.filter(func(c: Array) -> bool: return c[0] == "launch").size(), 1)
 	assert_eq(shell.games, ["match-1"])
 	assert_eq(TableMemory.read(settings, "constructed"), {"formatId": "Pauper", "formatLabel": "Pauper",
 		"gamesPerMatch": 3, "rollbackEnabled": false, "podSize": 2, "timeBankSeconds": 0,
 		"aiOpponent": true}, "config ricordata per il tipo (Fe del sito)")
+	# Contro il bot (o con gli altri pronti) durante l'avvio: "Starting…".
+	_make(_vs_bot({"seatDecks": {ME: MY_DECK}}))
+	await wait_process_frames(2)
+	screen.begin_button().pressed.emit()
+	assert_eq(screen.status_text(), "Starting…")
+	await wait_process_frames(3)
+	shell.games = ["match-1"]
 	# Chi non è host entra nella partita con `match_started` (MATCH_STATUS o tavolo "playing").
 	_make(_detail(), GUEST)
 	await wait_process_frames(2)
 	svc.match_started.emit("match-2")
 	assert_eq(shell.games, ["match-1", "match-2"])
-	assert_eq(TableMemory.read(settings, "constructed")["formatId"], "Pauper")
 	# Formati fuori da freeplay/constructed/commander (draft, fase 4): niente partita, un toast.
 	_make(_detail({"config": {"format": "booster"}}), GUEST)
 	await wait_process_frames(2)
@@ -406,7 +454,7 @@ func test_guest_begin_waits_for_others() -> void:
 	d["config"]["seatDecks"][GUEST] = "d-other"
 	_make(d, GUEST)
 	await wait_process_frames(2)
-	assert_eq(screen.begin_button().text, "BEGIN THE DUEL", "come il sito, ogni giocatore preme Begin")
+	assert_eq(screen.begin_button().text, "Begin the duel", "come il sito, ogni giocatore preme Begin")
 	d["ready"] = [GUEST]
 	svc.set_table(d)
 	assert_false(screen.begin_button().visible)
@@ -441,7 +489,7 @@ func test_launch_error_shown_with_issues() -> void:
 	screen.deck_picker().pick("d-burn")
 	await wait_process_frames(3)
 	assert_false(screen.issues_box().visible)
-	assert_eq(screen.begin_button().text, "BEGIN THE DUEL")
+	assert_eq(screen.begin_button().text, "Begin with Mono-Red Burn")
 
 
 func test_table_closed_returns_to_play_with_toast() -> void:
@@ -490,6 +538,14 @@ func test_open_by_id_failure_returns_to_play() -> void:
 	await wait_process_frames(3)
 	assert_eq(shell.screens, ["play"])
 	assert_eq(shell.toasts[-1][0], "Lobby not found")
+	# Errore senza testo: un messaggio vero, non "Lobby not found".
+	_make({})
+	screen.open_id = "t2"
+	svc.open_ok = false
+	svc.set("_open_error", "")
+	screen.call("_open")
+	await wait_process_frames(3)
+	assert_eq(shell.toasts[-1][0], "Couldn't load the table")
 
 
 func test_factory_opens_by_id_and_adopts_service() -> void:
@@ -511,20 +567,18 @@ func test_ready_check_countdown_and_expiry() -> void:
 	d["ready"] = [GUEST]
 	svc.set_table(d)
 	assert_eq(screen.countdown_text(), "Waiting for your opponent · 1:30")
+	assert_false(screen.begin_button().disabled)
 	now[0] += 94.0
 	screen.tick()
 	assert_eq(screen.countdown_text(), "Waiting for your opponent · 0:00")
-	assert_eq(svc.calls, [], "il server chiude il tavolo con LOBBY_CLOSED")
-	now[0] += 2.0
-	screen.tick()
-	screen.tick()
-	assert_eq(svc.calls, [["refresh"]], "senza LOBBY_CLOSED si rilegge una volta a +5 s")
-	now[0] += 30.0
-	screen.tick()
-	assert_eq(svc.calls, [["refresh"], ["refresh"]], "e ancora a +30 s, poi basta")
 	now[0] += 300.0
 	screen.tick()
-	assert_eq(svc.calls.size(), 2)
+	assert_eq(svc.calls, [], "nessuna rilettura: il server chiude il tavolo con LOBBY_CLOSED")
+	# Chi non ha premuto: a 0:00 Begin si spegne.
+	d["ready"] = []
+	svc.set_table(d)
+	assert_true(screen.begin_button().visible)
+	assert_true(screen.begin_button().disabled, "ready check scaduto")
 	# Ready check scaduto: il tavolo si chiude con il testo del server.
 	svc.closed.emit("Your opponent missed the ready check.")
 	assert_eq(shell.screens, ["play"])
@@ -554,8 +608,8 @@ func test_table_chat_send_once_and_receive() -> void:
 	chat.input().text_submitted.emit(chat.input().text) # campo vuoto: niente
 	assert_eq(svc.calls, [["chat", "glhf"]], "una sola volta")
 	assert_eq(chat.input().text, "")
-	assert_eq(chat.lines()[-1], "You: glhf · Sending…")
-	# Eco del server: il messaggio è consegnato.
+	assert_eq(chat.lines()[-1], "You: glhf", "in attesa dell'eco si mostra come gli altri")
+	# Eco del server.
 	var e: Dictionary = svc.chat_log[-1].duplicate()
 	e["pending"] = false
 	e["message_id"] = "m-9"
@@ -567,20 +621,14 @@ func test_table_chat_send_once_and_receive() -> void:
 		"username": "player_b", "message": "[b]gg[/b]", "ts": 0, "mine": false, "pending": false})
 	svc.chat_changed.emit()
 	assert_eq(chat.lines()[-1], "player_b: [b]gg[/b]")
-	# Rifiutato dal server: resta, segnato, senza reinvio.
+	# Rifiutato dal server: il servizio lo toglie, sparisce in silenzio (xe del sito), mai reinviato.
 	chat.input().text = "spam"
 	chat.send()
 	svc.chat_log.remove_at(svc.chat_log.size() - 1)
 	svc.chat_changed.emit()
 	svc.chat_refused.emit("muted")
-	assert_eq(chat.lines()[-1], "You: spam · Not sent (muted)")
-	# Senza eco: dopo 10 s "Not delivered", senza reinvio.
-	chat.input().text = "anyone?"
-	chat.send()
-	now[0] += 11.0
-	screen.tick()
-	assert_eq(chat.lines()[-2], "You: anyone? · Not delivered")
-	assert_eq(svc.calls.filter(func(c: Array) -> bool: return c[0] == "chat").size(), 3)
+	assert_eq(chat.lines()[-1], "player_b: [b]gg[/b]")
+	assert_eq(svc.calls.filter(func(c: Array) -> bool: return c[0] == "chat").size(), 2)
 	# Socket assente: il testo del sito.
 	svc.chat_ok = false
 	chat.input().text = "hello?"
@@ -621,3 +669,88 @@ func test_text_never_below_11px_at_1280() -> void:
 			assert_gte(ctl.get_theme_font_size("font_size"), 11, str(ctl.get_path()))
 		elif ctl is RichTextLabel:
 			assert_gte(ctl.get_theme_font_size("normal_font_size"), 11, str(ctl.get_path()))
+
+
+# --- legalità e tavoli della coda (fix round 1) -------------------------------------------------
+
+func _legal_screen(table: Dictionary) -> FakeLegality:
+	var fd := FetchDecks.new()
+	fd.decks = decks.decks
+	add_child_autofree(fd)
+	decks = fd
+	var leg := FakeLegality.new()
+	add_child_autofree(leg)
+	_make(table)
+	screen.legality = leg
+	screen.call("_render")
+	return leg
+
+
+## Come `nn` del sito: il deck scelto si controlla per il formato del tavolo prima di Begin.
+func test_deck_legality_before_begin() -> void:
+	var leg := _legal_screen(_detail())
+	await wait_process_frames(3)
+	assert_eq((decks as FetchDecks).fetched, [MY_DECK], "deck completo da Decks")
+	assert_eq(leg.checks, [[MY_DECK, "Pauper"]], "verdetto per il formato del tavolo")
+	assert_eq(screen.begin_button().text, "Begin with Elves", "senza verdetto non si blocca")
+	leg.verdict.emit({"format": "Pauper", "legal": false, "issues": [
+		{"cardName": "Lys Alana Huntmaster", "code": "rarity", "message": "not legal"},
+		{"cardName": "Avenging Hunter", "code": "copies", "message": "5 copies"}], "error": ""})
+	var mine := _row("player", 0)
+	assert_eq(mine.info()["deck"]["sub"], "Not legal in Pauper · 2 issues")
+	assert_true(mine.info()["deck"]["fix"])
+	assert_eq(screen.begin_button().text, "Choose a legal deck")
+	screen.begin_button().pressed.emit()
+	assert_eq(svc.calls.filter(func(c: Array) -> bool: return c[0] == "launch"), [], "niente launch")
+	# Il verdetto di un altro formato non conta; uno legale sblocca Begin.
+	leg.verdict.emit({"format": "Modern", "legal": true, "issues": [], "error": ""})
+	assert_eq(screen.begin_button().text, "Choose a legal deck")
+	leg.verdict.emit({"format": "Pauper", "legal": true, "issues": [], "error": ""})
+	assert_eq(screen.begin_button().text, "Begin with Elves")
+	assert_false(_row("player", 0).info()["deck"].get("bad", false))
+	# Nuovi render dello stesso deck: nessun controllo in più.
+	screen.call("_render")
+	await wait_process_frames(2)
+	assert_eq(leg.checks.size(), 1)
+
+
+func test_no_legality_check_for_casual_momir_fish() -> void:
+	assert_false(TableLobbyScreen.checks_legality("constructed", "casual"))
+	assert_false(TableLobbyScreen.checks_legality("constructed", "momir-basic"))
+	assert_false(TableLobbyScreen.checks_legality("constructed", "forgetful-fish"))
+	assert_false(TableLobbyScreen.checks_legality("draft", "Pauper"))
+	assert_true(TableLobbyScreen.checks_legality("commander", "Commander"))
+	var leg := _legal_screen(_detail({"config": {"formatId": "casual"}}))
+	await wait_process_frames(3)
+	assert_eq(leg.checks, [], "casual: nessun controllo, come en() del sito")
+
+
+## Tavolo abbinato dalla coda (`blindPairing`): niente visibilità né invito, l'host non cambia nulla.
+func test_blind_pairing_hides_visibility_and_invite() -> void:
+	var d := _detail({"blindPairing": true, "config": {"ranked": true}})
+	d["seats"][1]["identityHidden"] = true
+	d["config"]["podSize"] = 2
+	_make(d)
+	await wait_process_frames(2)
+	assert_false(screen.visibility_button("public").is_visible_in_tree())
+	assert_false(screen.invite_box().visible)
+	assert_false(screen.options().is_editable())
+	assert_false(screen.rename_button().visible)
+	assert_false(screen.add_bot_button().visible)
+	assert_eq(_row("player", 1).info()["actions"], [], "niente Remove from table")
+	assert_eq(screen.set_by_text(), "Set by the Pauper ladder")
+	screen.copy_invite()
+	assert_eq(copied, [], "nessun link d'invito")
+	# Tavolo non classificato ma abbinato alla cieca, con un posto libero: niente invito nella riga.
+	var open := _vs_bot({"vsBot": false, "aiOpponent": false})
+	open["blindPairing"] = true
+	_make(open)
+	await wait_process_frames(2)
+	assert_eq(_row("open").info()["actions"], [])
+	assert_false(screen.options().is_editable())
+	# Ospite di un tavolo con l'host nascosto: "Set by the host".
+	var g := _detail()
+	g["seats"][0]["identityHidden"] = true
+	_make(g, GUEST)
+	await wait_process_frames(2)
+	assert_eq(screen.set_by_text(), "Set by the host")

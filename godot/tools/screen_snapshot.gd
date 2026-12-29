@@ -222,6 +222,7 @@ func _open_table(shell: Shell) -> void:
 			d["host_user_id"] = other
 			d["name"] = "Ranked Pauper"
 			d["config"]["ranked"] = true
+			d["blindPairing"] = true
 			d["config"]["seatDecks"] = {me: "d1", other: "x"}
 			d["readyDeadlineAt"] = (Time.get_unix_time_from_system() + 37.0) * 1000.0
 			d["ready"] = [other]

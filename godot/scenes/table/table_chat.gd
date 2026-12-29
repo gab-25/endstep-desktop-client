@@ -4,30 +4,23 @@ extends PanelContainer
 ## "Message the table", "No table talk yet."). I messaggi stanno in `TableService.chat_log`; il
 ## testo resta come arriva.
 ##
-## Invio una sola volta (`TableService.send_chat`), mai ripetuto:
-## - il messaggio resta "Sending…" finché non arriva l'eco del server;
-## - `CHAT_REFUSED` lo toglie dal registro del servizio: qui resta, segnato "Not sent" con il motivo;
-## - senza eco dopo `ECHO_SECS` resta segnato "Not delivered" (niente reinvio). Un'eco che arriva
-##   dopo lo sostituisce come gli altri.
-## Socket assente (`send_chat` false): "Chat is offline." (testo del sito).
+## Invio una sola volta (`TableService.send_chat`), mai ripetuto. Come il sito, il messaggio in
+## attesa dell'eco si mostra come gli altri e `CHAT_REFUSED` lo toglie in silenzio (`xe` di
+## TableView, già nel servizio). Socket assente (`send_chat` false): "Chat is offline." (testo del
+## sito), il testo resta nel campo.
 
-const ECHO_SECS := 10.0
 const FONT := 13
 
 var service: TableService = null
 ## Utenti con l'identità nascosta (tavoli della coda classificata): nella chat sono "Opponent".
 var hidden_ids: Array = []
-## Orologio in secondi (scadenza dell'eco).
-var clock: Callable = func() -> float: return Time.get_unix_time_from_system()
 
 var _list: VBoxContainer
 var _scroll: ScrollContainer
 var _empty: Label
+var _hello: Label
 var _input: LineEdit
 var _status: Label
-## Messaggi inviati da qui: client_message_id -> {entry, at, state ("pending"|"refused"|"lost"),
-## reason}.
-var _sent: Dictionary = {}
 var _status_text := ""
 
 
@@ -65,6 +58,11 @@ func _init() -> void:
 	_empty.add_theme_font_size_override("font_size", FONT)
 	_empty.add_theme_color_override("font_color", PlayScreen.DIM)
 	_list.add_child(_empty)
+	_hello = Label.new()
+	_hello.text = tr("Say hello")
+	_hello.add_theme_font_size_override("font_size", FONT)
+	_hello.add_theme_color_override("font_color", Color(PlayScreen.DIM, 0.8))
+	_list.add_child(_hello)
 	_status = Label.new()
 	_status.add_theme_font_size_override("font_size", 12)
 	_status.add_theme_color_override("font_color", PlayScreen.RED)
@@ -95,7 +93,6 @@ func _init() -> void:
 func bind(s: TableService) -> void:
 	service = s
 	s.chat_changed.connect(_render)
-	s.chat_refused.connect(_on_refused)
 	_render()
 
 
@@ -117,56 +114,16 @@ func send() -> bool:
 		return false
 	_set_status("")
 	_input.clear()
-	if not service.chat_log.is_empty():
-		var e: Dictionary = service.chat_log[-1]
-		if e.get("pending") == true and str(e.get("client_message_id", "")) != "":
-			_sent[e["client_message_id"]] = {"entry": e.duplicate(), "at": float(clock.call()),
-				"state": "pending", "reason": ""}
-	_render()
 	return true
 
 
-## Controllo periodico (la lobby lo chiama ogni secondo): i messaggi senza eco diventano
-## "Not delivered".
-func tick() -> void:
-	var now: float = clock.call()
-	var changed := false
-	for cmid in _sent:
-		var s: Dictionary = _sent[cmid]
-		if s["state"] == "pending" and now - float(s["at"]) >= ECHO_SECS and _pending_in_log(cmid):
-			s["state"] = "lost"
-			changed = true
-	if changed:
-		_render()
-
-
-## Righe mostrate, in testo: "nome: messaggio" più lo stato (test e accessibilità).
+## Righe mostrate, in testo: "nome: messaggio" (test e accessibilità).
 func lines() -> Array[String]:
 	var out: Array[String] = []
 	for c in _list.get_children():
 		if c is RichTextLabel:
 			out.append((c as RichTextLabel).get_parsed_text())
 	return out
-
-
-func _on_refused(reason: String) -> void:
-	# Il servizio ha appena tolto dal registro il messaggio rifiutato: è quello in attesa che manca.
-	for cmid in _sent:
-		var s: Dictionary = _sent[cmid]
-		if s["state"] in ["pending", "lost"] and not _in_log(cmid):
-			s["state"] = "refused"
-			s["reason"] = reason
-			break
-	_render()
-
-
-func _in_log(cmid: String) -> bool:
-	return service.chat_log.any(func(e: Dictionary) -> bool: return e.get("client_message_id") == cmid)
-
-
-func _pending_in_log(cmid: String) -> bool:
-	return service.chat_log.any(func(e: Dictionary) -> bool:
-		return e.get("client_message_id") == cmid and e.get("pending") == true)
 
 
 ## Aggiorna gli utenti nascosti (dai posti del tavolo) e ridisegna se cambiano.
@@ -180,26 +137,13 @@ func _render() -> void:
 	if service == null:
 		return
 	for c in _list.get_children():
-		if c != _empty:
+		if c != _empty and c != _hello:
 			_list.remove_child(c)
 			c.queue_free()
-	var shown := 0
 	for e in service.chat_log:
-		var cmid := str(e.get("client_message_id", ""))
-		var state := ""
-		if e.get("pending") == true:
-			state = "lost" if _sent.has(cmid) and _sent[cmid]["state"] == "lost" else "pending"
-		elif _sent.has(cmid):
-			_sent.erase(cmid) # eco arrivata
-		_list.add_child(_line(e, state, ""))
-		shown += 1
-	# I rifiutati non sono più nel registro del servizio: restano qui, in fondo.
-	for cmid in _sent:
-		var s: Dictionary = _sent[cmid]
-		if s["state"] == "refused":
-			_list.add_child(_line(s["entry"], "refused", s["reason"]))
-			shown += 1
-	_empty.visible = shown == 0
+		_list.add_child(_line(e))
+	_empty.visible = service.chat_log.is_empty()
+	_hello.visible = _empty.visible
 	_scroll_end.call_deferred()
 
 
@@ -208,7 +152,7 @@ func _scroll_end() -> void:
 		_scroll.scroll_vertical = int(_scroll.get_v_scroll_bar().max_value)
 
 
-func _line(e: Dictionary, state: String, reason: String) -> RichTextLabel:
+func _line(e: Dictionary) -> RichTextLabel:
 	var r := RichTextLabel.new()
 	r.bbcode_enabled = true
 	r.fit_content = true
@@ -218,7 +162,7 @@ func _line(e: Dictionary, state: String, reason: String) -> RichTextLabel:
 	r.add_theme_font_size_override("normal_font_size", FONT)
 	r.add_theme_font_size_override("bold_font_size", FONT)
 	r.add_theme_font_override("bold_font", PlayScreen.inter(700))
-	r.add_theme_color_override("default_color", PlayScreen.INK if state == "" else PlayScreen.DIM)
+	r.add_theme_color_override("default_color", PlayScreen.INK)
 	var who := str(e.get("username", ""))
 	if e.get("mine") == true:
 		who = tr("You")
@@ -226,14 +170,6 @@ func _line(e: Dictionary, state: String, reason: String) -> RichTextLabel:
 		who = tr("Opponent")
 	var gold := PlayScreen.GOLD2.to_html(false)
 	var text := "[b][color=#%s]%s[/color][/b]: %s" % [gold, _esc(who), _esc(str(e.get("message", "")))]
-	match state:
-		"pending":
-			text += " [color=#%s]· %s[/color]" % [PlayScreen.DIM.to_html(false), tr("Sending…")]
-		"lost":
-			text += " [color=#%s]· %s[/color]" % [PlayScreen.RED.to_html(false), tr("Not delivered")]
-		"refused":
-			var why := tr("Not sent") + (" (" + _esc(reason) + ")" if reason != "" else "")
-			text += " [color=#%s]· %s[/color]" % [PlayScreen.RED.to_html(false), why]
 	r.text = text
 	return r
 
