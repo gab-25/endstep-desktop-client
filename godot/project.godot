@@ -15,6 +15,7 @@ Sfx="*res://src/services/sfx.gd"
 CardCatalog="*res://src/services/card_catalog.gd"
 Decks="*res://src/services/decks.gd"
 Lobby="*res://src/services/lobby.gd"
+Matchmaking="*res://src/services/matchmaking.gd"
 
 [display]
 
