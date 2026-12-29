@@ -520,3 +520,12 @@ func test_toast_action_and_expiry() -> void:
 	await wait_seconds(0.4)
 	assert_eq(shell.toasts().size(), 1, "scaduto")
 	assert_eq(shell.toasts()[0].text(), "Saved.")
+
+
+## Decks (Task 16): la Shell crea l'elenco dei deck con i suoi servizi.
+func test_decks_screen_factory() -> void:
+	var d: Control = shell._make_decks()
+	assert_true(d is DeckListScreen)
+	assert_eq(d.get("shell"), shell)
+	assert_eq(d.get("settings"), settings)
+	d.free()

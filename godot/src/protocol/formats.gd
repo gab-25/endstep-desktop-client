@@ -24,6 +24,10 @@ const ALL: Array = [
 	{"bucket": "freeplay", "format_id": "casual", "label": "Freeplay"},
 ]
 
+## Formati di un deck ("Set format…" dell'elenco, `p` di `gameFormats` del sito): `ALL` senza
+## Momir Basic, che non usa il deck del giocatore.
+static var DECK_FORMATS: Array = ALL.filter(func(f: Dictionary) -> bool: return f["format_id"] != "momir-basic")
+
 const CASUAL := "casual"
 ## formatId dei tavoli che non usano il deck del giocatore (gameFormats `n`): ogni deck va bene.
 const NO_DECK_FORMAT_IDS := ["momir-basic"]
@@ -60,6 +64,12 @@ static func label(bucket: String, format_id: String) -> String:
 		if f["bucket"] == b and f["format_id"] == fid:
 			return f["label"]
 	return format_id
+
+
+## Etichetta del formato di un deck nell'elenco (`h` di `gameFormats`): "" senza formatId (il sito
+## mostra "No format"), altrimenti come `label`.
+static func deck_label(bucket: String, format_id: String) -> String:
+	return "" if format_id == "" else label(bucket, format_id)
 
 
 ## true se il deck si può scegliere a un tavolo `{bucket, format_id}` (`AC` del sito): freeplay e

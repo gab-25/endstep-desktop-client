@@ -44,6 +44,9 @@ var _deleting: Dictionary = {} # id -> {at: istante del DELETE, deck: Deck, inde
 ## Deck con il `DELETE` partito (in volo o riuscito): niente più `PUT`, esiti ignorati, fuori
 ## dall'elenco anche dopo un `load_list`.
 var _gone: Dictionary = {}
+## Cartelle con il `DELETE` in attesa (come i deck, `removeFolder` del sito): id -> {at, folder,
+## index, children: [{folder, index}], decks: [id dei deck tolti dalla cartella]}.
+var _folder_deleting: Dictionary = {}
 ## Cresce a ogni uscita dall'account: gli esiti arrivati dopo appartengono all'utente di prima.
 var _gen := 0
 
@@ -60,19 +63,25 @@ func _notification(what: int) -> void:
 	# annullata non resta nessun deck sparito ma non eliminato. I salvataggi non si toccano: il
 	# flush dell'editor all'uscita deve partire.
 	if what == NOTIFICATION_WM_CLOSE_REQUEST or what == NOTIFICATION_EXIT_TREE:
-		if _deleting.is_empty():
+		if _deleting.is_empty() and _folder_deleting.is_empty():
 			return
 		for id in _deleting.keys():
 			_restore(_deleting[id])
 		_deleting.clear()
+		for id in _folder_deleting.keys():
+			_restore_folder(_folder_deleting[id])
+		_folder_deleting.clear()
 		if what == NOTIFICATION_WM_CLOSE_REQUEST:
 			list_changed.emit()
 
 
 func _process(_dt: float) -> void:
-	if _deleting.is_empty():
+	if _deleting.is_empty() and _folder_deleting.is_empty():
 		return
 	var t := _now()
+	for id in _folder_deleting.keys():
+		if t >= float(_folder_deleting[id]["at"]):
+			_send_folder_delete(id)
 	for id in _deleting.keys():
 		# Con un PUT in volo il DELETE aspetta la sua risposta: mai un esito di PUT su un deck eliminato.
 		if t >= float(_deleting[id]["at"]) and not _saving.has(id):
@@ -105,12 +114,27 @@ func load_list() -> bool:
 			var d := Deck.from_dict(e)
 			if d.id != "" and not _deleting.has(d.id) and not _gone.has(d.id):
 				list.append(d)
-	decks = list
 	var fl: Array[Dictionary] = []
 	if fr.data.get("folders") is Array:
 		for f in fr.data["folders"]:
 			if f is Dictionary and Card.to_str(f.get("id")) != "":
 				fl.append(_folder(f))
+	# Le cartelle in attesa di eliminazione restano fuori, e i loro deck senza cartella.
+	var hidden := {}
+	for p in _folder_deleting.values():
+		hidden[p["folder"]["id"]] = true
+		for c in p["children"]:
+			hidden[c["folder"]["id"]] = true
+	if not hidden.is_empty():
+		fl = fl.filter(func(f: Dictionary) -> bool: return not hidden.has(f["id"]))
+		for d in list:
+			if hidden.has(d.folder_id):
+				for p in _folder_deleting.values():
+					if not d.id in p["decks"] and (p["folder"]["id"] == d.folder_id or p["children"].any(
+							func(c: Dictionary) -> bool: return c["folder"]["id"] == d.folder_id)):
+						p["decks"].append({"id": d.id, "folder_id": d.folder_id})
+				d.folder_id = ""
+	decks = list
 	folders = fl
 	loaded_at = _now()
 	list_changed.emit()
@@ -328,14 +352,16 @@ func _restore(p: Dictionary) -> void:
 
 # --- cartelle (U1) ---
 
-## `POST /api/folders {name, parentId: null}`: l'id della cartella, oppure "".
-func create_folder(folder_name: String) -> String:
+## `POST /api/folders {name, parentId}` (`parent_id` "" = in cima, `null`): l'id della cartella,
+## oppure "".
+func create_folder(folder_name: String, parent_id: String = "") -> String:
 	last_error = ""
 	var a := _api()
 	if a == null:
 		last_error = TranslationServer.translate("Not connected to Endstep yet.")
 		return ""
-	var r := await a.request(HTTPClient.METHOD_POST, "/api/folders", {"name": folder_name, "parentId": null})
+	var r := await a.request(HTTPClient.METHOD_POST, "/api/folders",
+			{"name": folder_name, "parentId": parent_id if parent_id != "" else null})
 	if not r.ok or not (r.data is Dictionary) or Card.to_str(r.data.get("id")) == "":
 		last_error = ApiErrors.describe(TranslationServer.translate("Couldn't create the folder"), r)
 		return ""
@@ -420,6 +446,263 @@ func move_to_folder(deck_id: String, folder_id: String) -> bool:
 	return true
 
 
+## `PATCH /api/folders/{id} {parentId}`; `parent_id` "" = in cima (`null`).
+func move_folder(id: String, parent_id: String) -> bool:
+	last_error = ""
+	var a := _api()
+	if a == null:
+		last_error = TranslationServer.translate("Not connected to Endstep yet.")
+		return false
+	var r := await a.request(HTTPClient.METHOD_PATCH, "/api/folders/" + id.uri_encode(),
+			{"parentId": parent_id if parent_id != "" else null})
+	if not r.ok:
+		last_error = ApiErrors.describe(TranslationServer.translate("Couldn't move the folder"), r)
+		return false
+	var i := _folder_index(id)
+	if i >= 0:
+		folders[i]["parent_id"] = parent_id
+	list_changed.emit()
+	return true
+
+
+## Come i deck (`removeFolder` del sito, stessa finestra `UNDO_SECS`): la cartella e le sue
+## sottocartelle spariscono subito, i loro deck restano senza cartella, il `DELETE` parte alla
+## fine della finestra. All'uscita dal client l'eliminazione si annulla.
+func delete_folder_with_undo(id: String) -> void:
+	var i := _folder_index(id)
+	if i < 0 or _folder_deleting.has(id):
+		return
+	var gone := _subtree(id)
+	var children: Array = []
+	for j in range(folders.size() - 1, -1, -1):
+		var f: Dictionary = folders[j]
+		if f["id"] != id and gone.has(f["id"]):
+			children.push_front({"folder": f, "index": j})
+	var moved: Array = []
+	for d in decks:
+		if gone.has(d.folder_id):
+			moved.append({"id": d.id, "folder_id": d.folder_id})
+			d.folder_id = ""
+	for p in _deleting.values():
+		var e: Deck = p.get("deck")
+		if e != null and gone.has(e.folder_id):
+			moved.append({"id": e.id, "folder_id": e.folder_id})
+			e.folder_id = ""
+	_folder_deleting[id] = {"at": _now() + UNDO_SECS, "folder": folders[i], "index": i,
+		"children": children, "decks": moved}
+	folders = folders.filter(func(f: Dictionary) -> bool: return not gone.has(f["id"]))
+	list_changed.emit()
+
+
+## Annulla un'eliminazione di cartella ancora in attesa. false se è tardi.
+func undo_delete_folder(id: String) -> bool:
+	if not _folder_deleting.has(id):
+		return false
+	var p: Dictionary = _folder_deleting[id]
+	_folder_deleting.erase(id)
+	_restore_folder(p)
+	list_changed.emit()
+	return true
+
+
+func _restore_folder(p: Dictionary) -> void:
+	var entries: Array = [{"folder": p["folder"], "index": p["index"]}]
+	entries.append_array(p["children"])
+	entries.sort_custom(func(x: Dictionary, y: Dictionary) -> bool: return int(x["index"]) < int(y["index"]))
+	for e in entries:
+		if _folder_index(e["folder"]["id"]) >= 0:
+			continue
+		var idx := int(e["index"])
+		if idx < 0 or idx > folders.size():
+			folders.append(e["folder"])
+		else:
+			folders.insert(idx, e["folder"])
+	for m in p["decks"]:
+		var i := _index_of(m["id"])
+		var d: Deck = decks[i] if i >= 0 else null
+		if d == null:
+			for q in _deleting.values():
+				if q.get("deck") != null and q["deck"].id == m["id"]:
+					d = q["deck"]
+		if d != null and d.folder_id == "":
+			d.folder_id = m["folder_id"]
+
+
+func _send_folder_delete(id: String) -> void:
+	var p: Dictionary = _folder_deleting[id]
+	_folder_deleting.erase(id)
+	var gen := _gen
+	var a := _api()
+	var r: ApiResult = null
+	if a != null:
+		r = await a.request(HTTPClient.METHOD_DELETE, "/api/folders/" + id.uri_encode())
+	if gen != _gen:
+		return
+	if r != null and r.ok:
+		return
+	# Come il sito: la cartella torna, con i suoi deck.
+	last_error = ApiErrors.describe(TranslationServer.translate("Couldn't delete the folder"), r) \
+			if r != null else TranslationServer.translate("Not connected to Endstep yet.")
+	Log.warn("decks: eliminazione della cartella fallita", {"id": id})
+	_restore_folder(p)
+	list_changed.emit()
+
+
+func _subtree(id: String) -> Dictionary:
+	var gone := {id: true}
+	var grew := true
+	while grew:
+		grew = false
+		for f in folders:
+			if not gone.has(f["id"]) and gone.has(f["parent_id"]):
+				gone[f["id"]] = true
+				grew = true
+	return gone
+
+
+## `PATCH /api/decks/reorder {folderId, orderedIds}` ("Your order"); `folder_id` "" = senza
+## cartella (`null`). In locale i deck della cartella prendono quell'ordine, ai posti che occupavano.
+func reorder(folder_id: String, ordered_ids: Array) -> bool:
+	last_error = ""
+	var a := _api()
+	if a == null:
+		last_error = TranslationServer.translate("Not connected to Endstep yet.")
+		return false
+	var r := await a.request(HTTPClient.METHOD_PATCH, "/api/decks/reorder",
+			{"folderId": folder_id if folder_id != "" else null, "orderedIds": ordered_ids})
+	if not r.ok:
+		last_error = ApiErrors.describe(TranslationServer.translate("Couldn't move the deck"), r)
+		return false
+	var slots: Array[int] = []
+	var by_id := {}
+	for i in decks.size():
+		if decks[i].id in ordered_ids:
+			slots.append(i)
+			by_id[decks[i].id] = decks[i]
+	var k := 0
+	for id in ordered_ids:
+		if by_id.has(id) and k < slots.size():
+			decks[slots[k]] = by_id[id]
+			k += 1
+	list_changed.emit()
+	return true
+
+
+## Nome (`PUT {name}`) di una voce dell'elenco, come "Rename" del sito.
+func rename(id: String, deck_name: String) -> bool:
+	return await _put_entry(id, {"name": deck_name}, "Couldn't rename the deck")
+
+
+## Formato (`PUT {format, formatId}`) di una voce dell'elenco; `format_id` "" = "No format" (null).
+func set_format(id: String, bucket: String, format_id: String) -> bool:
+	return await _put_entry(id, {"format": bucket, "formatId": format_id if format_id != "" else null},
+			"Couldn't set the format")
+
+
+func _put_entry(id: String, fields: Dictionary, what: String) -> bool:
+	last_error = ""
+	var a := _api()
+	if a == null:
+		last_error = TranslationServer.translate("Not connected to Endstep yet.")
+		return false
+	var gen := _gen
+	var r := await a.request(HTTPClient.METHOD_PUT, "/api/decks/" + id.uri_encode(), fields)
+	if gen != _gen:
+		return false
+	if not r.ok:
+		last_error = ApiErrors.describe(TranslationServer.translate(what), r)
+		return false
+	if _base.has(id):
+		(_base[id] as Dictionary).merge(fields, true)
+	if r.data is Dictionary and Card.to_str(r.data.get("id")) == id:
+		_replace_entry(Deck.from_dict(r.data))
+	# I campi mandati valgono anche se la risposta non li riporta.
+	var i := _index_of(id)
+	if i >= 0:
+		if fields.has("name"):
+			decks[i].name = fields["name"]
+		if fields.has("format"):
+			decks[i].format = fields["format"]
+			decks[i].format_id = Card.to_str(fields["formatId"])
+	list_changed.emit()
+	return true
+
+
+## Copertina: `PATCH /api/decks/{id} {cover}` con `{cardName, setCode, collectorNumber}`, oppure
+## null per "Automatic".
+func set_cover(id: String, cover: Variant) -> bool:
+	last_error = ""
+	var a := _api()
+	if a == null:
+		last_error = TranslationServer.translate("Not connected to Endstep yet.")
+		return false
+	var gen := _gen
+	var r := await a.request(HTTPClient.METHOD_PATCH, "/api/decks/" + id.uri_encode(), {"cover": cover})
+	if gen != _gen:
+		return false
+	if not r.ok:
+		last_error = ApiErrors.describe(TranslationServer.translate("Couldn't change the cover"), r)
+		return false
+	if r.data is Dictionary and Card.to_str(r.data.get("id")) == id:
+		_replace_entry(Deck.from_dict(r.data))
+	list_changed.emit()
+	return true
+
+
+## "Duplicate" del sito: legge il deck e ne crea una copia "<nome> (copy)" nella stessa cartella,
+## con la copertina se scelta. L'id della copia, oppure "".
+func duplicate_deck(id: String) -> String:
+	var d: Deck = await fetch(id)
+	if d == null:
+		return ""
+	var taken: Array = []
+	for e in decks:
+		taken.append(e.name)
+	var copy := Deck.from_dict(d.raw)
+	copy.id = ""
+	copy.name = copy_name(d.name, taken).left(200)
+	var new_id: String = await create(copy)
+	if new_id != "" and d.cover_chosen and d.cover != "":
+		await set_cover(new_id, {"cardName": d.cover,
+			"setCode": d.cover_set_code if d.cover_set_code != "" else null,
+			"collectorNumber": d.cover_collector_number if d.cover_collector_number != "" else null})
+	return new_id
+
+
+## Nome della copia (`We` del sito): "X (copy)", poi "X (copy 2)", "X (copy 3)"…
+static func copy_name(deck_name: String, taken: Array) -> String:
+	var rx := RegEx.create_from_string(" \\(copy( \\d+)?\\)$")
+	var base := rx.sub(deck_name, "")
+	var out := base + " (copy)"
+	var n := 2
+	while out in taken:
+		out = "%s (copy %d)" % [base, n]
+		n += 1
+	return out
+
+
+## Ricerca di una carta nei deck (`GET /api/decks/search?q=`): id del deck -> nomi delle carte
+## trovate, oppure null se la richiesta fallisce.
+func search_cards(q: String) -> Variant:
+	var a := _api()
+	if a == null:
+		return null
+	var gen := _gen
+	var r := await a.request(HTTPClient.METHOD_GET, "/api/decks/search?q=" + q.uri_encode())
+	if gen != _gen or not r.ok or not (r.data is Dictionary):
+		return null
+	var out := {}
+	if r.data.get("results") is Array:
+		for e in r.data["results"]:
+			if e is Dictionary and Card.to_str(e.get("id")) != "":
+				var names: Array = []
+				if e.get("cards") is Array:
+					for c in e["cards"]:
+						names.append(Card.to_str(c))
+				out[Card.to_str(e["id"])] = names
+	return out
+
+
 # --- interni ---
 
 func _api() -> ApiClient:
@@ -492,6 +775,7 @@ func _on_signed_out() -> void:
 	_failed.clear()
 	_saving.clear()
 	_deleting.clear()
+	_folder_deleting.clear()
 	_gone.clear()
 	_gen += 1
 	list_changed.emit()

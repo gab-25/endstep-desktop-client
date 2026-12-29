@@ -118,3 +118,25 @@ func test_lobby_config_unchanged() -> void:
 	]
 	for c in cases:
 		assert_eq(BotMatch.lobby_config(c[0]), c[1], str(c[0]))
+
+
+## "Set format…" dell'elenco dei deck: i formati di deck del sito (`p` di `gameFormats`), cioè
+## `ALL` senza Momir Basic, che non è un formato di deck.
+func test_deck_formats_without_momir() -> void:
+	var ids := []
+	for f in Formats.DECK_FORMATS:
+		ids.append(f["bucket"] + ":" + f["format_id"])
+	assert_false("constructed:momir-basic" in ids)
+	assert_eq(Formats.DECK_FORMATS.size(), Formats.ALL.size() - 1)
+	assert_eq(ids, ["constructed:casual", "constructed:Standard", "constructed:Pioneer",
+		"constructed:Modern", "constructed:Legacy", "constructed:Vintage", "constructed:Pauper",
+		"commander:Commander", "constructed:canadian-highlander", "commander:duel-commander",
+		"constructed:forgetful-fish", "draft:casual", "sealed:casual", "freeplay:casual"])
+
+
+## Etichetta del formato di un deck nell'elenco (`h` di `gameFormats`): senza formatId "".
+func test_deck_label() -> void:
+	assert_eq(Formats.deck_label("constructed", ""), "")
+	assert_eq(Formats.deck_label("constructed", "Pauper"), "Pauper")
+	assert_eq(Formats.deck_label("commander", "Commander"), "Commander")
+	assert_eq(Formats.deck_label("constructed", "Premodern"), "Premodern")

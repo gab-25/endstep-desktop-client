@@ -13,7 +13,10 @@ extends SceneTree
 ## "What's happening now"; `play` apre Yours, come il sito con qualcosa di proprio). Copertine
 ## ritagliate dalle
 ## immagini già in cache (user://cache/cards/*-normal.jpg), nessun download. Tavolo (Task 15):
-## table, table_guest, table_issues, table_ready (vedi `_open_table`).
+## table, table_guest, table_issues, table_ready (vedi `_open_table`). Decks (Task 16): decks
+## ("In folders", griglia, Pauper chiusa con le copertine in anteprima), decks-list (vista a elenco), decks-one-list
+## ("One list"), decks-toast ("Deleted <name>." con "Undo"), decks-menu (menu "···" di un deck),
+## decks-empty (nessun deck).
 
 const FIX := "res://tests/fixtures/lobby/"
 
@@ -61,11 +64,33 @@ class FakeMatchmaking extends Node:
 
 class FakeDecks extends Node:
 	signal list_changed()
+	signal deck_deleted(id: String)
+	signal delete_failed(id: String, message: String)
+	const UNDO_TOAST_SECS := 8.0
 	var decks: Array[Deck] = []
+	var folders: Array[Dictionary] = []
+	var loaded_at := 1.0
+	var _pending: Dictionary = {}
 	func list_age() -> float:
 		return 0.0
 	func load_list() -> bool:
 		return true
+	func delete_with_undo(id: String) -> void:
+		for i in decks.size():
+			if decks[i].id == id:
+				_pending[id] = [decks[i], i]
+				decks.remove_at(i)
+				break
+		list_changed.emit()
+	func undo_delete(id: String) -> bool:
+		if not _pending.has(id):
+			return false
+		decks.insert(_pending[id][1], _pending[id][0])
+		_pending.erase(id)
+		list_changed.emit()
+		return true
+	func search_cards(_q: String) -> Variant:
+		return {}
 
 
 ## Copertine finte: la parte dell'illustrazione di una carta già in cache, scelta dal nome.
@@ -162,6 +187,8 @@ func _init() -> void:
 			_open_table(shell)
 		"deck":
 			shell.open_deck("d1")
+		"decks", "decks-list", "decks-one-list", "decks-toast", "decks-menu", "decks-empty":
+			_open_decks(shell)
 		"play", "play_searching", "play_picker", "play_all", "play_gap", "play-open-table", \
 				"play-tables", "play-queue", "play-live", "play-yours":
 			_after_play(shell)
@@ -241,6 +268,74 @@ func _open_table(shell: Shell) -> void:
 		var screen := shell.current_screen() as TableLobbyScreen
 		screen.set("_illegal_deck", "d1")
 		screen.call("_render")
+
+
+## Elenco dei deck (Task 16) con le cartelle del mockup m3: Pauper (con Testing dentro), Commander,
+## Premodern e due deck senza cartella.
+func _open_decks(shell: Shell) -> void:
+	var fd: FakeDecks = shell.decks
+	if _screen == "decks-empty":
+		fd.decks.clear()
+	else:
+		_fill_decks(fd)
+	shell.show_screen("decks")
+	var s := shell.current_screen() as DeckListScreen
+	if s == null:
+		return
+	match _screen:
+		"decks":
+			s.set_view("grid")
+			s.set_by_folder(true)
+			s.toggle_folder("f-pauper")
+		"decks-list":
+			s.set_view("list")
+			s.set_by_folder(true)
+		"decks-one-list":
+			s.set_view("grid")
+			s.set_by_folder(false)
+		"decks-toast":
+			s.set_view("grid")
+			s.set_by_folder(true)
+			s.delete_deck("d9")
+		"decks-menu":
+			s.set_view("grid")
+			s.set_by_folder(true)
+			for i in 4:
+				await process_frame
+			var t := s.tile("d2")
+			if t != null:
+				t.dots_button().modulate.a = 1.0
+				var r := t.dots_button().get_global_rect()
+				s.open_deck_menu("d2", Vector2(r.position.x, r.end.y + 4))
+
+
+func _fill_decks(fd: FakeDecks) -> void:
+	fd.decks.clear()
+	fd.folders = [
+		{"id": "f-pauper", "name": "Pauper", "parent_id": ""},
+		{"id": "f-test", "name": "Testing", "parent_id": "f-pauper"},
+		{"id": "f-cmd", "name": "Commander", "parent_id": ""},
+		{"id": "f-prem", "name": "Premodern", "parent_id": ""},
+	]
+	var now := Time.get_unix_time_from_system()
+	var rows := [
+		["d1", "Elves", "constructed", "Pauper", "f-pauper", 2, "Llanowar Elves", 60],
+		["d2", "Mono-Green Stompy", "constructed", "Pauper", "f-pauper", 5, "Avenging Hunter", 60],
+		["d3", "Leonardo, the Balance", "commander", "Commander", "f-cmd", 26, "Leonardo", 100],
+		["d4", "Raph Smash", "commander", "duel-commander", "f-cmd", 50, "Raphael", 100],
+		["d5", "Strix Control", "constructed", "Pauper", "f-test", 72, "Strix", 60],
+		["d6", "Titania's Court", "constructed", "Premodern", "f-prem", 96, "Titania", 60],
+		["d7", "Generous Ramp", "constructed", "Premodern", "f-prem", 170, "Generous Ent", 60],
+		["d8", "Timberwatch Elves", "constructed", "Pauper", "f-pauper", 340, "Timberwatch Elves", 60],
+		["d9", "Stampede Brew", "constructed", "", "", 500, "Stampede", 58],
+		["d10", "Forest Pile", "freeplay", "casual", "", 720, "Forest", 40],
+		["d11", "Murktide", "constructed", "Modern", "", 8000, "Murktide Regent", 60],
+	]
+	for r in rows:
+		var iso := Time.get_datetime_string_from_unix_time(int(now - float(r[5]) * 3600.0)) + "Z"
+		fd.decks.append(Deck.from_dict({"id": r[0], "name": r[1], "format": r[2],
+			"formatId": r[3] if r[3] != "" else null, "folderId": r[4] if r[4] != "" else null,
+			"updatedAt": iso, "cardCount": r[7], "cover": {"cardName": r[6], "chosen": false}}))
 
 
 ## Le schermate vere dei Task 13–18 si registrano qui (servizi finti, dati delle fixture).

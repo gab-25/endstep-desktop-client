@@ -97,3 +97,20 @@ func test_corrupted_file_falls_back_to_defaults() -> void:
 	assert_eq(s2.get_value("sound", "master"), 50)
 	for e in get_errors():
 		e.handled = true
+
+
+## Elenco dei deck (Task 16): vista, ordinamento e cartelle chiuse, come il localStorage del sito.
+func test_decks_section() -> void:
+	assert_eq(s.get_value("decks", "by_folder"), true)
+	assert_eq(s.get_value("decks", "sort"), "edited")
+	assert_eq(s.get_value("decks", "view"), "grid")
+	assert_eq(s.get_value("decks", "collapsed"), [])
+	s.set_value("decks", "sort", "manual")
+	s.set_value("decks", "view", "list")
+	s.set_value("decks", "collapsed", ["f1", 3])
+	var again := _make()
+	assert_eq(again.get_value("decks", "sort"), "manual")
+	assert_eq(again.get_value("decks", "view"), "list")
+	assert_eq(again.get_value("decks", "collapsed"), ["f1"])
+	s.set_value("decks", "sort", "boh")
+	assert_eq(s.get_value("decks", "sort"), "edited")

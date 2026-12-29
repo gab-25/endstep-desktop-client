@@ -429,3 +429,127 @@ func test_folder_create_rename_delete() -> void:
 	assert_eq(_reqs("DELETE", "/api/folders/" + FOLDER_ID).size(), 1)
 	assert_true(svc.folders.filter(func(x): return x["id"] == FOLDER_ID).is_empty())
 	assert_eq(svc.decks[0].folder_id, "", "i deck della cartella eliminata restano senza cartella")
+
+
+# --- elenco dei deck (Task 16) ---
+
+func test_rename_and_set_format_use_put() -> void:
+	await _with_list()
+	server.set_route("/api/decks/" + DECK_ID, 200, _fix("deck_put"), JSON_H)
+	assert_true(await svc.rename(DECK_ID, "Recon deck renamed"))
+	var puts := _reqs("PUT", "/api/decks/" + DECK_ID)
+	assert_eq(_body(puts[0]), {"name": "Recon deck renamed"})
+	assert_eq(svc.decks[0].name, "Recon deck renamed")
+	assert_true(await svc.set_format(DECK_ID, "commander", "Commander"))
+	puts = _reqs("PUT", "/api/decks/" + DECK_ID)
+	assert_eq(_body(puts[1]), {"format": "commander", "formatId": "Commander"})
+	assert_true(await svc.set_format(DECK_ID, "constructed", ""))
+	puts = _reqs("PUT", "/api/decks/" + DECK_ID)
+	assert_eq(_body(puts[2]), {"format": "constructed", "formatId": null}, "No format: formatId null")
+	server.set_route("/api/decks/" + DECK_ID, 500, "{\"error\":\"boom\"}", JSON_H)
+	assert_false(await svc.rename(DECK_ID, "X"))
+	assert_ne(svc.last_error, "")
+
+
+func test_set_cover_patches() -> void:
+	await _with_list()
+	server.set_route("/api/decks/" + DECK_ID, 200, _fix("deck_patch_cover"), JSON_H)
+	var cov := {"cardName": "Lightning Bolt", "setCode": "slc", "collectorNumber": "114"}
+	assert_true(await svc.set_cover(DECK_ID, cov))
+	var p := _reqs("PATCH", "/api/decks/" + DECK_ID)
+	assert_eq(_body(p[0]), {"cover": cov})
+	assert_true(svc.decks[0].cover_chosen)
+	assert_true(await svc.set_cover(DECK_ID, null))
+	p = _reqs("PATCH", "/api/decks/" + DECK_ID)
+	assert_eq(_body(p[1]), {"cover": null}, "Automatic")
+
+
+func test_duplicate_creates_copy_with_site_name() -> void:
+	await _with_list()
+	server.set_route("/api/decks/" + DECK_ID, 200, _fix("deck_detail"), JSON_H)
+	var created := JsonUtil.parse(_fix("deck_create")) as Dictionary
+	created["id"] = "00000000-0000-4000-8000-000000000009"
+	server.set_route("/api/decks", 201, JSON.stringify(created), JSON_H)
+	var id: String = await svc.duplicate_deck(DECK_ID)
+	assert_eq(id, "00000000-0000-4000-8000-000000000009")
+	var post := _body(_reqs("POST", "/api/decks")[0])
+	var detail := JsonUtil.parse(_fix("deck_detail")) as Dictionary
+	assert_eq(post["name"], str(detail["name"]) + " (copy)")
+	assert_eq((post["cards"] as Array).size(), (detail["cards"] as Array).size())
+	assert_eq(_copy_name("Elves (copy)", ["Elves (copy)"]), "Elves (copy 2)")
+	assert_eq(_copy_name("Elves", ["Elves (copy)", "Elves (copy 2)"]), "Elves (copy 3)")
+
+
+func _copy_name(n: String, taken: Array) -> String:
+	return DecksScript.copy_name(n, taken)
+
+
+func test_reorder_patches_and_reorders_locally() -> void:
+	server.set_route("/api/decks", 200, JSON.stringify([
+		{"id": "a", "name": "A", "folderId": null}, {"id": "b", "name": "B", "folderId": "f"},
+		{"id": "c", "name": "C", "folderId": null}]), JSON_H)
+	server.set_route("/api/folders", 200, "{\"folders\":[{\"id\":\"f\",\"name\":\"F\"}]}", JSON_H)
+	await svc.load_list()
+	server.set_route("/api/decks/reorder", 200, "{}", JSON_H)
+	assert_true(await svc.reorder("", ["c", "a"]))
+	assert_eq(_body(_reqs("PATCH", "/api/decks/reorder")[0]), {"folderId": null, "orderedIds": ["c", "a"]})
+	var ids := []
+	for d in svc.decks:
+		ids.append(d.id)
+	assert_eq(ids, ["c", "b", "a"])
+
+
+func test_search_cards() -> void:
+	server.set_route("/api/decks/search", 200, _fix("decks_search"), JSON_H)
+	var hits: Variant = await svc.search_cards("bolt")
+	assert_eq(hits, {DECK_ID: ["Lightning Bolt"]})
+	assert_eq(server.requests[-1]["path"], "/api/decks/search?q=bolt")
+	server.set_route("/api/decks/search", 500, "{}", JSON_H)
+	assert_null(await svc.search_cards("bolt"), "errore: null")
+
+
+func test_create_folder_inside_and_move_folder() -> void:
+	await _with_list()
+	server.set_route("/api/folders", 201, _fix("folder_create"), JSON_H)
+	var fid: String = await svc.create_folder("Recon sub", FOLDER_ID)
+	assert_eq(_body(_reqs("POST", "/api/folders")[0]), {"name": "Recon sub", "parentId": FOLDER_ID})
+	assert_eq(fid, "00000000-0000-4000-8000-000000000004")
+	server.set_route("/api/folders/" + fid, 200, "{}", JSON_H)
+	assert_true(await svc.move_folder(fid, ""))
+	assert_eq(_body(_reqs("PATCH", "/api/folders/" + fid)[0]), {"parentId": null})
+	var f: Array = svc.folders.filter(func(x): return x["id"] == fid)
+	assert_eq(f[0]["parent_id"], "")
+
+
+## Come il sito (`removeFolder` con la stessa finestra dei deck): la cartella sparisce subito,
+## i suoi deck restano senza cartella, il `DELETE` parte dopo `UNDO_SECS`; "Undo" la rimette.
+func test_delete_folder_with_undo() -> void:
+	await _with_list()
+	server.set_route("/api/folders/" + FOLDER_ID, 204, "")
+	svc.delete_folder_with_undo(FOLDER_ID)
+	assert_true(svc.folders.filter(func(x): return x["id"] == FOLDER_ID).is_empty())
+	assert_eq(svc.decks[0].folder_id, "", "deck senza cartella durante l'attesa")
+	assert_true(svc.undo_delete_folder(FOLDER_ID))
+	assert_eq(svc.folders.filter(func(x): return x["id"] == FOLDER_ID).size(), 1)
+	assert_eq(svc.decks[0].folder_id, FOLDER_ID)
+	now += svc.UNDO_SECS + 1.0
+	await wait_seconds(0.2)
+	assert_eq(_reqs("DELETE", "/api/folders/" + FOLDER_ID).size(), 0)
+	svc.delete_folder_with_undo(FOLDER_ID)
+	await svc.load_list()
+	assert_true(svc.folders.filter(func(x): return x["id"] == FOLDER_ID).is_empty(), "load_list non la fa tornare")
+	now += svc.UNDO_SECS + 1.0
+	await wait_until(func(): return _reqs("DELETE", "/api/folders/" + FOLDER_ID).size() == 1, 3.0)
+	assert_false(svc.undo_delete_folder(FOLDER_ID))
+	assert_eq(svc.decks[0].folder_id, "")
+
+
+func test_pending_folder_delete_cancelled_on_quit() -> void:
+	await _with_list()
+	svc.delete_folder_with_undo(FOLDER_ID)
+	svc.notification(Node.NOTIFICATION_WM_CLOSE_REQUEST)
+	assert_eq(svc.folders.filter(func(x): return x["id"] == FOLDER_ID).size(), 1)
+	assert_eq(svc.decks[0].folder_id, FOLDER_ID)
+	now += svc.UNDO_SECS + 1.0
+	await wait_seconds(0.2)
+	assert_eq(_reqs("DELETE", "/api/folders/" + FOLDER_ID).size(), 0)

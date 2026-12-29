@@ -3,7 +3,8 @@ extends Control
 ## Contenitore dell'interfaccia dopo l'accesso: barra superiore, schermata corrente, toast, menu
 ## dell'account e GameScreen a tutto schermo. Le schermate dei Task 13–18 si registrano in
 ## `screen_factories`; finché manca una scena, al suo posto c'è un `PlaceholderScreen`. Gioca
-## (`PlayScreen`) è registrata di suo (`default_screens`), con i servizi della Shell.
+## (`PlayScreen`), il tavolo e Decks (`DeckListScreen`) sono registrati di loro (`default_screens`),
+## con i servizi della Shell.
 ##
 ## Contratto delle schermate (facoltativo):
 ## - `before_leave()`: chiamata prima di sostituirle, prima di aprire un tavolo e prima di aprire
@@ -107,6 +108,8 @@ func _ready() -> void:
 		screen_factories["play"] = _make_play
 	if default_screens and not screen_factories.has("table"):
 		screen_factories["table"] = _make_table
+	if default_screens and not screen_factories.has("decks"):
+		screen_factories["decks"] = _make_decks
 	_build()
 	if lobby != null and lobby.has_signal("figures_changed"):
 		lobby.figures_changed.connect(_on_figures)
@@ -282,6 +285,15 @@ func _make_play() -> Control:
 	p.catalog = catalog
 	p.shell = self
 	return p
+
+
+func _make_decks() -> Control:
+	var d := DeckListScreen.new()
+	d.decks = decks
+	d.catalog = catalog
+	d.settings = settings
+	d.shell = self
+	return d
 
 
 func _make_table(table_id: String, service: Node) -> Control:

@@ -25,7 +25,12 @@ const DEFAULTS := {
 	# `terms`: termini propri per formato (id -> {stakes, length}), "Length and stakes for this format".
 	"play": {"formats": [], "decks": {}, "length": "any", "stakes": "either", "rating_range": 0,
 		"terms": {}},
+	# Elenco dei deck (`endstep:decks:view` e `deck-library:collapsed-folders` del sito): "In
+	# folders" o "One list", ordinamento, griglia o elenco, cartelle chiuse (id).
+	"decks": {"by_folder": true, "sort": "edited", "view": "grid", "collapsed": []},
 }
+const DECKS_SORTS := ["edited", "name", "format", "manual"]
+const DECKS_VIEWS := ["grid", "list"]
 ## Valori di U18 per la sezione `play`.
 const PLAY_LENGTHS := ["any", "quick", "standard", "long"]
 const PLAY_STAKES := ["ranked", "casual", "either"]
@@ -86,6 +91,14 @@ func get_value(section: String, key: String) -> Variant:
 						and t.get("length") in PLAY_LENGTHS:
 					terms[k] = {"stakes": t["stakes"], "length": t["length"]}
 			return terms
+		["decks", "sort"]:
+			if not v in DECKS_SORTS:
+				return def
+		["decks", "view"]:
+			if not v in DECKS_VIEWS:
+				return def
+		["decks", "collapsed"]:
+			return (v as Array).filter(func(x: Variant) -> bool: return x is String)
 		["play", "decks"]:
 			var out := {}
 			for k in v:
