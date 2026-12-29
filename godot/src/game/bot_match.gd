@@ -15,8 +15,6 @@ static var last_error := ""
 static var resumed := false
 
 
-## formatId dei deck Commander che hanno un tavolo proprio (gameFormats-*.js del sito).
-const COMMANDER_FORMAT_IDS := ["Commander", "duel-commander"]
 ## Bucket dei deck senza regole da constructed: vanno al tavolo Freeplay ("Any cards, no deck rules").
 const FREEPLAY_BUCKETS := ["freeplay", "draft", "sealed"]
 
@@ -69,16 +67,16 @@ static func start(deck: Dictionary, api: ApiClient = null, sock: Object = null,
 ## bot non ci sono pod FFA né botSeats), constructed sempre `casual` (accetta ogni deck constructed,
 ## anche Pauper o Standard: verificato dal vivo), Commander col suo bucket (un deck con comandante
 ## su un tavolo constructed riceve 400 "Your deck has a commander, but this table does not use a
-## command zone…"), deck limited o freeplay al tavolo Freeplay.
+## command zone…"), deck limited o freeplay al tavolo Freeplay. Le config sono quelle di
+## `Formats.table_config` (il bot si aggiunge dopo con `PATCH {vsBot, aiOpponent}`).
 static func lobby_config(deck: Dictionary) -> Dictionary:
 	var bucket := _text(deck.get("format")).to_lower()
 	var fid := _text(deck.get("formatId"))
 	if bucket in FREEPLAY_BUCKETS:
-		return {"podSize": 2, "formatId": "casual", "format": "freeplay"}
+		return Formats.table_config("freeplay")
 	if bucket == "commander" or int(deck.get("commanders", 0)) > 0:
-		return {"podSize": 2, "formatId": fid if fid in COMMANDER_FORMAT_IDS else "Commander",
-			"format": "commander"}
-	return {"podSize": 2, "formatId": "casual", "format": "constructed"}
+		return Formats.table_config("commander", fid)
+	return Formats.table_config("constructed")
 
 
 ## Deck con cui giocare: `GET /api/decks` → [{id, name, format, formatId, commanders}]
