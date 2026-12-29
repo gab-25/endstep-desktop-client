@@ -11,8 +11,9 @@ const INK := Color("#f3e9d6")
 const DIM := Color("#a99a82")
 
 
-## Riga "4 Faerie Macabre" con − e + al passaggio del mouse.
+## Riga "4 Faerie Macabre" con − e + al passaggio del mouse; tasto destro: il menu della carta.
 class Row extends PanelContainer:
+	signal menu_requested(card_name: String, zone: String, at: Vector2)
 	var card_name := ""
 	var zone := "sideboard"
 	var draft: DeckDraft = null
@@ -65,6 +66,12 @@ class Row extends PanelContainer:
 	func set_count(n: int) -> void:
 		_count.text = str(n)
 
+	func _gui_input(event: InputEvent) -> void:
+		var mb := event as InputEventMouseButton
+		if mb != null and mb.pressed and mb.button_index == MOUSE_BUTTON_RIGHT:
+			accept_event()
+			menu_requested.emit(card_name, zone, get_global_mouse_position())
+
 	func set_hot(on: bool) -> void:
 		_hot = on
 		_minus.visible = on and draft != null
@@ -105,6 +112,9 @@ class Row extends PanelContainer:
 		l.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		return l
 
+
+## Tasto destro su una riga (Task 18).
+signal card_menu(card_name: String, zone: String, at: Vector2)
 
 var draft: DeckDraft = null
 
@@ -169,6 +179,7 @@ func refresh() -> void:
 		row.set_count(_copies(list, c.name))
 		row.set_drag_forwarding(row._get_drag_data, _can_drop_data, _drop_data)
 		row.mouse_entered.connect(func() -> void: _hot = row.card_name)
+		row.menu_requested.connect(func(n: String, z: String, at: Vector2) -> void: card_menu.emit(n, z, at))
 		_rows[c.name] = row
 		_rows_box.add_child(row)
 	if _hot != "" and _rows.has(_hot):

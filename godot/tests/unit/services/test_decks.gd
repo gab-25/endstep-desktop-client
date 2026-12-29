@@ -646,3 +646,37 @@ func test_put_saved_updates_server_fields_before_queue_drains() -> void:
 	svc.retry_save(DECK_ID)
 	assert_false(svc.has_failed(DECK_ID))
 	assert_eq(svc.failed_message(DECK_ID), "")
+
+
+## Task 18: catalogo dei formati (`GET /api/forge/formats`) riletto solo dopo 5 minuti, una
+## richiesta alla volta.
+func test_format_catalog_cached() -> void:
+	server.set_route("/api/forge/formats", 200, JSON.stringify([{"id": "Premodern", "displayName": "Premodern"},
+		{"id": "Pauper", "displayName": "Pauper"}]), JSON_H)
+	assert_eq(svc.formats_known(), [])
+	var a: Array = await svc.format_catalog()
+	assert_eq(a.size(), 2)
+	assert_eq(svc.formats_known().size(), 2)
+	await svc.format_catalog()
+	assert_eq(_reqs("GET", "/api/forge/formats").size(), 1, "in cache")
+	now += 301.0
+	await svc.format_catalog()
+	assert_eq(_reqs("GET", "/api/forge/formats").size(), 2, "dopo 5 minuti si rilegge")
+	assert_signal_emitted(svc, "formats_changed")
+
+
+## Task 18: legalità dell'elenco, `{pending, verdicts}`; stessa chiave entro un minuto dalla cache,
+## `force` la rilegge.
+func test_library_legality() -> void:
+	server.set_route("/api/decks/legality", 200, JSON.stringify({"pending": 1,
+		"verdicts": {"d1": {"legal": false, "issues": 3}, "d2": {"legal": true, "issues": 0}}}), JSON_H)
+	var v: Variant = await svc.library_legality("k1")
+	assert_eq(v, {"pending": 1, "verdicts": {"d1": {"legal": false, "issues": 3}, "d2": {"legal": true, "issues": 0}}})
+	await svc.library_legality("k1")
+	assert_eq(_reqs("GET", "/api/decks/legality").size(), 1, "stessa chiave: dalla cache")
+	await svc.library_legality("k1", true)
+	assert_eq(_reqs("GET", "/api/decks/legality").size(), 2, "force: si rilegge")
+	await svc.library_legality("k2")
+	assert_eq(_reqs("GET", "/api/decks/legality").size(), 3, "chiave nuova: si rilegge")
+	server.set_route("/api/decks/legality", 500, "{}", JSON_H)
+	assert_null(await svc.library_legality("k3"))

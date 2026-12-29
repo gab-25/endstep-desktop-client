@@ -143,6 +143,30 @@ func texture(card_name: String, size: String = "normal") -> Texture2D:
 	return placeholder()
 
 
+## Immagine di una stampa precisa (`printings` di `CardSearch`, U3): `id` è lo `scryfallId`, `url`
+## l'immagine `normal` (o `artCrop`) della stampa. Stessa cache su disco delle carte (il file è
+## `<scryfallId>-<size>.jpg`); finché non c'è, il segnaposto e poi `texture_ready(id, size)`.
+func printing_texture(id: String, url: String, size: String = "normal") -> Texture2D:
+	if id == "" or not id.is_valid_filename() or not SIZES.has(size):
+		return placeholder()
+	var key := "%s-%s" % [id, size]
+	if _tex.has(key):
+		_touch(key + ".jpg")
+		_tex_touch(key)
+		return _tex[key]
+	_ensure_index()
+	var path := cache_dir.path_join(key + ".jpg")
+	if FileAccess.file_exists(path):
+		var img := Image.load_from_file(path)
+		if img != null and not img.is_empty():
+			_tex_put(key, card_texture(img))
+			_touch(key + ".jpg")
+			return _tex[key]
+		DirAccess.remove_absolute(path)
+	_start_download_url(id, size, key, url)
+	return placeholder()
+
+
 func _now() -> float:
 	return float(clock.call())
 
@@ -321,6 +345,10 @@ func _drop_wanted(card_name: String) -> void:
 # --- immagini ---------------------------------------------------------------------------------
 
 func _start_download(card_name: String, size: String, key: String) -> void:
+	_start_download_url(card_name, size, key, str(_info[card_name][size]))
+
+
+func _start_download_url(card_name: String, size: String, key: String, url: String) -> void:
 	if _img_fail.has(key) and _now() - float(_img_fail[key]) < retry_secs:
 		return
 	if _downloading.has(key):
@@ -330,7 +358,6 @@ func _start_download(card_name: String, size: String, key: String) -> void:
 				return
 		ws.append({"name": card_name, "size": size})
 		return
-	var url := str(_info[card_name][size])
 	if not _url_allowed(url):
 		_img_fail[key] = _now()
 		Log.warn("URL immagine non ammesso", {"name": card_name})

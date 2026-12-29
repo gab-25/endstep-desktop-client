@@ -4,6 +4,7 @@ extends GutTest
 ## `Decks` e `CardCatalog` finti, nessuna rete. Lista Elves del mockup b7c2.
 
 const FIX := "res://tests/fixtures/decks/elves_mockup.json"
+const DeckFakes := preload("res://tests/helpers/deck_fakes.gd")
 
 
 class FakeDecks extends Node:
@@ -120,6 +121,8 @@ func _editor() -> DeckEditor:
 	var e := DeckEditor.new()
 	e.decks = decks
 	e.catalog = catalog
+	e.search = DeckFakes.FakeSearch.new()
+	e.legality = DeckFakes.FakeLegality.new()
 	e.shell = shell
 	e.save_delay = 0.05
 	add_child_autofree(e)
@@ -273,6 +276,8 @@ func test_open_failure_shows_message() -> void:
 	var e := DeckEditor.new()
 	e.decks = decks
 	e.catalog = catalog
+	e.search = DeckFakes.FakeSearch.new()
+	e.legality = DeckFakes.FakeLegality.new()
 	e.shell = shell
 	add_child_autofree(e)
 	await e.open("nope")
@@ -304,6 +309,8 @@ func test_failure_returns_to_last_successful_put() -> void:
 	var e := DeckEditor.new()
 	e.decks = real
 	e.catalog = catalog
+	e.search = DeckFakes.FakeSearch.new()
+	e.legality = DeckFakes.FakeLegality.new()
 	e.shell = shell
 	e.save_delay = 0.05
 	e.quit = func() -> void: pass
@@ -444,6 +451,8 @@ func test_freed_during_open() -> void:
 	var e := DeckEditor.new()
 	e.decks = decks
 	e.catalog = catalog
+	e.search = DeckFakes.FakeSearch.new()
+	e.legality = DeckFakes.FakeLegality.new()
 	e.shell = shell
 	add_child(e)
 	e.open("d1")

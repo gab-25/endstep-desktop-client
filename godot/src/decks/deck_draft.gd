@@ -205,6 +205,22 @@ func set_cover(card_name: String) -> void:
 	changed.emit()
 
 
+## Sostituisce le carte (import nell'editor, Task 18): main, sideboard, comandanti e compagno
+## come arrivano da `DeckText.parse`. Il deck diventa da salvare.
+func set_cards(main: Array, sideboard: Array, commanders: Array, companion: String) -> void:
+	_deck.main.clear()
+	for c in main:
+		_deck.main.append(_copy_card(c))
+	_deck.sideboard.clear()
+	for c in sideboard:
+		_deck.sideboard.append(_copy_card(c))
+	_deck.commanders.clear()
+	for n in commanders:
+		_deck.commanders.append(str(n))
+	_deck.companion = companion
+	_touch()
+
+
 ## Bucket ("constructed", "commander"…) e formato ("" = nessuno).
 func set_format(bucket: String, format_id: String) -> void:
 	if bucket == _deck.format and format_id == _deck.format_id:

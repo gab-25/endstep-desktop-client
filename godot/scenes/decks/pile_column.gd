@@ -19,6 +19,11 @@ const HEAD_H := 24.0
 const STRIP := 0.22
 const RATIO := 88.0 / 63.0
 const DRAG_KIND := "deck_card"
+## Zona di una carta trascinata dalla ricerca (Task 18): lasciata su una zona, se ne aggiunge una.
+const SEARCH_ZONE := "search"
+
+## Tasto destro su una carta (Task 18): il menu della carta nel deck.
+signal menu_requested(card_name: String, zone: String, at: Vector2)
 
 var key := ""
 var label := ""
@@ -120,6 +125,12 @@ func drag_data(card_name: String) -> Dictionary:
 func _gui_input(event: InputEvent) -> void:
 	if event is InputEventMouseMotion:
 		_set_hover(_index_at(event.position))
+	var mb := event as InputEventMouseButton
+	if mb != null and mb.pressed and mb.button_index == MOUSE_BUTTON_RIGHT:
+		var i := _index_at(mb.position)
+		if i >= 0:
+			accept_event()
+			menu_requested.emit(cards[i].name, zone, get_global_mouse_position())
 
 
 func _notification(what: int) -> void:
@@ -199,15 +210,19 @@ func _drop_data(_at: Vector2, data: Variant) -> void:
 	take(data, zone, draft)
 
 
-## true per una carta trascinata dall'editor.
+## true per una carta trascinata dall'editor (dalle zone del deck o dalla ricerca).
 static func can_take(data: Variant) -> bool:
-	return data is Dictionary and data.get("kind") == DRAG_KIND and data.get("zone") in DeckDraft.ZONES \
+	return data is Dictionary and data.get("kind") == DRAG_KIND \
+			and (data.get("zone") in DeckDraft.ZONES or data.get("zone") == SEARCH_ZONE) \
 			and str(data.get("name", "")) != ""
 
 
-## Sposta una copia nella zona `to_zone`; nella stessa zona niente.
+## Sposta una copia nella zona `to_zone` (nella stessa zona niente); dalla ricerca ne aggiunge una.
 static func take(data: Variant, to_zone: String, d: DeckDraft) -> void:
 	if not can_take(data) or d == null or data["zone"] == to_zone:
+		return
+	if data["zone"] == SEARCH_ZONE:
+		d.add(data["name"], to_zone, 1)
 		return
 	d.move(data["name"], data["zone"], to_zone, 1)
 

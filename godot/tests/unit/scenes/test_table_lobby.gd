@@ -131,8 +131,10 @@ class LobbyShell extends Fakes.FakeShell:
 	var current: Node = null
 	func show_screen(id: String) -> void:
 		screens.append(id)
-	func open_deck(id: String) -> void:
+	var deck_returns: Array = []
+	func open_deck(id: String, back: Dictionary = {}) -> void:
 		decks_opened.append(id)
+		deck_returns.append(back)
 	func current_screen() -> Node:
 		return current
 
@@ -482,6 +484,8 @@ func test_launch_error_shown_with_issues() -> void:
 	assert_eq(screen.begin_button().text, "Choose a legal deck")
 	screen.fix_button().pressed.emit()
 	assert_eq(shell.decks_opened, [MY_DECK])
+	# L'editor torna a questo tavolo con l'elenco dei problemi aperto (`returnTo` del sito).
+	assert_eq(shell.deck_returns[0], {"kind": "table", "id": screen.service.table.id, "issues": true})
 	mine.button("fix").pressed.emit()
 	assert_eq(shell.decks_opened, [MY_DECK, MY_DECK])
 	# Un altro deck toglie l'elenco.

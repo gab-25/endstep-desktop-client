@@ -10,6 +10,8 @@ extends VBoxContainer
 ## sideboard lasciata su un punto qualsiasi delle pile torna nel main.
 
 signal layout_changed()
+## Tasto destro su una carta delle pile (Task 18).
+signal card_menu(card_name: String, zone: String, at: Vector2)
 
 const GOLD := Color("#e0a84a")
 const GOLD2 := Color("#ffd88a")
@@ -285,6 +287,7 @@ func _rebuild(groups: Array) -> void:
 					for c in g["cards"]:
 						var r := SideboardStrip.Row.new(c, "main", draft)
 						r.set_drag_forwarding(r._get_drag_data, _can_drop_data, _drop_data)
+						r.menu_requested.connect(func(n: String, z: String, at: Vector2) -> void: card_menu.emit(n, z, at))
 						rows.add_child(r)
 						_rows[c.name] = r
 	_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO if layout == "stacks" \
@@ -300,6 +303,7 @@ func _make_column(g: Dictionary, with_heading: bool) -> PileColumn:
 	c.draft = draft
 	c.texture_of = texture_of
 	c.setup(g, card_w)
+	c.menu_requested.connect(func(n: String, z: String, at: Vector2) -> void: card_menu.emit(n, z, at))
 	_columns.append(c)
 	return c
 

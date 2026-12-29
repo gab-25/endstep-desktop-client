@@ -19,9 +19,16 @@ extends SceneTree
 ## decks-empty (nessun deck). Editor (Task 17): editor (lo stesso con deck o deck-editor), la lista
 ## Elves del mockup b7c2 (`tests/fixtures/decks/elves_mockup.json`) con le immagini già in cache;
 ## editor-gallery, editor-list (le altre viste), editor-error ("Not saved" con "Try again"),
-## editor-hover (− e + su una carta).
+## editor-hover (− e + su una carta). Editor (Task 18): deck-editor (ricerca aperta con i
+## risultati e il filtro G, "Legal in Pauper"), editor-printing ("Change printing"),
+## editor-issues ("Not legal · 2 issues" con l'elenco aperto e "Back to the table"),
+## editor-format (selettore del formato), editor-cover (griglia "Change cover"), editor-menu (menu della carta), import-export (import
+## di un testo sporco: righe non lette e nomi non trovati prima di applicare), export (export
+## MTGA), decks-legality (elenco con "!" e "Show the issues" nel menu). Ricerca e legalità sono
+## finte (`tests/helpers/deck_fakes.gd`): nessuna richiesta.
 
 const FIX := "res://tests/fixtures/lobby/"
+const DeckFakes := preload("res://tests/helpers/deck_fakes.gd")
 
 
 class FakeSocket extends Node:
@@ -106,6 +113,22 @@ class FakeDecks extends Node:
 		pass
 	func is_saving(_id: String) -> bool:
 		return false
+	# Task 18.
+	signal formats_changed()
+	var server_formats: Array = []
+	var legality: Dictionary = {}
+	func format_catalog() -> Array:
+		await get_tree().process_frame
+		return server_formats
+	func formats_known() -> Array:
+		return server_formats
+	func library_legality(_key: String, _force: bool = false) -> Variant:
+		await get_tree().process_frame
+		return legality
+	func set_cover(_id: String, _cover: Variant) -> bool:
+		return true
+	func create(_deck: Deck) -> String:
+		return ""
 
 
 ## Copertine finte: la parte dell'illustrazione di una carta già in cache, scelta dal nome.
@@ -152,6 +175,13 @@ class FakeCatalog extends Node:
 			_tex[card_name] = ImageTexture.create_from_image(
 				img.get_region(Rect2i(int(w * 0.08), int(h * 0.11), int(w * 0.84), int(h * 0.44))))
 		return _tex[card_name]
+	func printing_texture(id: String, _url: String, size: String = "normal") -> Texture2D:
+		for n in _ids:
+			if _ids[n] == id:
+				return _exact(n, size)
+		return null
+	func is_pending(_n: String) -> bool:
+		return false
 	func _exact(card_name: String, size: String) -> Texture2D:
 		var k := card_name + "\n" + size
 		if _tex.has(k):
@@ -234,10 +264,12 @@ func _init() -> void:
 			shell.show_toast("Opponent found", "Open", Callable(), 0.0)
 		"table", "table_guest", "table_issues", "table_ready":
 			_open_table(shell)
-		"deck", "editor", "deck-editor", "editor-gallery", "editor-list", "editor-error", "editor-hover":
+		"deck", "editor", "deck-editor", "editor-gallery", "editor-list", "editor-error", "editor-hover", \
+				"editor-printing", "editor-issues", "editor-format", "editor-menu", "import-export", "export", \
+				"editor-cover":
 			await _open_editor(shell)
-		"decks", "decks-list", "decks-one-list", "decks-toast", "decks-menu", "decks-empty":
-			_open_decks(shell)
+		"decks", "decks-list", "decks-one-list", "decks-toast", "decks-menu", "decks-empty", "decks-legality":
+			await _open_decks(shell)
 		"play", "play_searching", "play_picker", "play_all", "play_gap", "play-open-table", \
 				"play-tables", "play-queue", "play-live", "play-yours":
 			_after_play(shell)
@@ -323,6 +355,9 @@ func _open_table(shell: Shell) -> void:
 ## Premodern e due deck senza cartella.
 func _open_decks(shell: Shell) -> void:
 	var fd: FakeDecks = shell.decks
+	if _screen == "decks-legality":
+		fd.legality = {"pending": 0, "verdicts": {"d2": {"legal": false, "issues": 2},
+			"d6": {"legal": false, "issues": 1}, "d1": {"legal": true, "issues": 0}}}
 	if _screen == "decks-empty":
 		fd.decks.clear()
 	else:
@@ -346,10 +381,10 @@ func _open_decks(shell: Shell) -> void:
 			s.set_view("grid")
 			s.set_by_folder(true)
 			s.delete_deck("d9")
-		"decks-menu":
+		"decks-menu", "decks-legality":
 			s.set_view("grid")
 			s.set_by_folder(true)
-			for i in 4:
+			for i in 6:
 				await process_frame
 			var t := s.tile("d2")
 			if t != null:
@@ -367,13 +402,74 @@ func _open_editor(shell: Shell) -> void:
 	var cat: FakeCatalog = shell.catalog
 	cat.exact = true
 	cat.data = fix["info"]
-	shell.open_deck("d1")
+	var back := {"kind": "table", "id": "t1", "issues": true} if _screen == "editor-issues" else {}
+	shell.open_deck("d1", back)
 	var e := shell.current_screen() as DeckEditor
 	for i in 4:
 		await process_frame
 	if e == null:
 		return
+	var search: DeckFakes.FakeSearch = e.search
+	var legality: DeckFakes.FakeLegality = e.legality
+	if _screen != "editor-issues":
+		legality.send("Pauper", true, [], {"Pauper": {"legal": true, "issues": []},
+			"Modern": {"legal": true, "issues": []}, "Standard": {"legal": false, "issues": [{}, {}, {}, {}]},
+			"Pioneer": {"legal": false, "issues": [{}, {}]}, "Legacy": {"legal": true, "issues": []},
+			"Vintage": {"legal": true, "issues": []}, "casual": {"legal": true, "issues": []}})
 	match _screen:
+		"deck-editor":
+			var p := e.search_panel()
+			p.set_query("elv")
+			var names := ["Elvish Visionary", "Elvish Mystic", "Llanowar Elves", "Fyndhorn Elves",
+				"Timberwatch Elf", "Priest of Titania", "Eternal Witness", "Baleful Strix"]
+			for n in names:
+				if not cat.data.has(n):
+					cat.data[n] = {"name": n, "colors": ["U", "B"] if n == "Baleful Strix" else ["G"]}
+			search.results.emit("elv", names)
+			p.set_color("G", true)
+		"editor-printing":
+			var id := str(cat._ids.get("Llanowar Elves", ""))
+			var sets := [["dom", "Dominaria", "168"], ["m19", "Core Set 2019", "314"], ["m20", "Core Set 2020", "180"],
+				["a25", "Masters 25", "175"], ["2xm", "Double Masters", "193"], ["m12", "Magic 2012", "182"],
+				["lea", "Limited Edition Alpha", "210"], ["9ed", "Ninth Edition", "253"]]
+			var prints: Array = []
+			for x in sets:
+				prints.append({"id": id, "set": x[0], "set_name": x[1], "collector_number": x[2],
+					"printing": "%s:%s" % [x[0], x[2]], "image": ""})
+			search.prints["Llanowar Elves"] = prints
+			e.draft().set_printing("Llanowar Elves", "m19:314")
+			e.open_card_menu("Llanowar Elves", "main", Vector2(600, 300))
+			e.choose_card_menu(tr("Change printing…"))
+			for i in 3:
+				await process_frame
+		"editor-issues":
+			e.draft().add("Avenging Hunter")
+			legality.send("Pauper", false, [
+				{"cardName": "Masked Vandal", "code": "RARITY", "message": "Masked Vandal is not legal in Pauper (uncommon printing only)"},
+				{"cardName": "Avenging Hunter", "code": "TOO_MANY_COPIES", "message": "Avenging Hunter: 5 copies, the limit is 4"}])
+		"editor-format":
+			cast_formats(shell)
+			e.format_button().pressed.emit()
+			for i in 3:
+				await process_frame
+		"editor-menu":
+			await process_frame
+			var col := e.piles().column_with("Priest of Titania")
+			col.hover_card("Priest of Titania")
+			e.open_card_menu("Priest of Titania", "main", col.get_global_rect().position + Vector2(60, 120))
+		"import-export":
+			var io := e.io_dialog()
+			var imp := DeckFakes.FakeImporter.new()
+			imp.unknown = ["Llanowar Elfs", "Quirion Rangr"]
+			io.importer = imp
+			e.open_import_export("import")
+			io.list_field().text = "Deck\n4 Llanowar Elfs\n4 Quirion Rangr\n20 Forest\n4\nxx Priest of Titania\n0 Island\n\nSideboard\n4 Faerie Macabre"
+			await io.press_import()
+		"editor-cover":
+			e.open_cover_picker()
+		"export":
+			e.open_import_export("export")
+			e.io_dialog().set_kind("mtga")
 		"editor-gallery":
 			e.piles().set_layout("gallery")
 		"editor-list":
@@ -387,6 +483,12 @@ func _open_editor(shell: Shell) -> void:
 			var col := e.piles().column_with("Priest of Titania")
 			col.hover_card("Priest of Titania")
 			e.sideboard().hover_row("Monstrous Emergence")
+
+
+## Catalogo dei formati del server dalla fixture (per il selettore).
+func cast_formats(shell: Shell) -> void:
+	var f: Variant = JSON.parse_string(FileAccess.get_file_as_string("res://tests/fixtures/decks/forge_formats.json"))
+	(shell.decks as FakeDecks).server_formats = f if f is Array else []
 
 
 func _fill_decks(fd: FakeDecks) -> void:
@@ -436,6 +538,17 @@ func _prepare(shell: Shell) -> void:
 	]:
 		decks.decks.append(Deck.from_dict(d))
 	shell.add_child(decks)
+	# Editor con ricerca e legalità finte: lo strumento non manda richieste.
+	shell.screen_factories["deck"] = func(id: String, back: Dictionary) -> Control:
+		var e := DeckEditor.new()
+		e.decks = shell.decks
+		e.catalog = shell.catalog
+		e.settings = shell.settings
+		e.shell = shell
+		e.search = DeckFakes.FakeSearch.new()
+		e.legality = DeckFakes.FakeLegality.new()
+		e.open(id, back)
+		return e
 	var catalog := FakeCatalog.new()
 	shell.add_child(catalog)
 	shell.decks = decks

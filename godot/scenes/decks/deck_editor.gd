@@ -15,16 +15,21 @@ extends Control
 ## modifiche e le rimanda. Se il deck viene eliminato (`Decks.deck_deleted`) l'editor torna a
 ## Decks senza salvare.
 ##
-## `return_to` è la destinazione del ritorno (per esempio il tavolo, Task 18), qui solo ricordata.
-
-## "Import / Export" (Task 18).
-signal import_export_requested()
+## Task 18: a sinistra la ricerca (`CardSearchPanel`); nell'intestazione il formato ("Set format",
+## `FormatPicker` con il catalogo del server), la legalità dal vivo (`DeckLegality`: "Checking…",
+## "✓ Legal in X", "! Not legal · N issues" che apre "What is not legal") e la copertina (un clic:
+## la griglia d'arte di `PrintingPicker`). Tasto destro su una carta: il menu del sito ("One
+## more", "Move 1 to the sideboard", "Make commander", "Make companion", "Use as cover art",
+## "Change printing…"…). "Import / Export" apre `ImportExportDialog`. `return_to`
+## `{kind: "table", id, issues}` (da "Fix it in the editor") mostra "Back to the table" e apre
+## l'elenco dei problemi.
 
 const GOLD := Color("#e0a84a")
 const GOLD2 := Color("#ffd88a")
 const INK := Color("#f3e9d6")
 const DIM := Color("#a99a82")
 const RED := Color("#ff6a5a")
+const GREEN := Color("#7ee06a")
 const LINE := Color(1, 1, 1, 0.09)
 const SAVE_DELAY := 0.5
 const NAME_MAX := 200
@@ -39,6 +44,10 @@ var catalog: Node = null
 var settings: Node = null
 var shell: Node = null
 var save_delay := SAVE_DELAY
+## Iniettabili (test): ricerca delle carte (`CardSearch`) e legalità (`DeckLegality`); se null,
+## l'editor crea i suoi.
+var search: Node = null
+var legality: Node = null
 
 var deck_id := ""
 var return_to: Dictionary = {}
@@ -70,8 +79,8 @@ var _timer: Timer
 var _cover: TextureRect
 var _bg_art: TextureRect
 var _name: LineEdit
-var _format: Label
-var _legal: Label
+var _format: Button
+var _legal: Button
 var _count: Label
 var _status: Label
 var _try_again: Button
@@ -83,6 +92,19 @@ var _stats: DeckStats
 var _side: SideboardStrip
 var _message: Label
 var _body: Control
+var _back: Button
+var _issues_box: PanelContainer
+var _issues_list: VBoxContainer
+var _search_panel: CardSearchPanel
+var _card_menu: PopupMenu
+var _menu_actions: Dictionary = {}
+var _format_picker: FormatPicker
+var _art: PrintingPicker
+var _io: ImportExportDialog
+## Ultimo verdetto di `DeckLegality` e se se ne aspetta uno nuovo.
+var _verdict: Dictionary = {}
+var _checking := false
+var _issues_open := false
 
 
 func _init() -> void:
@@ -108,6 +130,20 @@ func _ready() -> void:
 			catalog.texture_ready.connect(_on_texture_ready)
 		if catalog.has_signal("info_ready"):
 			catalog.info_ready.connect(_on_info_ready)
+	if search == null:
+		search = CardSearch.new()
+	if search.get_parent() == null:
+		add_child(search)
+	if legality == null:
+		legality = DeckLegality.new()
+	if legality.get_parent() == null:
+		add_child(legality)
+	if legality.has_signal("verdict"):
+		legality.verdict.connect(_on_verdict)
+	if decks != null and decks.has_signal("formats_changed"):
+		decks.formats_changed.connect(_queue_render)
+	_build_search()
+	_build_dialogs()
 	DeckToasts.of(shell, decks)
 	_render()
 
@@ -125,6 +161,7 @@ func _autoload(v: Node, n: String) -> Node:
 func open(id: String, back: Dictionary = {}) -> void:
 	deck_id = id
 	return_to = back
+	_issues_open = back.get("issues") == true
 	if not is_node_ready():
 		await ready
 	_open_gen += 1
@@ -166,6 +203,8 @@ func _on_fetched(d: Deck, id: String, gen: int) -> void:
 	_draft.changed.connect(_on_draft_changed)
 	_piles.draft = _draft
 	_side.draft = _draft
+	if _search_panel != null:
+		_search_panel.draft = _draft
 	# Un salvataggio di questo deck fallito prima (per esempio dopo l'uscita dall'editor): la
 	# vista è quella del server, con "Not saved" e "Try again" (che rimanda la versione rimasta
 	# in `Decks`).
@@ -181,6 +220,11 @@ func _on_fetched(d: Deck, id: String, gen: int) -> void:
 		catalog.request(names)
 	_set_message("")
 	_render(true)
+	_check_legality()
+	# Un formato che l'elenco statico non conosce prende il nome dal catalogo del server.
+	if d.format_id != "" and not FormatChoices.is_static(d.format_id) \
+			and decks != null and decks.has_method("format_catalog"):
+		decks.format_catalog()
 
 
 func draft() -> DeckDraft:
@@ -192,6 +236,9 @@ func draft() -> DeckDraft:
 func before_leave() -> void:
 	if _piles != null:
 		_piles.close_popups()
+	for w in [_card_menu, _format_picker, _art, _io]:
+		if w != null and w.visible:
+			w.hide()
 	# Un nome scritto ma non ancora confermato fa parte delle modifiche da salvare.
 	if _name != null and _name.has_focus():
 		_commit_name(_name.text)
@@ -212,6 +259,28 @@ func _build() -> void:
 	col.add_theme_constant_override("separation", 14)
 	margin.add_child(col)
 	col.add_child(_build_header())
+	_issues_box = PanelContainer.new()
+	var isb := StyleBoxFlat.new()
+	isb.bg_color = Color(RED, 0.08)
+	isb.border_color = Color(RED, 0.45)
+	isb.set_border_width_all(1)
+	isb.set_corner_radius_all(10)
+	isb.content_margin_left = 14
+	isb.content_margin_right = 14
+	isb.content_margin_top = 8
+	isb.content_margin_bottom = 8
+	_issues_box.add_theme_stylebox_override("panel", isb)
+	_issues_box.tooltip_text = tr("What is not legal")
+	_issues_box.visible = false
+	col.add_child(_issues_box)
+	var iscroll := ScrollContainer.new()
+	iscroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	iscroll.custom_minimum_size = Vector2(0, 0)
+	_issues_box.add_child(iscroll)
+	_issues_list = VBoxContainer.new()
+	_issues_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_issues_list.add_theme_constant_override("separation", 2)
+	iscroll.add_child(_issues_list)
 
 	_message = Label.new()
 	_message.add_theme_font_size_override("font_size", 15)
@@ -226,12 +295,17 @@ func _build() -> void:
 	col.add_child(body)
 	_body = body
 	_search_slot = PanelContainer.new()
-	_search_slot.add_theme_stylebox_override("panel", PlayScreen.panel_style())
+	var ssb := PlayScreen.panel_style()
+	for side in ["left", "right", "top", "bottom"]:
+		ssb.set("content_margin_" + side, 12)
+	_search_slot.add_theme_stylebox_override("panel", ssb)
+	_search_slot.custom_minimum_size = Vector2(230, 0)
 	_search_slot.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_search_slot.size_flags_stretch_ratio = 0.22
 	_search_slot.visible = false
 	body.add_child(_search_slot)
 	_piles = DeckPiles.new()
+	_piles.card_menu.connect(open_card_menu)
 	_piles.settings = settings
 	_piles.texture_of = _card_texture
 	_piles.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -252,6 +326,7 @@ func _build() -> void:
 	_stats = DeckStats.new()
 	rcol.add_child(_stats)
 	_side = SideboardStrip.new()
+	_side.card_menu.connect(open_card_menu)
 	_side.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	rcol.add_child(_side)
 
@@ -312,11 +387,18 @@ func _build_header() -> Control:
 	cover_frame.custom_minimum_size = Vector2(56, 56)
 	cover_frame.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	cover_frame.clip_children = CanvasItem.CLIP_CHILDREN_AND_DRAW
+	cover_frame.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	cover_frame.tooltip_text = tr("Change cover art")
+	cover_frame.gui_input.connect(func(ev: InputEvent) -> void:
+		var mb := ev as InputEventMouseButton
+		if mb != null and mb.pressed and mb.button_index == MOUSE_BUTTON_LEFT:
+			open_cover_picker())
 	row.add_child(cover_frame)
 	_cover = TextureRect.new()
 	_cover.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	_cover.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
 	_cover.custom_minimum_size = Vector2(52, 52)
+	_cover.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	cover_frame.add_child(_cover)
 
 	var titles := VBoxContainer.new()
@@ -351,10 +433,13 @@ func _build_header() -> Control:
 	var meta := HBoxContainer.new()
 	meta.add_theme_constant_override("separation", 8)
 	titles.add_child(meta)
-	_format = _label(14, DIM, 600)
+	_format = DeckDialog.flat_button("", 14, GOLD2)
+	_format.add_theme_constant_override("h_separation", 0)
+	_format.pressed.connect(open_format_picker)
 	meta.add_child(_format)
-	_legal = _label(14, Color("#7ee06a"), 700)
-	_legal.visible = false # legalità: Task 18
+	_legal = DeckDialog.flat_button("", 14, GREEN)
+	_legal.visible = false
+	_legal.pressed.connect(_on_legal_pressed)
 	meta.add_child(_legal)
 	meta.add_child(_label(14, DIM, 400, "·"))
 	_count = _label(14, DIM, 500)
@@ -380,6 +465,11 @@ func _build_header() -> Control:
 	_try_again.visible = false
 	meta.add_child(_try_again)
 
+	_back = PlayScreen.ghost_button("← " + tr("Back to the table"), 14, Vector2(16, 7))
+	_back.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_back.visible = false
+	_back.pressed.connect(back_to_table)
+	row.add_child(_back)
 	_import = PlayScreen.ghost_button(tr("Import / Export"), 14, Vector2(16, 7))
 	_import.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	_import.pressed.connect(_on_import_export)
@@ -476,13 +566,22 @@ func _render(full: bool = false) -> void:
 		_name.editable = false
 		_count.text = ""
 		_format.text = ""
+		_format.disabled = true
+		_legal.visible = false
+		_issues_box.visible = false
+		_back.visible = return_to.get("kind") == "table"
 		_sync_status()
 		return
 	var d := _draft.deck()
 	_name.editable = true
 	if not _name.has_focus():
 		_name.text = d.name
-	_format.text = _format_label(d)
+	_format.disabled = false
+	var fl := format_label()
+	_format.text = fl if fl != "" else tr("Set format")
+	_format.tooltip_text = (tr("Format: %s. Change") % fl) if fl != "" else tr("Set format")
+	_back.visible = return_to.get("kind") == "table"
+	_render_legality()
 	_count.text = _count_label(d.count("main") + d.commanders.size(), d.count("sideboard"))
 	var cov := _cover_name(d)
 	var tex: Texture2D = _card_texture(cov, "artCrop") if cov != "" else null
@@ -498,12 +597,25 @@ func _count_label(main: int, side: int) -> String:
 	return tr("%d cards + %d sideboard") % [main, side]
 
 
-static func _format_label(d: Deck) -> String:
-	if d.format_id != "":
-		return d.format_id
-	if d.format == "commander":
-		return "Commander"
-	return TranslationServer.translate("No format")
+## Nome del formato del deck (`Ve` dell'editor del sito), "" senza formatId.
+func format_label() -> String:
+	if _draft == null:
+		return ""
+	var d := _draft.deck()
+	return FormatChoices.deck_label(d.format, d.format_id, _catalog_formats())
+
+
+## Formato del verdetto mostrato (`He` del sito): quello del deck, "Commander" per un deck
+## commander senza formato, "" per gli altri senza formato (nessun verdetto proprio, Task 7).
+func verdict_label() -> String:
+	var fl := format_label()
+	if fl != "":
+		return fl
+	return "Commander" if _draft != null and _draft.deck().format == "commander" else ""
+
+
+func _catalog_formats() -> Array:
+	return decks.formats_known() if decks != null and decks.has_method("formats_known") else []
 
 
 ## Copertina: quella scelta, altrimenti la prima carta che non è una terra (come il sito).
@@ -585,6 +697,7 @@ func _on_texture_ready(card_name: String, _size: String) -> void:
 func _on_draft_changed() -> void:
 	if _closed:
 		return
+	_check_legality()
 	if _draft.dirty:
 		# Una modifica nuova dopo un errore riparte dalla versione del server mostrata.
 		_failed = false
@@ -790,8 +903,420 @@ func _on_play() -> void:
 
 
 func _on_import_export() -> void:
-	if import_export_requested.get_connections().is_empty():
-		if shell != null and shell.has_method("show_toast"):
-			shell.show_toast(tr("Coming in a later update"))
+	open_import_export("import")
+
+
+# --- Task 18: ricerca, legalità, formato, copertina, menu della carta, import/export ------------
+
+func _build_search() -> void:
+	_search_panel = CardSearchPanel.new()
+	_search_panel.search = search
+	_search_panel.catalog = catalog
+	_search_panel.draft = _draft
+	_search_slot.add_child(_search_panel)
+	_search_slot.visible = true
+
+
+func _build_dialogs() -> void:
+	_card_menu = PopupMenu.new()
+	DeckListScreen._style_menu(_card_menu)
+	_card_menu.id_pressed.connect(_on_card_menu_id)
+	add_child(_card_menu)
+	_format_picker = FormatPicker.new()
+	_format_picker.picked.connect(set_format_label)
+	add_child(_format_picker)
+	_art = PrintingPicker.new()
+	_art.catalog = catalog
+	_art.search = search
+	_art.printing_picked.connect(func(n: String, p: String) -> void:
+		if _draft != null and not _closed:
+			_draft.set_printing(n, p))
+	_art.cover_picked.connect(apply_cover)
+	add_child(_art)
+	_io = ImportExportDialog.new()
+	_io.import_ready.connect(_on_import_ready)
+	add_child(_io)
+
+
+func search_panel() -> CardSearchPanel:
+	return _search_panel
+
+
+func format_button() -> Button:
+	return _format
+
+
+func format_picker() -> FormatPicker:
+	return _format_picker
+
+
+func art_picker() -> PrintingPicker:
+	return _art
+
+
+func io_dialog() -> ImportExportDialog:
+	return _io
+
+
+func back_button() -> Button:
+	return _back
+
+
+func legal_button() -> Button:
+	return _legal
+
+
+## Testo della legalità ("" se nascosta).
+func legal_text() -> String:
+	return _legal.text if _legal.visible else ""
+
+
+func issues_box() -> Control:
+	return _issues_box
+
+
+## Righe di "What is not legal" mostrate.
+func issue_texts() -> Array:
+	var out: Array = []
+	if not _issues_box.visible:
+		return out
+	for r in _issues_list.get_children():
+		if r.has_meta("text"):
+			out.append(r.get_meta("text"))
+	return out
+
+
+# --- legalità -----------------------------------------------------------------------------------
+
+func _check_legality() -> void:
+	if _draft == null or legality == null or _closed:
 		return
-	import_export_requested.emit()
+	_checking = true
+	legality.check(_draft.deck())
+
+
+func _on_verdict(result: Dictionary) -> void:
+	if _closed or _draft == null:
+		return
+	_verdict = result
+	_checking = false
+	_render_legality()
+
+
+func _render_legality() -> void:
+	var vl := verdict_label()
+	var n := _draft.deck().count("main") + _draft.deck().commanders.size() if _draft != null else 0
+	if _draft == null or vl == "" or n == 0:
+		_legal.visible = false
+		_issues_box.visible = false
+		return
+	_legal.visible = true
+	var legal: Variant = _verdict.get("legal") if not _checking else null
+	var issues: Array = _verdict.get("issues", []) if legal == false else []
+	if not _checking and str(_verdict.get("error", "")) != "":
+		_legal.text = tr(DeckLegality.CHECK_ERROR) + " " + tr("Try again")
+		_legal_color(DIM)
+	elif legal == true:
+		_legal.text = "✓ " + tr("Legal in %s") % vl
+		_legal_color(GREEN)
+	elif legal == false:
+		var it := tr("1 issue") if issues.size() == 1 else tr("%d issues") % issues.size()
+		_legal.text = "! " + tr("Not legal · %s") % it
+		_legal_color(RED)
+	else:
+		_legal.text = tr("Checking…")
+		_legal_color(DIM)
+	_legal.tooltip_text = tr("What is not legal") if legal == false else ""
+	_render_issues(issues if legal == false and _issues_open else [])
+
+
+func _legal_color(c: Color) -> void:
+	_legal.add_theme_color_override("font_color", c)
+	_legal.add_theme_color_override("font_hover_color", c.lightened(0.3))
+
+
+func _on_legal_pressed() -> void:
+	if not _checking and str(_verdict.get("error", "")) != "":
+		_check_legality()
+		_render_legality()
+		return
+	if _verdict.get("legal") == false:
+		_issues_open = not _issues_open
+		_render_legality()
+
+
+func _render_issues(issues: Array) -> void:
+	for c in _issues_list.get_children():
+		_issues_list.remove_child(c)
+		c.queue_free()
+	_issues_box.visible = not issues.is_empty()
+	for i in issues:
+		var msg := str(i.get("message", ""))
+		var card := str(i.get("cardName", "")) if i.get("cardName") is String else ""
+		var code := str(i.get("code", ""))
+		var text := msg
+		if code == "UNRECOGNIZED" and card != "" and not msg.contains(card):
+			text = "%s %s" % [card, msg]
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 10)
+		row.set_meta("text", text)
+		var bang := _label(14, RED, 800, "!")
+		bang.custom_minimum_size = Vector2(10, 0)
+		row.add_child(bang)
+		var l := _label(14, INK, 500, text)
+		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		row.add_child(l)
+		if card != "" and (_draft.copies(card, "main") > 0 or _draft.copies(card, "sideboard") > 0) \
+				and code != "TOO_MANY_COPIES":
+			var rm := DeckDialog.flat_button(tr("Remove it"), 13, GOLD2)
+			rm.pressed.connect(remove_card.bind(card))
+			row.add_child(rm)
+		_issues_list.add_child(row)
+	var sc := _issues_list.get_parent() as ScrollContainer
+	if sc != null:
+		sc.custom_minimum_size.y = minf(issues.size() * 24.0, 120.0)
+
+
+## Toglie tutte le copie di `card_name` dal deck (main e sideboard).
+func remove_card(card_name: String) -> void:
+	if _draft == null or _closed:
+		return
+	for z in DeckDraft.ZONES:
+		var n := _draft.copies(card_name, z)
+		if n > 0:
+			_draft.remove(card_name, z, n)
+
+
+# --- formato ------------------------------------------------------------------------------------
+
+## "Set format": il selettore con l'elenco statico e il catalogo del server, e accanto a ogni
+## formato la legalità del deck (`by_format` del verdetto).
+func open_format_picker() -> void:
+	if _draft == null or _closed:
+		return
+	var server: Array = []
+	if decks != null and decks.has_method("format_catalog"):
+		server = await decks.format_catalog()
+	if not is_instance_valid(self) or _draft == null or not is_inside_tree():
+		return
+	var choices := FormatChoices.choices(server)
+	var notes := {}
+	var by_format: Dictionary = _verdict.get("by_format", {}) if not _checking else {}
+	for c in choices:
+		var v: Variant = by_format.get(c["format_id"])
+		if v is Dictionary:
+			var k: int = (v.get("issues", []) as Array).size()
+			notes[c["format_id"]] = {"ok": v.get("legal") == true,
+				"text": tr("Legal") if v.get("legal") == true else (tr("1 issue") if k == 1 else tr("%d issues") % k)}
+	var fl := format_label()
+	_format_picker.open_picker(choices, fl, [fl] if fl != "" else [], tr("Format"), notes)
+
+
+## Formato scelto per etichetta ("" = "No format"), come `rn` del sito: un toast con Undo.
+func set_format_label(label: String) -> void:
+	if _draft == null or _closed:
+		return
+	var d := _draft.deck()
+	if label == "":
+		_draft.set_format(d.format, "")
+		return
+	var c := FormatChoices.find(FormatChoices.choices(_catalog_formats()), label)
+	if c.is_empty():
+		return
+	var prev := [d.format, d.format_id]
+	if prev[0] == c["bucket"] and prev[1] == c["format_id"]:
+		return
+	_draft.set_format(c["bucket"], c["format_id"])
+	var notes := DeckToasts.of(shell, decks)
+	if notes != null:
+		notes.toast(tr("%s is now %s.") % [d.name, tr(label)], _undo_format.bind(prev[0], prev[1]))
+
+
+func _undo_format(bucket: String, format_id: String) -> void:
+	if _draft != null and not _closed:
+		_draft.set_format(bucket, format_id)
+
+
+# --- copertina ----------------------------------------------------------------------------------
+
+func open_cover_picker() -> void:
+	if _draft == null or _closed:
+		return
+	var d := _draft.deck()
+	var cards: Array = []
+	for n in d.commanders:
+		cards.append({"name": n})
+	for c in d.main + d.sideboard:
+		cards.append({"name": c.name, "set_code": c.set_code, "collector_number": c.collector_number})
+	_art.open_cover(d.name, cards, d.cover if d.cover_chosen else "")
+
+
+## Copertina (`PATCH`, U4): null = "Automatic". La vista cambia subito; un errore la rimette com'era.
+func apply_cover(cover: Variant) -> void:
+	if _draft == null or _closed:
+		return
+	var d := _draft.deck()
+	var prev: Variant = null
+	if d.cover_chosen and d.cover != "":
+		prev = {"cardName": d.cover, "setCode": d.cover_set_code if d.cover_set_code != "" else null,
+			"collectorNumber": d.cover_collector_number if d.cover_collector_number != "" else null}
+	_show_cover(cover)
+	if decks == null or not decks.has_method("set_cover"):
+		return
+	var id := deck_id
+	var ok: bool = await decks.set_cover(id, cover)
+	if not is_instance_valid(self) or _closed or id != deck_id:
+		return
+	var notes := DeckToasts.of(shell, decks)
+	if not ok:
+		_show_cover(prev)
+		if notes != null:
+			notes.toast(tr("The cover could not be changed. Try again in a moment."))
+		return
+	if notes != null:
+		notes.toast(tr("Changed the cover."))
+
+
+func _show_cover(cover: Variant) -> void:
+	if _draft == null:
+		return
+	if cover is Dictionary:
+		_draft.set_cover(str(cover.get("cardName", "")))
+		var d := _draft.deck()
+		d.cover_set_code = Card.to_str(cover.get("setCode"))
+		d.cover_collector_number = Card.to_str(cover.get("collectorNumber"))
+	else:
+		_draft.set_cover("")
+
+
+# --- menu della carta ---------------------------------------------------------------------------
+
+## Menu del tasto destro su una carta del deck (`Jt`/`Gt` del sito).
+func open_card_menu(card_name: String, zone: String, at: Vector2) -> void:
+	if _draft == null or _closed:
+		return
+	var n := _draft.copies(card_name, zone)
+	if n <= 0:
+		return
+	var d := _draft.deck()
+	var other := tr("sideboard") if zone == "main" else tr("main deck")
+	_card_menu.clear()
+	_menu_actions.clear()
+	_card_menu.add_separator(card_name)
+	_card_menu.add_item(tr("%d in the main deck") % n if zone == "main" else tr("%d in the sideboard") % n)
+	_card_menu.set_item_disabled(_card_menu.item_count - 1, true)
+	_card_item(tr("One fewer"), func() -> void: _draft.remove(card_name, zone))
+	_card_item(tr("One more"), func() -> void: _draft.add(card_name, zone))
+	_card_menu.add_separator()
+	var to := "sideboard" if zone == "main" else "main"
+	_card_item(tr("Move 1 to the %s") % other, func() -> void: _draft.move(card_name, zone, to, 1))
+	if n > 1:
+		_card_item(tr("Move all %d to the %s") % [n, other], func() -> void: _draft.move(card_name, zone, to, n))
+	if d.format == "commander" and d.commanders.size() < 2 and not d.commanders.has(card_name):
+		_card_item(tr("Make commander"), func() -> void: _draft.set_commander(card_name, true))
+	if zone == "sideboard" and FormatChoices.has_companion(_catalog_formats(), d.format_id):
+		if d.companion == card_name:
+			_card_item(tr("Not the companion"), _set_companion.bind(""))
+		else:
+			_card_item(tr("Make companion"), _set_companion.bind(card_name))
+	_card_menu.add_separator()
+	var card := _card(card_name, zone)
+	_card_item(tr("Use as cover art"), func() -> void:
+		apply_cover({"cardName": card_name, "setCode": card.set_code if card != null and card.set_code != "" else null,
+			"collectorNumber": card.collector_number if card != null and card.collector_number != "" else null}))
+	_card_item(tr("Change printing…"), func() -> void:
+		_art.open_printings(card_name, card.printing if card != null else ""))
+	_card_menu.add_separator()
+	_card_item(tr("Remove from the deck") if zone == "main" else tr("Remove from the sideboard"), func() -> void:
+		_draft.remove(card_name, zone, _draft.copies(card_name, zone)))
+	_card_menu.reset_size()
+	var pos := Vector2i(at)
+	if is_inside_tree():
+		var vs := get_viewport_rect().size
+		pos.x = clampi(pos.x, 0, maxi(0, int(vs.x) - _card_menu.size.x))
+		pos.y = clampi(pos.y, 0, maxi(0, int(vs.y) - _card_menu.size.y))
+		_card_menu.popup(Rect2i(pos, Vector2i.ZERO))
+
+
+func _card(card_name: String, zone: String) -> DeckCard:
+	for c in _draft.cards(zone):
+		if c.name == card_name:
+			return c
+	return null
+
+
+func _set_companion(card_name: String) -> void:
+	if _draft == null or _closed:
+		return
+	var old := _draft.deck().companion
+	_draft.set_companion(card_name)
+	var notes := DeckToasts.of(shell, decks)
+	if notes != null:
+		notes.toast(tr("%s is your companion.") % card_name if card_name != "" \
+				else tr("%s is no longer your companion.") % old, _set_companion_quiet.bind(old))
+
+
+func _set_companion_quiet(card_name: String) -> void:
+	if _draft != null and not _closed:
+		_draft.set_companion(card_name)
+
+
+func _card_item(text: String, action: Callable) -> void:
+	var id := _menu_actions.size()
+	_card_menu.add_item(text, id)
+	_menu_actions[id] = action
+
+
+func _on_card_menu_id(id: int) -> void:
+	var a: Variant = _menu_actions.get(id)
+	if a is Callable and (a as Callable).is_valid() and _draft != null and not _closed:
+		(a as Callable).call()
+
+
+## Voci del menu della carta aperto (senza separatori).
+func card_menu_labels() -> Array:
+	var out: Array = []
+	for i in _card_menu.item_count:
+		if not _card_menu.is_item_separator(i):
+			out.append(_card_menu.get_item_text(i))
+	return out
+
+
+## Sceglie la voce `text` del menu della carta, come un clic.
+func choose_card_menu(text: String) -> bool:
+	for i in _card_menu.item_count:
+		if _card_menu.get_item_text(i) == text and not _card_menu.is_item_separator(i) \
+				and not _card_menu.is_item_disabled(i):
+			_card_menu.hide()
+			_on_card_menu_id(_card_menu.get_item_id(i))
+			return true
+	return false
+
+
+# --- import / export e ritorno ------------------------------------------------------------------
+
+func open_import_export(tab: String = "import") -> void:
+	if _draft == null or _closed:
+		return
+	_io.open_editor(_draft.deck(), tab)
+
+
+## Import nell'editor: sostituisce le carte (la conferma l'ha già chiesta il dialogo).
+func _on_import_ready(p: Dictionary) -> void:
+	if _draft == null or _closed:
+		_io.fail(tr("This deck has been deleted."))
+		return
+	_draft.set_cards(p["main"], p["sideboard"], p["commanders"], str(p.get("companion", "")))
+	var d := _draft.deck()
+	if not (p["commanders"] as Array).is_empty() and d.format != "commander":
+		_draft.set_format("commander", d.format_id if d.format_id in Formats.COMMANDER_FORMAT_IDS else "Commander")
+	_io.finish()
+
+
+## "Back to the table": salva e torna al tavolo da cui si è arrivati.
+func back_to_table() -> void:
+	if return_to.get("kind") != "table" or shell == null or not shell.has_method("open_table"):
+		return
+	before_leave()
+	shell.open_table(str(return_to.get("id", "")))

@@ -8,9 +8,12 @@ extends PanelContainer
 
 signal open_requested(deck_id: String)
 signal menu_requested(deck_id: String, at: Vector2)
+## "!" accanto al formato (Task 18): apre il deck con l'elenco dei problemi.
+signal issues_requested(deck_id: String)
 
 const GOLD := Color("#e0a84a")
 const GOLD2 := Color("#ffd88a")
+const RED := Color("#ff6a5a")
 const INK := Color("#f3e9d6")
 const DIM := Color("#a99a82")
 const LINE := Color(1, 1, 1, 0.09)
@@ -23,6 +26,7 @@ var cover_name := ""
 
 var _cover: TextureRect
 var _fmt: Label
+var _flag: Button
 var _name: Label
 var _sub: Label
 var _meta: Label
@@ -100,6 +104,29 @@ func _dots_button() -> Button:
 	return b
 
 
+## "!" rosso del sito (`es-lib-flag`) davanti al formato di un deck non legale.
+func _flag_button() -> Button:
+	var b := Button.new()
+	b.text = "!"
+	b.focus_mode = Control.FOCUS_NONE
+	b.visible = false
+	b.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	b.custom_minimum_size = Vector2(20, 20)
+	b.add_theme_font_override("font", PlayScreen.inter(800))
+	b.add_theme_font_size_override("font_size", 13)
+	for k in ["font_color", "font_hover_color", "font_pressed_color"]:
+		b.add_theme_color_override(k, Color("#1a1006"))
+	for st in ["normal", "hover", "pressed"]:
+		var sb := StyleBoxFlat.new()
+		sb.bg_color = RED if st != "hover" else RED.lightened(0.2)
+		sb.set_corner_radius_all(999)
+		sb.content_margin_left = 6
+		sb.content_margin_right = 6
+		b.add_theme_stylebox_override(st, sb)
+	b.pressed.connect(func() -> void: issues_requested.emit(deck_id))
+	return b
+
+
 func _fmt_badge() -> Label:
 	var l := _label(12, GOLD2, 700)
 	l.clip_text = false
@@ -149,14 +176,20 @@ func _build_grid() -> void:
 	shade.set_anchors_preset(Control.PRESET_FULL_RECT)
 	shade.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	cov.add_child(shade)
+	var fbox := HBoxContainer.new()
+	fbox.add_theme_constant_override("separation", 4)
+	fbox.anchor_top = 1.0
+	fbox.anchor_bottom = 1.0
+	fbox.offset_left = 8
+	fbox.offset_top = -27
+	fbox.offset_bottom = -6
+	fbox.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	fbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	cov.add_child(fbox)
+	_flag = _flag_button()
+	fbox.add_child(_flag)
 	_fmt = _fmt_badge()
-	_fmt.anchor_top = 1.0
-	_fmt.anchor_bottom = 1.0
-	_fmt.offset_left = 8
-	_fmt.offset_top = -26
-	_fmt.offset_bottom = -6
-	_fmt.grow_vertical = Control.GROW_DIRECTION_BEGIN
-	cov.add_child(_fmt)
+	fbox.add_child(_fmt)
 	_dots = _dots_button()
 	_dots.set_anchors_preset(Control.PRESET_TOP_RIGHT)
 	_dots.grow_horizontal = Control.GROW_DIRECTION_BEGIN
@@ -219,9 +252,17 @@ func _build_list() -> void:
 	main.add_child(_name)
 	_sub = _label(12, DIM)
 	main.add_child(_sub)
+	var fbox := HBoxContainer.new()
+	fbox.add_theme_constant_override("separation", 6)
+	fbox.custom_minimum_size = Vector2(170, 0)
+	fbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_child(fbox)
+	_flag = _flag_button()
+	_flag.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	fbox.add_child(_flag)
 	_fmt = _label(13, INK, 600)
-	_fmt.custom_minimum_size = Vector2(170, 0)
-	row.add_child(_fmt)
+	_fmt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	fbox.add_child(_fmt)
 	_meta = _label(13, DIM)
 	_meta.custom_minimum_size = Vector2(80, 0)
 	row.add_child(_meta)
@@ -234,7 +275,8 @@ func _build_list() -> void:
 	row.add_child(_dots)
 
 
-## `info`: `{format_label, sub, date}`; `format_label` "" = "No format".
+## `info`: `{format_label, sub, date, not_legal}`; `format_label` "" = "No format"; `not_legal` il
+## numero di problemi nel suo formato (0 = legale o non controllato).
 func setup(deck: Deck, info: Dictionary) -> void:
 	deck_id = deck.id
 	cover_name = deck.cover
@@ -256,6 +298,13 @@ func setup(deck: Deck, info: Dictionary) -> void:
 	_meta.text = tr("%d cards") % deck.card_count if deck.card_count != 1 else tr("1 card")
 	_date.text = info.get("date", "")
 	_dots.tooltip_text = tr("More for %s") % deck.name
+	var bad: int = int(info.get("not_legal", 0)) if fl != "" else 0
+	_flag.visible = bad > 0
+	if bad > 0:
+		var it := tr("1 issue") if bad == 1 else tr("%d issues") % bad
+		_flag.tooltip_text = tr("%s is not legal in %s, %s. Open and show them") % [deck.name, tr(fl), it]
+		if mode == "list":
+			_fmt.add_theme_color_override("font_color", Color("#ffb3a8"))
 
 
 func set_cover(tex: Texture2D) -> void:
@@ -276,6 +325,10 @@ func sub_text() -> String:
 
 func dots_button() -> Button:
 	return _dots
+
+
+func flag_button() -> Button:
+	return _flag
 
 
 func _set_hover(on: bool) -> void:

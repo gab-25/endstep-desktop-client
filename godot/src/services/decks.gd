@@ -59,6 +59,12 @@ var _folder_deleting: Dictionary = {}
 var _folder_gone: Dictionary = {}
 ## Cresce a ogni uscita dall'account: gli esiti arrivati dopo appartengono all'utente di prima.
 var _gen := 0
+## Catalogo dei formati del server (`GET /api/forge/formats`) e istante della lettura; -1 mai letto.
+var _formats: Array = []
+var _formats_at := -1.0
+var _formats_loading := false
+## Ultima legalità dell'elenco (`GET /api/decks/legality`): {key, at, data}.
+var _legality: Dictionary = {}
 
 
 func _ready() -> void:
@@ -756,6 +762,76 @@ func search_cards(q: String) -> Variant:
 	return out
 
 
+# --- formati e legalità dell'elenco ---
+
+## Come `forgeFormats` del sito: il catalogo cambia con un deploy, si rilegge dopo 5 minuti.
+const FORMATS_STALE_SECS := 300.0
+## Come `deckLegality` del sito (`staleTime` 1 minuto).
+const LEGALITY_STALE_SECS := 60.0
+
+signal formats_changed()
+
+
+## Catalogo dei formati già letto ([] se mai arrivato), senza rete.
+func formats_known() -> Array:
+	return _formats
+
+
+## Catalogo dei formati (`GET /api/forge/formats`, U8), riletto solo se più vecchio di 5 minuti;
+## una sola richiesta in volo. Un errore lascia il catalogo di prima ([] se non c'era) e non si
+## ripete da solo prima della prossima apertura del selettore.
+func format_catalog() -> Array:
+	if _formats_at >= 0.0 and _now() - _formats_at < FORMATS_STALE_SECS:
+		return _formats
+	if _formats_loading:
+		while _formats_loading:
+			await get_tree().process_frame
+		return _formats
+	var a := _api()
+	if a == null:
+		return _formats
+	_formats_loading = true
+	var gen := _gen
+	var r := await a.request(HTTPClient.METHOD_GET, "/api/forge/formats")
+	_formats_loading = false
+	if gen != _gen:
+		return _formats
+	if r.ok and r.data is Array:
+		_formats = (r.data as Array).filter(func(e: Variant) -> bool: return e is Dictionary)
+		_formats_at = _now()
+		formats_changed.emit()
+	else:
+		Log.warn("catalogo dei formati non letto", {"status": r.status})
+	return _formats
+
+
+## Legalità dei propri deck per l'elenco (`GET /api/decks/legality` → `{pending, verdicts:{id:
+## {legal, issues}}}`), legata a `key` (deck, ultima modifica e formato, come la chiave del sito).
+## Con la stessa chiave e meno di un minuto dalla lettura restituisce quella; `force` la rilegge
+## comunque (il `refetchInterval` del sito con `pending > 0`). null se la richiesta non riesce.
+func library_legality(key: String, force: bool = false) -> Variant:
+	if not force and _legality.get("key") == key and _now() - float(_legality.get("at", -INF)) < LEGALITY_STALE_SECS:
+		return _legality["data"]
+	var a := _api()
+	if a == null:
+		return null
+	var gen := _gen
+	var r := await a.request(HTTPClient.METHOD_GET, "/api/decks/legality")
+	if gen != _gen or not r.ok or not (r.data is Dictionary):
+		return null
+	var verdicts := {}
+	if r.data.get("verdicts") is Dictionary:
+		for id in r.data["verdicts"]:
+			var v: Variant = r.data["verdicts"][id]
+			if v is Dictionary:
+				verdicts[str(id)] = {"legal": v.get("legal") != false, "issues": int(v.get("issues", 0)) \
+						if (v.get("issues") is int or v.get("issues") is float) else 0}
+	var pending: Variant = r.data.get("pending")
+	var data := {"pending": int(pending) if (pending is int or pending is float) else 0, "verdicts": verdicts}
+	_legality = {"key": key, "at": _now(), "data": data}
+	return data
+
+
 # --- interni ---
 
 func _api() -> ApiClient:
@@ -831,5 +907,6 @@ func _on_signed_out() -> void:
 	_folder_deleting.clear()
 	_folder_gone.clear()
 	_gone.clear()
+	_legality.clear()
 	_gen += 1
 	list_changed.emit()

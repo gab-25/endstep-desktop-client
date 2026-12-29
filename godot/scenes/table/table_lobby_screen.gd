@@ -1388,10 +1388,14 @@ func _on_ai_menu(id: int) -> void:
 	_render()
 
 
+## "Fix it in the editor": l'editor si apre con l'elenco dei problemi e "Back to the table" (il
+## `returnTo` del sito).
 func fix_deck() -> void:
 	var id := my_deck_id()
-	if id != "" and shell != null:
-		shell.open_deck(id)
+	if id == "" or shell == null:
+		return
+	var tid := service.table.id if service != null and service.table != null else open_id
+	shell.open_deck(id, {"kind": "table", "id": tid, "issues": true})
 
 
 func _on_begin() -> void:

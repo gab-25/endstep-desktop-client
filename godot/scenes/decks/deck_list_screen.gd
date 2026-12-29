@@ -20,10 +20,14 @@ extends Control
 ## deck per cartella (e 8 nell'elenco piatto), con "Show N more" / "Show fewer".
 ##
 ## Vista, ordinamento e cartelle chiuse si ricordano in `Settings` (sezione `decks`), come il
-## `localStorage` del sito. "Import" apre il dialogo del Task 18 (`import_requested`); finché non
-## c'è, un avviso.
-
-signal import_requested()
+## `localStorage` del sito.
+##
+## Task 18: "Import" apre `ImportExportDialog` (crea un deck nuovo e lo apre), "Export" lo stesso
+## dialogo sull'export; "Set format…" il `FormatPicker` (elenco statico più il catalogo del server,
+## con i formati recenti), "Change cover" la griglia d'arte di `PrintingPicker`. Legalità come il
+## sito (`library-legality` di `DecksPage`): `GET /api/decks/legality` quando cambiano i deck, poi
+## di nuovo solo con `pending > 0`, a 2 s·2^n fino a 60 s; un deck non legale ha "!" sul formato e
+## "Show the issues" in cima al suo menu, che apre l'editor con l'elenco dei problemi.
 
 
 ## Cartella disegnata (le icone del sito: chiusa, oppure aperta).
@@ -122,11 +126,21 @@ var _cube: PlaceholderScreen
 var _menu: PopupMenu
 var _rename: AcceptDialog
 var _rename_edit: LineEdit
-var _export: AcceptDialog
-var _export_kind: OptionButton
-var _export_text: TextEdit
-var _export_deck: Deck = null
+var _io: ImportExportDialog
+var _format_picker: FormatPicker
+var _format_target := ""
+var _art: PrintingPicker
+var _cover_target := ""
 var _search_timer: Timer
+## Legalità dell'elenco: ultima risposta `{pending, verdicts}`, la sua chiave, letture con questa
+## chiave.
+var _legal_data: Dictionary = {}
+var _legal_key := ""
+var _legal_updates := 0
+var _legal_busy := false
+var _legal_again := false
+var _legal_timer: Timer
+var _list_loading := false
 
 
 func _ready() -> void:
@@ -137,11 +151,15 @@ func _ready() -> void:
 	_build()
 	if decks != null:
 		decks.list_changed.connect(_on_list_changed)
+		if decks.has_signal("formats_changed"):
+			decks.formats_changed.connect(_render)
 	_notes = DeckToasts.of(shell, decks)
 	if catalog != null and catalog.has_signal("texture_ready"):
 		catalog.texture_ready.connect(_on_texture_ready)
 	_render()
 	_reload()
+	refresh_legality()
+	_need_catalog()
 
 
 func _autoload(v: Node, n: String) -> Node:
@@ -157,11 +175,22 @@ func _reload() -> void:
 	var age: float = decks.list_age() if decks.has_method("list_age") else INF
 	if age <= DECKS_STALE_SECS:
 		return
+	_list_loading = true
 	var ok: bool = await decks.load_list()
 	if not is_instance_valid(self):
 		return
+	_list_loading = false
 	_load_failed = not ok
 	_render()
+	refresh_legality()
+	_need_catalog()
+
+
+## I formati che l'elenco statico non conosce prendono il nome dal catalogo del server.
+func _need_catalog() -> void:
+	if decks != null and decks.has_method("format_catalog") and _items().any(func(d: Deck) -> bool:
+			return d.format_id != "" and not FormatChoices.is_static(d.format_id)):
+		decks.format_catalog()
 
 
 func before_leave() -> void:
@@ -169,7 +198,7 @@ func before_leave() -> void:
 
 
 func _close_popups() -> void:
-	for w in [_menu, _rename, _export]:
+	for w in [_menu, _rename, _io, _format_picker, _art]:
 		if w != null and w.visible:
 			w.hide()
 
@@ -351,36 +380,22 @@ func _build() -> void:
 	_rename.confirmed.connect(_apply_rename)
 	add_child(_rename)
 
-	_export = AcceptDialog.new()
-	_export.ok_button_text = tr("Close")
-	var ev := VBoxContainer.new()
-	ev.add_theme_constant_override("separation", 10)
-	ev.custom_minimum_size = Vector2(520, 0)
-	_export.add_child(ev)
-	var sub := _label(tr("Copy or download it as a card list."), 13, DIM)
-	ev.add_child(sub)
-	var fr := HBoxContainer.new()
-	fr.add_theme_constant_override("separation", 10)
-	ev.add_child(fr)
-	fr.add_child(_label(tr("Format"), 13, INK, 600))
-	_export_kind = OptionButton.new()
-	_export_kind.add_theme_font_size_override("font_size", 13)
-	for k in [["text", "Plain text"], ["mtga", "MTGA"], ["mtgo", "MTGO"]]:
-		_export_kind.add_item(tr(k[1]))
-		_export_kind.set_item_metadata(_export_kind.item_count - 1, k[0])
-	_export_kind.item_selected.connect(func(_i: int) -> void: _fill_export())
-	fr.add_child(_export_kind)
-	_export_text = TextEdit.new()
-	_export_text.editable = false
-	_export_text.custom_minimum_size = Vector2(0, 260)
-	_export_text.add_theme_font_size_override("font_size", 13)
-	ev.add_child(_export_text)
-	_export.add_button(tr("Copy"), true, "copy")
-	_export.custom_action.connect(func(a: StringName) -> void:
-		if a == &"copy":
-			DisplayServer.clipboard_set(_export_text.text)
-			_toast(tr("Copied.")))
-	add_child(_export)
+	_io = ImportExportDialog.new()
+	_io.import_ready.connect(_on_import_ready)
+	add_child(_io)
+	_format_picker = FormatPicker.new()
+	_format_picker.picked.connect(_on_format_picked)
+	add_child(_format_picker)
+	_art = PrintingPicker.new()
+	_art.catalog = catalog
+	_art.cover_picked.connect(func(cover: Variant) -> void:
+		if _cover_target != "":
+			set_deck_cover(_cover_target, cover))
+	add_child(_art)
+	_legal_timer = Timer.new()
+	_legal_timer.one_shot = true
+	_legal_timer.timeout.connect(func() -> void: refresh_legality(true))
+	add_child(_legal_timer)
 
 	_search_timer = Timer.new()
 	_search_timer.one_shot = true
@@ -634,8 +649,16 @@ func rename_dialog() -> AcceptDialog:
 	return _rename
 
 
-func export_dialog() -> AcceptDialog:
-	return _export
+func io_dialog() -> ImportExportDialog:
+	return _io
+
+
+func format_picker() -> FormatPicker:
+	return _format_picker
+
+
+func art_picker() -> PrintingPicker:
+	return _art
 
 
 ## Voci del menu (senza separatori e intestazioni).
@@ -1029,8 +1052,9 @@ func _make_tile(r: Dictionary) -> DeckTile:
 		sub.append(r["path"])
 	if not (r["hits"] as Array).is_empty():
 		sub.append(tr("has %s") % ", ".join(r["hits"]))
-	t.setup(d, {"format_label": Formats.deck_label(d.format, d.format_id), "sub": " · ".join(sub),
-		"date": short_date(d.updated_at)})
+	t.setup(d, {"format_label": _format_label(d), "sub": " · ".join(sub),
+		"date": short_date(d.updated_at), "not_legal": not_legal(d.id)})
+	t.issues_requested.connect(open_issues)
 	t.set_cover(_cover_tex(d.cover))
 	t.open_requested.connect(_open)
 	t.menu_requested.connect(open_deck_menu)
@@ -1166,6 +1190,7 @@ func _empty_row(folder_id: String) -> Control:
 
 func _on_list_changed() -> void:
 	_render()
+	refresh_legality()
 
 
 func _on_query(text: String) -> void:
@@ -1196,11 +1221,41 @@ func _open(id: String) -> void:
 		shell.open_deck(id)
 
 
+## "Show the issues" / "!": l'editor con l'elenco dei problemi aperto (`?issues=1` del sito).
+func open_issues(id: String) -> void:
+	if shell != null and shell.has_method("open_deck"):
+		shell.open_deck(id, {"issues": true})
+
+
 func _on_import() -> void:
-	if import_requested.get_connections().is_empty():
-		_toast(tr("Import is coming in a later update."))
-	else:
-		import_requested.emit()
+	_io.open_import()
+
+
+## Import dall'elenco: un deck nuovo con la lista letta, poi l'editor (`xe` del sito: nome della
+## lista o "Untitled", commander se ha comandanti). Il `POST` parte una volta; un errore resta nel
+## dialogo.
+func _on_import_ready(p: Dictionary) -> void:
+	if decks == null:
+		_io.fail(tr("Not connected to Endstep yet."))
+		return
+	var d := Deck.new()
+	var n := str(p.get("name", "")).strip_edges()
+	d.name = (n if n != "" else "Untitled").left(NAME_MAX)
+	d.format = "commander" if not (p["commanders"] as Array).is_empty() else "constructed"
+	d.main.assign(p["main"])
+	d.sideboard.assign(p["sideboard"])
+	d.commanders.assign(p["commanders"])
+	d.companion = str(p.get("companion", ""))
+	d.card_count = d.count("main") + d.commanders.size()
+	var id: String = await decks.create(d)
+	if not is_instance_valid(self):
+		return
+	if id == "":
+		var err := str(decks.get("last_error")) if decks.get("last_error") != null else ""
+		_io.fail(err if err != "" else tr("The deck did not bind. Try again."))
+		return
+	_io.finish()
+	_open(id)
 
 
 func _notification(what: int) -> void:
@@ -1364,6 +1419,13 @@ func open_deck_menu(id: String, at: Vector2) -> void:
 		return
 	_menu_start()
 	_menu_head(d.name)
+	var bad := not_legal(id)
+	if bad > 0:
+		_menu_item(tr("Show the issues"), open_issues.bind(id))
+		_menu.add_item(tr("Not legal in %s · %s") % [tr(_format_label(d)),
+			tr("1 issue") if bad == 1 else tr("%d issues") % bad])
+		_menu.set_item_disabled(_menu.item_count - 1, true)
+		_menu.add_separator()
 	_menu_item(tr("Open"), _open.bind(id))
 	_menu_item(tr("Rename"), _ask_rename.bind("deck", id))
 	_menu_item(tr("Set format…"), func() -> void: _open_format_menu(id, at))
@@ -1413,20 +1475,47 @@ func _open_move_menu(id: String, at: Vector2) -> void:
 	_menu_show(at)
 
 
-func _open_format_menu(id: String, at: Vector2) -> void:
+## "Set format…": il selettore con i formati del sito e del server e i tre recenti (`Ue`).
+func _open_format_menu(id: String, _at: Vector2) -> void:
 	var d := _find(id)
 	if d == null:
 		return
-	_menu_start()
-	_menu_head(tr("Format of %s") % d.name)
-	_menu_item(tr("No format"), set_deck_format.bind(id, d.format, ""), 1 if d.format_id == "" else 0)
-	for f in Formats.DECK_FORMATS:
-		var on: bool = d.format == f["bucket"] and d.format_id == f["format_id"]
-		_menu_item(tr(f["label"]), set_deck_format.bind(id, f["bucket"], f["format_id"]), 1 if on else 0)
-	_menu_show(at)
+	var server: Array = []
+	if decks != null and decks.has_method("format_catalog"):
+		server = await decks.format_catalog()
+	if not is_instance_valid(self) or not is_inside_tree():
+		return
+	d = _find(id)
+	if d == null:
+		return
+	_format_target = id
+	_format_picker.open_picker(FormatChoices.choices(server), _format_label(d),
+			FormatChoices.recent(_items(), server), tr("Format of %s") % d.name)
 
 
-func _open_cover_menu(id: String, at: Vector2) -> void:
+func _on_format_picked(label: String) -> void:
+	var d := _find(_format_target)
+	if d == null:
+		return
+	if label == "":
+		set_deck_format(d.id, d.format, "")
+		return
+	var c := FormatChoices.find(FormatChoices.choices(_server_formats()), label)
+	if not c.is_empty():
+		set_deck_format(d.id, c["bucket"], c["format_id"])
+
+
+func _server_formats() -> Array:
+	return decks.formats_known() if decks != null and decks.has_method("formats_known") else []
+
+
+## Nome del formato di un deck, con i nomi del catalogo del server ("" senza formato).
+func _format_label(d: Deck) -> String:
+	return FormatChoices.deck_label(d.format, d.format_id, _server_formats())
+
+
+## "Change cover": la griglia d'arte con "Automatic" e le carte del deck.
+func _open_cover_menu(id: String, _at: Vector2) -> void:
 	var d := _find(id)
 	if d == null or decks == null:
 		return
@@ -1436,29 +1525,13 @@ func _open_cover_menu(id: String, at: Vector2) -> void:
 	if full == null:
 		_error(tr("The cards of %s could not be read.") % d.name)
 		return
-	var cards: Array[DeckCard] = []
-	var seen := {}
+	var cards: Array = []
 	for n in full.commanders:
-		var c := DeckCard.new()
-		c.name = n
-		cards.append(c)
-	cards.append_array(full.main)
-	cards.append_array(full.sideboard)
-	_menu_start()
-	_menu_head(tr("Cover for %s") % d.name)
-	_menu_item(tr("Automatic"), set_deck_cover.bind(id, null), 0 if full.cover_chosen else 1)
-	_menu.set_item_tooltip(_menu.item_count - 1, tr("Its first card that is not a land"))
-	for c in cards:
-		if seen.has(c.name):
-			continue
-		seen[c.name] = true
-		var cov := {"cardName": c.name, "setCode": c.set_code if c.set_code != "" else null,
-			"collectorNumber": c.collector_number if c.collector_number != "" else null}
-		_menu_item(c.name, set_deck_cover.bind(id, cov), 1 if full.cover_chosen and full.cover == c.name else 0)
-	if seen.is_empty():
-		_menu.add_item(tr("No cards yet. Add some, and any of them can be the cover."))
-		_menu.set_item_disabled(_menu.item_count - 1, true)
-	_menu_show(at)
+		cards.append({"name": n})
+	for c in full.main + full.sideboard:
+		cards.append({"name": c.name, "set_code": c.set_code, "collector_number": c.collector_number})
+	_cover_target = id
+	_art.open_cover(full.name, cards, full.cover if full.cover_chosen else "")
 
 
 func open_folder_menu(id: String, at: Vector2) -> void:
@@ -1612,7 +1685,7 @@ func set_deck_format(id: String, bucket: String, format_id: String) -> void:
 	if not ok:
 		_error(tr("The format of %s could not be set.") % name_)
 		return
-	var text := tr("%s is now %s.") % [name_, tr(Formats.deck_label(bucket, format_id))] if format_id != "" \
+	var text := tr("%s is now %s.") % [name_, tr(FormatChoices.deck_label(bucket, format_id, _server_formats()))] if format_id != "" \
 			else tr("%s has no format.") % name_
 	_toast(text, _undo(decks.set_format.bind(id, prev[0], prev[1]), tr("The format could not be put back.")))
 
@@ -1660,23 +1733,11 @@ func export_deck(id: String) -> void:
 	if full == null:
 		_error(tr("%s could not be read.") % d.name)
 		return
-	_export_deck = full
-	_export.title = tr("Export %s") % full.name
-	_fill_export()
-	_export.popup_centered()
-
-
-func _fill_export() -> void:
-	if _export_deck == null:
-		return
-	var kind: String = _export_kind.get_item_metadata(maxi(0, _export_kind.selected))
-	var text := DeckText.export(_export_deck, kind)
-	_export_text.text = text
-	_export_text.placeholder_text = tr("This deck has no cards yet.")
+	_io.open_export(full)
 
 
 func export_text() -> String:
-	return _export_text.text
+	return _io.export_text()
 
 
 ## Nuovo deck "Untitled" (come `/decks/new` del sito), nella cartella `folder_id` se c'è; poi
@@ -1793,3 +1854,69 @@ func run_deck_action(id: String, action: String) -> void:
 			export_deck(id)
 		"delete":
 			delete_deck(id)
+
+
+# --- legalità dell'elenco -----------------------------------------------------------------------
+
+## Attesa prima della prossima lettura (`bt` di `DecksPage`): solo con `pending > 0`, 2 s·2^(n-1)
+## dopo la lettura n, al massimo 60 s; 0 = nessuna.
+static func legality_delay(pending: int, reads: int) -> float:
+	if pending <= 0:
+		return 0.0
+	return minf(2.0 * pow(2.0, maxi(0, mini(reads, 16) - 1)), 60.0)
+
+
+## Chiave della legalità come il sito: id, ultima modifica e formato di ogni deck.
+func legality_key() -> String:
+	var parts := PackedStringArray()
+	for d in _items():
+		parts.append("%s@%s@%s" % [d.id, d.updated_at, _format_label(d)])
+	return ",".join(parts)
+
+
+## Problemi del deck `id` nel suo formato (0 se legale, senza formato o non ancora controllato).
+func not_legal(id: String) -> int:
+	var d := _find(id)
+	if d == null or _format_label(d) == "":
+		return 0
+	var v: Variant = (_legal_data.get("verdicts", {}) as Dictionary).get(id)
+	if not v is Dictionary or v.get("legal") != false:
+		return 0
+	return int(v.get("issues", 0))
+
+
+## Legge la legalità se i deck sono cambiati (`force`: la rilettura del `refetchInterval`). Una
+## lettura alla volta; solo se almeno un deck ha un formato, come il sito.
+func refresh_legality(force: bool = false) -> void:
+	if decks == null or not decks.has_method("library_legality") or _list_loading:
+		return
+	if not _items().any(func(d: Deck) -> bool: return _format_label(d) != ""):
+		_legal_timer.stop()
+		return
+	var key := legality_key()
+	if key == _legal_key and not force:
+		return
+	if _legal_busy:
+		_legal_again = true
+		return
+	if key != _legal_key:
+		_legal_updates = 0
+		_legal_timer.stop()
+	_legal_busy = true
+	var data: Variant = await decks.library_legality(key, force)
+	if not is_instance_valid(self):
+		return
+	_legal_busy = false
+	if data is Dictionary:
+		_legal_key = key
+		_legal_updates += 1
+		var changed: bool = JSON.stringify(data.get("verdicts", {})) != JSON.stringify(_legal_data.get("verdicts", {}))
+		_legal_data = data
+		if changed:
+			_render()
+		var wait := legality_delay(int(data.get("pending", 0)), _legal_updates)
+		if wait > 0.0 and is_inside_tree():
+			_legal_timer.start(wait)
+	if _legal_again:
+		_legal_again = false
+		refresh_legality()

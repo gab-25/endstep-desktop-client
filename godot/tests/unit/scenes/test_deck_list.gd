@@ -93,6 +93,19 @@ class FakeDecks extends Node:
 				d.name = n
 		list_changed.emit()
 		return true
+	var server_formats: Array = []
+	var legality: Array = [] # risposte di library_legality, una per lettura
+	var legality_calls: Array = []
+	func format_catalog() -> Array:
+		calls.append(["catalog"])
+		await get_tree().process_frame
+		return server_formats
+	func formats_known() -> Array:
+		return server_formats
+	func library_legality(key: String, force: bool = false) -> Variant:
+		legality_calls.append([key, force])
+		await get_tree().process_frame
+		return legality.pop_front() if not legality.is_empty() else null
 	func create(deck: Deck) -> String:
 		calls.append(["create", deck.name, deck.format, deck.folder_id])
 		await get_tree().process_frame
@@ -110,8 +123,10 @@ class FakeShell extends Node:
 		add_child(t)
 		toasts.append(t)
 		return t
-	func open_deck(id: String) -> void:
+	var backs: Array = []
+	func open_deck(id: String, back: Dictionary = {}) -> void:
 		opened.append(id)
+		backs.append(back)
 	func live() -> Array:
 		return toasts.filter(func(t: Variant) -> bool: return is_instance_valid(t) and not t.is_dismissed())
 
@@ -392,11 +407,22 @@ func test_empty_state_text() -> void:
 
 func test_set_format_rename_and_drop_on_folder() -> void:
 	var s := _screen()
+	decks.server_formats = [{"id": "Premodern", "displayName": "Premodern"}, {"id": "momir-basic", "displayName": "Momir Basic"}]
 	s.run_deck_action("d4", "format")
-	var labels := s.menu_labels()
-	assert_eq(labels[0], tr("No format"))
-	assert_false(tr("Momir Basic") in labels, "Momir non è un formato di deck")
-	assert_true(s.choose_menu(tr("Pauper")))
+	await wait_process_frames(3)
+	var fp := s.format_picker()
+	assert_true(fp.visible)
+	assert_eq(fp.heading(), tr("Format of %s") % "Brew")
+	var labels := fp.shown_labels()
+	assert_eq(labels[0], "", "No format")
+	assert_false("Momir Basic" in labels, "Momir non è un formato di deck")
+	assert_true("Premodern" in labels, "un formato del catalogo del server")
+	assert_eq(fp.recent_labels(), ["Pauper", "Commander", "Modern"], "i formati degli ultimi deck modificati")
+	fp.filter_field().text = "comm"
+	fp.filter_field().text_changed.emit("comm")
+	assert_true("Commander" in fp.shown_labels() and "Duel Commander" in fp.shown_labels())
+	assert_false("Standard" in fp.shown_labels(), "il filtro cerca nel nome e nella descrizione")
+	fp.pick("Pauper")
 	await wait_process_frames(2)
 	assert_eq(decks.calls[-1], ["format", "d4", "constructed", "Pauper"])
 	var t: ShellToast = shell.live()[-1]
@@ -469,3 +495,46 @@ func test_show_more_and_fewer() -> void:
 	assert_eq(s.shown_deck_ids().size(), 8, "elenco piatto: 8")
 	s.show_more("")
 	assert_eq(s.shown_deck_ids().size(), 15)
+
+
+## Legalità dell'elenco (Task 18): "!" sul formato, "Show the issues" in cima al menu, letture di
+## nuovo solo con `pending > 0` a 2 s, 4 s… fino a 60 s.
+func test_legality_badge_and_show_issues() -> void:
+	assert_eq(DeckListScreen.legality_delay(0, 1), 0.0)
+	assert_eq(DeckListScreen.legality_delay(3, 1), 2.0)
+	assert_eq(DeckListScreen.legality_delay(3, 2), 4.0)
+	assert_eq(DeckListScreen.legality_delay(3, 9), 60.0)
+	decks.age = 0.0
+	decks.legality = [{"pending": 2, "verdicts": {"d1": {"legal": false, "issues": 2}}},
+		{"pending": 0, "verdicts": {"d1": {"legal": false, "issues": 2}, "d5": {"legal": true, "issues": 0}}}]
+	var s := _screen()
+	await wait_process_frames(3)
+	assert_eq(decks.legality_calls.size(), 1)
+	assert_eq(decks.legality_calls[0][1], false)
+	assert_eq(decks.legality_calls[0][0], s.legality_key())
+	assert_eq(s.not_legal("d1"), 2)
+	assert_eq(s.not_legal("d4"), 0, "senza formato nessun badge")
+	var t := s.tile("d1")
+	assert_true(t.flag_button().visible)
+	assert_false(s.tile("d2").flag_button().visible)
+	var labels := s.deck_menu_labels("d1")
+	assert_eq(labels[0], tr("Show the issues"))
+	assert_eq(labels[1], tr("Not legal in %s · %s") % ["Pauper", tr("%d issues") % 2])
+	assert_true(s.choose_menu(tr("Show the issues")))
+	assert_eq(shell.opened, ["d1"])
+	assert_eq(shell.backs, [{"issues": true}])
+	t.flag_button().pressed.emit()
+	assert_eq(shell.backs[-1], {"issues": true})
+	assert_false(tr("Show the issues") in s.deck_menu_labels("d2"))
+	# pending > 0: la seconda lettura dopo 2 s, poi basta.
+	await wait_seconds(2.3)
+	assert_eq(decks.legality_calls.size(), 2)
+	assert_eq(decks.legality_calls[1][1], true, "il refetch con pending")
+	await wait_seconds(0.5)
+	assert_eq(decks.legality_calls.size(), 2, "pending 0: niente altre letture")
+	# Un deck cambiato cambia la chiave: una lettura nuova.
+	decks.decks[0].format_id = "Modern"
+	decks.list_changed.emit()
+	await wait_process_frames(3)
+	assert_eq(decks.legality_calls.size(), 3)
+	assert_eq(decks.legality_calls[2][1], false)
