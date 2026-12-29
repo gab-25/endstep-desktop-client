@@ -320,3 +320,80 @@ func test_send_when_ready_writes() -> void:
 		await get_tree().create_timer(0.05).timeout
 		t += 0.05
 	assert_eq(cell.count_of("CHAT"), 1)
+
+
+# --- spostamento sulla cell di un tavolo (`fe` di client-*.js) ---
+
+func _cell_socket(c: String, ticket := "tkMOVE7788") -> Dictionary:
+	return {"cell": c, "host": "%s.%s" % [c, gateway.host()], "ticket": ticket}
+
+
+func _log_text() -> String:
+	return FileAccess.get_file_as_string("%s/endstep-%s.log" % [Log.DIR, Time.get_date_string_from_system()])
+
+
+func test_move_to_cell_reopens_on_table_cell() -> void:
+	var other := FakeWsServer.new()
+	add_child_autofree(other)
+	other.start()
+	other.replies["HELLO"] = [
+		JSON.stringify({"type": "REAUTH_OK", "payload": {"cellCredential": {"cell": "c2",
+			"origin": other.origin(), "bearer": "ecb1.c2.token"}}}),
+		JSON.stringify({"type": "HELLO_SNAPSHOT", "payload": {}}),
+	]
+	sock.connect_gateway(CookieJar.new())
+	assert_true(await _wait_state("ready"))
+	assert_eq(sock.current_cell(), "c1", "da MOVE.cell")
+	watch_signals(sock)
+	var cs := _cell_socket("c2")
+	sock.test_cell_hosts[cs["host"]] = other.host()
+	var old := Log.debug_enabled
+	Log.debug_enabled = true
+	assert_true(sock.move_to_cell(cs))
+	assert_eq(sock.state, "cell")
+	assert_eq(sock.cell_origin, "", "credenziali della cell vecchia azzerate")
+	assert_eq(sock.cell_bearer, "")
+	assert_signal_emitted_with_parameters(sock, "ready_changed", [false])
+	assert_true(await _wait_state("ready"))
+	Log.debug_enabled = old
+	assert_eq(other.count_of("HELLO"), 1)
+	assert_eq(sock.current_cell(), "c2")
+	assert_eq(sock.cell_bearer, "ecb1.c2.token")
+	assert_true(sock.last_url.contains("ticket=…"))
+	assert_false(sock.last_url.contains("tkMOVE7788"))
+	assert_false(_log_text().contains("tkMOVE7788"), "il ticket non va nei log")
+	# Di nuovo la stessa cell: nulla.
+	assert_false(sock.move_to_cell(_cell_socket("c2", "tkOther")))
+	assert_eq(other.count_of("HELLO"), 1)
+
+
+func test_move_to_same_cell_does_nothing() -> void:
+	sock.connect_gateway(CookieJar.new())
+	assert_true(await _wait_state("ready"))
+	watch_signals(sock)
+	assert_false(sock.move_to_cell(_cell_socket("c1")))
+	assert_eq(sock.state, "ready")
+	assert_signal_not_emitted(sock, "ready_changed")
+	assert_eq(sock.cell_bearer, "ecb1.test.token")
+
+
+func test_move_to_cell_rejects_invalid() -> void:
+	assert_false(sock.move_to_cell(_cell_socket("c2")), "socket non aperto")
+	sock.connect_gateway(CookieJar.new())
+	assert_true(await _wait_state("ready"))
+	var base := gateway.host()
+	for cs in [
+		{"cell": "c2", "host": "c2.evil.example", "ticket": "t"},
+		{"cell": "c2", "host": "c3." + base, "ticket": "t"},
+		{"cell": "c2", "host": "c2", "ticket": "t"},
+		{"cell": "x2", "host": "x2." + base, "ticket": "t"},
+		{"cell": "c2", "host": "c2." + base, "ticket": ""},
+		{"cell": "c2", "host": "c2." + base, "ticket": "x".repeat(2049)},
+		{"cell": "c2", "host": "c2." + base},
+		{"cell": 2, "host": "c2." + base, "ticket": "t"},
+	]:
+		assert_false(sock.move_to_cell(cs), str(cs).left(80))
+	assert_eq(sock.state, "ready")
+	assert_true(EndstepSocket.valid_cell_host("c2", "c2.endstep.cc", "endstep.cc"))
+	assert_false(EndstepSocket.valid_cell_host("c2", "c2.endstep.cc.evil", "endstep.cc"))
+	assert_false(EndstepSocket.valid_cell_host("c2", ".endstep.cc", "endstep.cc"))

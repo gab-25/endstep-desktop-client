@@ -129,8 +129,8 @@ func test_create_private_table_body() -> void:
 	assert_eq(svc.table.invite_code, "INVITE01")
 	assert_eq(svc.last_error, "")
 	assert_eq(changed_count, 1)
-	assert_eq(session.cell_api.cell_for("lobby:" + LOBBY), "c1", "cell da cellSocket")
-	# Le chiamate seguenti vanno alla cell del tavolo (token per c1).
+	assert_eq(session.cell_api.cell_for("lobby:" + LOBBY), "",
+		"cellSocket sulla cell del socket (c1): nessuna rotta, nessuno spostamento")
 	assert_eq(svc.invite_link(), "https://endstep.cc/join/INVITE01")
 
 
@@ -186,7 +186,7 @@ func test_join_by_code() -> void:
 	assert_eq(_calls(), ["POST /api/lobbies/by-code/ABCD1234/join"])
 	assert_eq(svc.table.id, LOBBY)
 	assert_eq(svc.table.seats.size(), 2)
-	assert_eq(session.cell_api.cell_for("lobby:" + LOBBY), "c1", "cella del tavolo legata")
+	assert_eq(session.cell_api.cell_for("lobby:" + LOBBY), "", "stessa cell del socket")
 	# Già seduti: 200 con alreadySeated, stesso esito.
 	var again := TableService.new()
 	again.session = session
@@ -220,7 +220,7 @@ func test_join_public_table() -> void:
 	assert_true(await svc.join(LOBBY))
 	assert_eq(_calls(), ["POST " + BASE + "/join"])
 	assert_eq(svc.table.id, LOBBY)
-	assert_eq(session.cell_api.cell_for("lobby:" + LOBBY), "c1")
+	assert_eq(session.cell_api.cell_for("lobby:" + LOBBY), "")
 	var other := TableService.new()
 	other.session = session
 	add_child_autofree(other)
@@ -601,3 +601,94 @@ func test_invite_code_not_logged() -> void:
 	assert_false(text.contains("QZXW7788"), "codice della join")
 	assert_false(text.contains("QZXW9911"), "codice del tavolo")
 	assert_false(text.contains(CELL_BEARER), "bearer della cell")
+
+
+# --- cell del tavolo, doppio clic, uscita durante la richiesta (fix round 1) ---
+
+## Il tavolo sta su c2: la rotta si lega, il socket principale si sposta lì e, tornato pronto,
+## rilegge il tavolo e riceve i suoi LOBBY_UPDATE.
+func test_join_moves_socket_to_table_cell() -> void:
+	sock.connect_gateway(CookieJar.new())
+	assert_true(await _wait_until(func(): return sock.state == "ready"))
+	assert_eq(sock.current_cell(), "c1")
+	var c2 := FakeWsServer.new()
+	add_child_autofree(c2)
+	c2.start()
+	c2.replies["HELLO"] = [
+		JSON.stringify({"type": "REAUTH_OK", "payload": {"cellCredential": {"cell": "c2",
+			"origin": http.url(), "bearer": "cellbearerC2"}}}),
+		JSON.stringify({"type": "HELLO_SNAPSHOT", "payload": {}}),
+	]
+	var host := "c2." + gateway.host()
+	sock.test_cell_hosts[host] = c2.host()
+	var joined := _fixd("lobby_join_code")
+	joined["cellSocket"] = {"cell": "c2", "host": host, "ticket": "tkJOIN5566"}
+	http.set_route("/api/lobbies/by-code/ABCD1234/join", 200, JSON.stringify(joined), JSON_H)
+	http.set_route("/api/cells/token", 200, _token("c2"), JSON_H)
+	http.set_route(BASE, 200, _fix("lobby_detail"), JSON_H)
+	session.user = {"id": GUEST, "username": "player_b"}
+	assert_true(await svc.join_by_code("ABCD1234"))
+	assert_eq(session.cell_api.cell_for("lobby:" + LOBBY), "c2")
+	assert_true(await _wait_until(func(): return sock.state == "ready" and sock.current_cell() == "c2"))
+	assert_eq(c2.count_of("HELLO"), 1)
+	# Il ritorno a ready rilegge il tavolo, sulla cell c2.
+	assert_true(await _wait_until(func(): return _calls().has("GET " + BASE)))
+	var get_i := _calls().find("GET " + BASE)
+	assert_eq(_auth(get_i), "Bearer tokc2")
+	assert_true(await _wait_until(func(): return not svc._refreshing), "rilettura finita")
+	# Eventi del tavolo dalla nuova cell.
+	var env := _fixd("lobby_update_ws")
+	env["payload"]["name"] = "From c2"
+	c2.send_all(JSON.stringify(env))
+	assert_true(await _wait_until(func(): return svc.table.name == "From c2"))
+	assert_false(_log_text().contains("tkJOIN5566"), "ticket mai nei log")
+
+
+func test_double_click_launch_and_leave_send_once() -> void:
+	await _open_table(HOST)
+	http.set_route(BASE + "/launch", 201, _fix("lobby_launch"), JSON_H)
+	http.held[BASE + "/launch"] = true
+	var res := {}
+	var first := func() -> void:
+		res["a"] = await svc.launch()
+	first.call()
+	assert_true(await _wait_until(func(): return _calls().size() == 1))
+	assert_eq(await svc.launch(), "", "secondo clic: niente")
+	await svc.leave()
+	http.release(BASE + "/launch")
+	assert_true(await _wait_until(func(): return res.has("a")))
+	assert_eq(res["a"], "00000000-0000-4000-8000-000000000005")
+	assert_eq(_calls(), ["POST " + BASE + "/launch"])
+	# leave: un solo DELETE.
+	await _open_table_fresh()
+	http.set_route(BASE + "/seats/me", 200, _fix("lobby_create"), JSON_H)
+	http.held[BASE + "/seats/me"] = true
+	var go := func() -> void:
+		await svc.leave()
+		res["left"] = true
+	go.call()
+	assert_true(await _wait_until(func(): return _calls().size() == 1))
+	await svc.leave()
+	http.release(BASE + "/seats/me")
+	assert_true(await _wait_until(func(): return res.has("left")))
+	assert_eq(_calls(), ["DELETE " + BASE + "/seats/me"])
+	assert_eq(closed_events, [""])
+
+
+func test_sign_out_during_create_does_not_open_table() -> void:
+	http.set_route("/api/lobbies", 201, _fix("lobby_create"), JSON_H)
+	http.held["/api/lobbies"] = true
+	var res := {}
+	var go := func() -> void:
+		res["ok"] = await svc.create("constructed", "t", true)
+	go.call()
+	assert_true(await _wait_until(func(): return _calls().size() == 1))
+	session.signed_out.emit()
+	http.release("/api/lobbies")
+	assert_true(await _wait_until(func(): return res.has("ok")))
+	assert_false(res["ok"])
+	assert_null(svc.table)
+	assert_eq(changed_count, 0)
+	assert_true(svc.is_closed)
+	assert_false(await svc.join_by_code("ABCD1234"), "istanza chiusa: nessuna richiesta")
+	assert_eq(_calls().size(), 1)

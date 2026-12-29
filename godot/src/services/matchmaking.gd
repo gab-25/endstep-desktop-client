@@ -278,7 +278,8 @@ func _announce(lobby_id: String, cell: String, format_id: String, deadline: int,
 	if lobby_id == "" or _opened.has(lobby_id):
 		return
 	_opened[lobby_id] = true
-	if cell != "" and session != null and session.cell_api != null:
+	# Rotta legata solo se la cell non è già quella del socket (lì basta il bearer del socket).
+	if cell != "" and session != null and session.cell_api != null and cell != _socket_cell():
 		session.cell_api.bind("lobby:" + lobby_id, cell)
 	if format_id == "" and _formats.size() == 1:
 		format_id = str(_formats[0])
@@ -301,12 +302,25 @@ func _on_message(type: String, payload: Dictionary) -> void:
 	if m == null:
 		return
 	var cell := ""
-	if payload.get("cellSocket") is Dictionary:
-		cell = str(payload["cellSocket"].get("cell", ""))
+	var cs: Dictionary = payload["cellSocket"] if payload.get("cellSocket") is Dictionary else {}
+	if not cs.is_empty():
+		cell = str(cs.get("cell", ""))
+	# Come il sito (`ox` di main → `fe` di client-*.js): con `{cell, host, ticket}` validi e una cell
+	# diversa, il socket principale si sposta sulla cell del tavolo. La rotta si lega prima.
+	var moving := cell != "" and cell != _socket_cell() and cs.get("host") is String \
+		and cs.get("ticket") is String
 	# `formatId`, `readyDeadlineAt` e `ranked` nella notifica: non nel bundle, letti se ci sono.
 	var deadline := int(payload["readyDeadlineAt"]) if _is_num(payload.get("readyDeadlineAt")) else 0
 	_announce(m.get_string(1), cell, str(payload.get("formatId", "")), deadline,
 		payload.get("ranked") == true, "notification")
+	if moving and _socket != null and is_instance_valid(_socket):
+		_socket.move_to_cell(cs)
+
+
+func _socket_cell() -> String:
+	if session != null and session.socket != null and session.socket.has_method("current_cell"):
+		return session.socket.current_cell()
+	return ""
 
 
 func _on_list_updated(list: String) -> void:

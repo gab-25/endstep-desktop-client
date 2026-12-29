@@ -471,3 +471,31 @@ func test_notification_after_idle_has_no_stale_format() -> void:
 	sock.message.emit("NOTIFICATION", _queue_matched())
 	assert_eq(found_events.size(), 1)
 	assert_eq(found_events[0]["format_id"], "", "nessun formato ereditato dalla coda lasciata")
+
+
+## `queue_matched` con `cellSocket` valido verso un'altra cell: il socket principale si sposta
+## (`ee` di main → `fe` di client-*.js); con la cell del socket nessuna rotta.
+func test_queue_matched_moves_socket_to_table_cell() -> void:
+	gateway.replies["HELLO"] = [JSON.stringify({"type": "HELLO_SNAPSHOT", "payload": {}})]
+	sock.connect_gateway(CookieJar.new())
+	assert_true(await _wait_until(func(): return sock.state == "ready"))
+	await _start_searching()
+	var c2 := FakeWsServer.new()
+	add_child_autofree(c2)
+	c2.start()
+	c2.replies["HELLO"] = [JSON.stringify({"type": "HELLO_SNAPSHOT", "payload": {}})]
+	var host := "c2." + gateway.host()
+	sock.test_cell_hosts[host] = c2.host()
+	sock.message.emit("NOTIFICATION", {"kind": "queue_matched", "link": "/lobby/" + LOBBY_ID,
+		"cellSocket": {"cell": "c2", "host": host, "ticket": "tkQ"}})
+	assert_eq(svc.status, "found")
+	assert_eq(session.cell_api.cell_for("lobby:" + LOBBY_ID), "c2")
+	assert_true(await _wait_until(func(): return sock.state == "ready" and sock.current_cell() == "c2"))
+	assert_eq(c2.count_of("HELLO"), 1)
+
+
+func test_queue_matched_same_cell_no_route() -> void:
+	await _start_searching()
+	sock.message.emit("NOTIFICATION", _queue_matched("c1"))
+	assert_eq(svc.status, "found")
+	assert_eq(session.cell_api.cell_for("lobby:" + LOBBY_ID), "", "cell del socket: nessuna rotta")

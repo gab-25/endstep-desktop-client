@@ -69,6 +69,8 @@ var _socket: EndstepSocket = null
 var _lost := false
 var _started_match := ""
 var _refreshing := false
+## `launch` o `leave` in volo: un secondo clic non manda nulla.
+var _busy := false
 var _typing := {} # user_id -> {username, at}
 var _poll: Timer
 
@@ -286,12 +288,14 @@ func remove_player(user_id: String) -> bool:
 ## seats/me`). Riuscito, o 404 (tavolo già chiuso): `closed` con reason vuota, o con l'avviso del
 ## matchmaking per i tavoli abbinati dalla coda. Errore: si resta con `last_error`.
 func leave() -> void:
-	if table == null or is_closed:
+	if table == null or is_closed or _busy:
 		return
 	var host := table.is_host(_me())
 	last_error = ""
 	var path := _base() if host else _base() + "/seats/me"
+	_busy = true
 	var r := await _cells().request(HTTPClient.METHOD_DELETE, path)
+	_busy = false
 	if is_closed:
 		return
 	if r.ok or r.status == 404:
@@ -309,14 +313,16 @@ func leave() -> void:
 ## - 400 e altri errori: "" con `last_error` (`ApiErrors.describe`, con le `issues`),
 ##   `last_issues` e `issues_title`; il tavolo resta aperto. 404: tavolo sparito (`closed`).
 func launch() -> String:
-	if table == null or is_closed:
+	if table == null or is_closed or _busy:
 		return ""
 	last_error = ""
 	last_issues = []
 	issues_title = ""
 	resumed = false
 	waiting_for = []
+	_busy = true
 	var r := await _cells().request(HTTPClient.METHOD_POST, _base() + "/launch")
+	_busy = false
 	if is_closed:
 		return ""
 	var d: Dictionary = r.data if r.data is Dictionary else {}
@@ -463,9 +469,16 @@ func _on_poll() -> void:
 		refresh()
 
 
+## Uscita dall'account: il tavolo si chiude; con create/open/join in volo (tavolo ancora null)
+## l'istanza si chiude in silenzio, così la risposta non apre un tavolo nella sessione chiusa.
 func _on_signed_out() -> void:
-	if table != null and not is_closed:
+	if is_closed:
+		return
+	if table != null:
 		_finish("")
+		return
+	is_closed = true
+	_bind_socket(null)
 
 
 func _session() -> Node:
@@ -509,8 +522,14 @@ static func _is_table(r: ApiResult) -> bool:
 ## Primo tavolo (create, open, join): cell legata, chat, polling.
 func _enter(d: Dictionary) -> void:
 	var t := TableInfo.from_dict(d)
-	if t.cell != "":
+	# `cellSocket` (solo create e join): rotta legata se la cell non è quella del socket, e il
+	# socket principale si sposta lì (`fe` di client-*.js); il suo ritorno a ready rilegge il
+	# tavolo. La cell uguale a quella del socket non cambia nulla.
+	var sock_cell := _socket.current_cell() if _socket != null else ""
+	if t.cell != "" and t.cell != sock_cell:
 		_cells().bind("lobby:" + t.id, t.cell)
+		if _socket != null and d.get("cellSocket") is Dictionary:
+			_socket.move_to_cell(d["cellSocket"])
 	table = t
 	_load_chat(d)
 	if _poll != null and _poll.is_inside_tree():

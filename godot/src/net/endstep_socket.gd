@@ -24,12 +24,17 @@ var handshake_timeout: float = 15.0
 var long_backoff: float = 60.0
 
 const MAX_MOVES := 5
+const MAX_TICKET := 2048
 static var _INSTANCE_RE: RegEx = RegEx.create_from_string("^[A-Za-z0-9_.-]{1,64}$")
+static var _CELL_RE: RegEx = RegEx.create_from_string("^c[0-9]{1,3}$")
 
 var cell_origin: String = ""
 var cell_bearer: String = ""
 var state: String = "idle" # idle, gateway, cell, ready, reconnecting, closed
 var last_url: String = "" # ultimo URL aperto, già oscurato con Redact.url
+## Solo test: host reale (`127.0.0.1:<porta>`) da usare al posto di un host di cell
+## (`c2.127.0.0.1:<porta>`, che non si risolve). Vuoto in produzione.
+var test_cell_hosts: Dictionary = {}
 
 var _jar: CookieJar
 var _peer: RawWebSocket # non WebSocketPeer: vedi RawWebSocket (MOVE seguito da 4307)
@@ -42,6 +47,9 @@ var _was_ready := false
 var _hs_elapsed := 0.0
 var _gw := "" # istanza corrente (`gw`): dalla configurazione, poi da MOVE.to o da 4307
 var _moves := 0 # chiusure 4307 consecutive senza arrivare a ready
+## Cell corrente o in apertura (`y ?? b ?? "c1"` del sito): "c1" sul gateway, poi da MOVE.cell
+## o dal prefisso dell'host della cell.
+var _cell := "c1"
 
 
 func _ready() -> void:
@@ -66,6 +74,45 @@ func close() -> void:
 	state = "closed"
 	_drop_peer()
 	_set_ready(false)
+
+
+## Cell del socket ("c1" sul gateway).
+func current_cell() -> String:
+	return _cell
+
+
+## Sposta il socket principale sulla cell di un `cellSocket {cell, host, ticket}` (risposta di
+## create/join di un tavolo, `NOTIFICATION queue_matched`), come `fe` di client-*.js: cell
+## `^c[0-9]{1,3}$`, host `<cell>.<host base>`, ticket di 1–2048 caratteri, cell diversa da quella
+## attuale. Poi come un MOVE: credenziali della cell azzerate, `ready_changed(false)`, apertura
+## sulla cell con il ticket. true se lo spostamento parte. Il ticket non va nei log.
+func move_to_cell(cs: Dictionary) -> bool:
+	if state == "closed" or state == "idle":
+		return false
+	var cell: Variant = cs.get("cell")
+	var host: Variant = cs.get("host")
+	var ticket: Variant = cs.get("ticket")
+	if not (cell is String) or _CELL_RE.search(cell) == null or not (host is String) \
+			or not (ticket is String) or ticket == "" or ticket.length() > MAX_TICKET:
+		return false
+	if not valid_cell_host(cell, host, _base_host()) or cell == _cell:
+		return false
+	Log.info("ws: spostamento sulla cell del tavolo", {"cell": cell})
+	cell_origin = ""
+	cell_bearer = ""
+	_set_ready(false)
+	_open_cell(host, ticket)
+	return true
+
+
+## `S` del sito: host di al massimo 253 caratteri, `<cell>.<base>` con il prefisso uguale a `cell`.
+static func valid_cell_host(cell: String, host: String, base: String) -> bool:
+	if host.length() > 253 or base == "":
+		return false
+	var dot := host.find(".")
+	if dot <= 0:
+		return false
+	return host.substr(0, dot) == cell and host.substr(dot + 1) == base
 
 
 ## false (e nessun invio) se il socket non è pronto (`state == "ready"`, dopo HELLO_SNAPSHOT).
@@ -121,12 +168,16 @@ func _query(ticket: String) -> String:
 
 func _open_gateway() -> void:
 	state = "gateway"
+	_cell = "c1"
 	_open("%s://%s/ws?%s" % [_scheme(), _base_host(), _query("")])
 
 
 func _open_cell(host: String, ticket: String) -> void:
 	state = "cell"
-	_open("%s://%s/ws?%s" % [_scheme(), host, _query(ticket)])
+	var dot := host.find(".")
+	if dot > 0 and _CELL_RE.search(host.substr(0, dot)) != null:
+		_cell = host.substr(0, dot)
+	_open("%s://%s/ws?%s" % [_scheme(), str(test_cell_hosts.get(host, host)), _query(ticket)])
 
 
 func _open(url: String) -> void:
@@ -282,6 +333,9 @@ func _handle_text(text: String) -> void:
 				cell_bearer = ""
 				_set_ready(false)
 				_open_cell(host, ticket)
+				var mc: Variant = payload.get("cell")
+				if mc is String and _CELL_RE.search(mc) != null:
+					_cell = mc
 		"REAUTH_OK":
 			var cred = payload.get("cellCredential")
 			if cred is Dictionary:
