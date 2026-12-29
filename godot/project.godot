@@ -13,6 +13,7 @@ Session="*res://src/services/session.gd"
 Settings="*res://src/services/settings.gd"
 Sfx="*res://src/services/sfx.gd"
 CardCatalog="*res://src/services/card_catalog.gd"
+Decks="*res://src/services/decks.gd"
 
 [display]
 

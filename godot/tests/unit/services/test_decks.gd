@@ -1,0 +1,327 @@
+extends GutTest
+
+const DecksScript := preload("res://src/services/decks.gd")
+const JSON_H := ["Content-Type: application/json"]
+const FIX := "res://tests/fixtures/decks/"
+const DECK_ID := "00000000-0000-4000-8000-000000000002"
+const FOLDER_ID := "00000000-0000-4000-8000-000000000001"
+
+var server: FakeHttpServer
+var client: ApiClient
+var svc: Node
+var now := 100.0
+
+
+func before_each() -> void:
+	now = 100.0
+	server = FakeHttpServer.new()
+	add_child_autofree(server)
+	server.start()
+	client = ApiClient.new()
+	add_child_autofree(client)
+	client.base_url = server.url()
+	svc = DecksScript.new()
+	svc.api = client
+	svc.clock = func() -> float: return now
+	add_child_autofree(svc)
+	watch_signals(svc)
+
+
+func _fix(name: String) -> String:
+	return FileAccess.get_file_as_string(FIX + name + ".json")
+
+
+func _detail() -> Deck:
+	return Deck.from_dict(JsonUtil.parse(_fix("deck_detail")))
+
+
+func _reqs(method: String, path: String) -> Array:
+	return server.requests.filter(func(r): return r["method"] == method and r["path"] == path)
+
+
+func _body(r: Dictionary) -> Dictionary:
+	return JsonUtil.parse(r["body"])
+
+
+func test_load_list_parses_decks_and_folders() -> void:
+	server.set_route("/api/decks", 200, _fix("decks_get"), JSON_H)
+	server.set_route("/api/folders", 200, _fix("folders_get"), JSON_H)
+	var ok: bool = await svc.load_list()
+	assert_true(ok)
+	assert_eq(svc.decks.size(), 1)
+	assert_eq(svc.decks[0].id, DECK_ID)
+	assert_eq(svc.decks[0].name, "Recon deck")
+	assert_false(svc.decks[0].complete)
+	assert_eq(svc.folders.size(), 2)
+	assert_eq(svc.folders[0]["id"], FOLDER_ID)
+	assert_eq(svc.folders[0]["name"], "Recon folder 2")
+	assert_signal_emitted(svc, "list_changed")
+
+
+func test_load_list_failure_keeps_error() -> void:
+	server.set_route("/api/decks", 500, "{\"error\":\"boom\"}", JSON_H)
+	server.set_route("/api/folders", 200, _fix("folders_get"), JSON_H)
+	var ok: bool = await svc.load_list()
+	assert_false(ok)
+	assert_ne(svc.last_error, "")
+
+
+func test_fetch_returns_complete_deck() -> void:
+	server.set_route("/api/decks/" + DECK_ID, 200, _fix("deck_detail"), JSON_H)
+	var d: Deck = await svc.fetch(DECK_ID)
+	assert_not_null(d)
+	assert_true(d.complete)
+	assert_eq(d.main.size(), 8)
+
+
+func test_fetch_failure_returns_null() -> void:
+	server.set_route("/api/decks/" + DECK_ID, 404, "{\"error\":\"Deck not found\"}", JSON_H)
+	var d: Deck = await svc.fetch(DECK_ID)
+	assert_null(d)
+	assert_string_contains(svc.last_error, "Deck not found")
+
+
+func test_create_returns_id() -> void:
+	server.set_route("/api/decks", 201, _fix("deck_create"), JSON_H)
+	var d := Deck.new()
+	d.name = "Untitled"
+	d.format = "constructed"
+	d.folder_id = FOLDER_ID
+	var id: String = await svc.create(d)
+	assert_eq(id, DECK_ID)
+	assert_eq(d.id, DECK_ID)
+	var posts := _reqs("POST", "/api/decks")
+	assert_eq(posts.size(), 1)
+	var b := _body(posts[0])
+	assert_eq(b["name"], "Untitled")
+	assert_eq(b["folderId"], FOLDER_ID)
+	assert_eq(b["cards"], [])
+	assert_eq(svc.decks.size(), 1)
+	assert_signal_emitted(svc, "list_changed")
+
+
+func test_create_failure_returns_empty() -> void:
+	server.set_route("/api/decks", 400, "{\"error\":\"Bad deck\"}", JSON_H)
+	var id: String = await svc.create(Deck.new())
+	assert_eq(id, "")
+	assert_string_contains(svc.last_error, "Bad deck")
+
+
+func test_save_serializes_and_coalesces() -> void:
+	var path := "/api/decks/" + DECK_ID
+	server.set_route(path, 200, _fix("deck_put"), JSON_H)
+	server.held[path] = true
+	var d := _detail()
+	d.name = "v1"
+	svc.save(d)
+	await wait_until(func(): return server.requests.size() == 1, 3.0)
+	assert_true(svc.is_saving(DECK_ID))
+	for n in ["v2", "v3", "v4"]:
+		d.name = n
+		svc.save(d)
+	await wait_seconds(0.2)
+	assert_eq(_reqs("PUT", path).size(), 1, "un solo PUT in volo per deck")
+	server.release(path)
+	await wait_until(func(): return not svc.is_dirty(DECK_ID), 3.0)
+	var puts := _reqs("PUT", path)
+	assert_eq(puts.size(), 2)
+	assert_eq(_body(puts[0])["name"], "v1")
+	assert_eq(_body(puts[1])["name"], "v4")
+	assert_false(svc.is_saving(DECK_ID))
+	assert_signal_emit_count(svc, "deck_saved", 1)
+	assert_signal_not_emitted(svc, "save_failed")
+
+
+func test_save_sends_only_changed_fields_after_fetch() -> void:
+	var path := "/api/decks/" + DECK_ID
+	server.set_route_seq(path, [
+		{"status": 200, "body": _fix("deck_detail"), "headers": JSON_H},
+		{"status": 200, "body": _fix("deck_put"), "headers": JSON_H}])
+	var d: Deck = await svc.fetch(DECK_ID)
+	d.name = "Renamed"
+	svc.save(d)
+	await wait_until(func(): return not svc.is_dirty(DECK_ID), 3.0)
+	var puts := _reqs("PUT", path)
+	assert_eq(puts.size(), 1)
+	assert_eq(_body(puts[0]).keys(), ["name"])
+
+
+func test_save_snapshot_ignores_later_mutation() -> void:
+	var path := "/api/decks/" + DECK_ID
+	server.set_route(path, 200, _fix("deck_put"), JSON_H)
+	server.held[path] = true
+	var d := _detail()
+	d.name = "snap"
+	svc.save(d)
+	d.name = "mutated, not saved"
+	await wait_until(func(): return server.requests.size() == 1, 3.0)
+	server.release(path)
+	await wait_until(func(): return not svc.is_saving(DECK_ID), 3.0)
+	var puts := _reqs("PUT", path)
+	assert_eq(puts.size(), 1)
+	assert_eq(_body(puts[0])["name"], "snap")
+
+
+func test_save_refuses_incomplete_deck() -> void:
+	server.set_route("/api/decks", 200, _fix("decks_get"), JSON_H)
+	server.set_route("/api/folders", 200, _fix("folders_get"), JSON_H)
+	await svc.load_list()
+	var entry: Deck = svc.decks[0]
+	entry.name = "would wipe cards"
+	svc.save(entry)
+	await wait_seconds(0.2)
+	assert_eq(_reqs("PUT", "/api/decks/" + DECK_ID).size(), 0, "nessun PUT con cards: []")
+	assert_signal_emitted(svc, "save_failed")
+	assert_ne(svc.last_error, "")
+
+
+func test_failed_save_keeps_dirty_without_retry() -> void:
+	var path := "/api/decks/" + DECK_ID
+	server.set_route(path, 500, "{\"error\":\"Server error\"}", JSON_H)
+	var d := _detail()
+	d.name = "x"
+	svc.save(d)
+	await wait_until(func(): return not svc.is_saving(DECK_ID) and server.requests.size() == 1, 3.0)
+	await wait_process_frames(2)
+	assert_signal_emitted(svc, "save_failed")
+	var params: Array = get_signal_parameters(svc, "save_failed")
+	assert_eq(params[0], DECK_ID)
+	assert_string_contains(params[1], "Server error")
+	assert_true(svc.is_dirty(DECK_ID))
+	now += 10.0
+	await wait_seconds(0.3)
+	assert_eq(_reqs("PUT", path).size(), 1, "nessun reinvio automatico")
+	assert_true(svc.is_dirty(DECK_ID))
+
+
+func test_retry_save_sends_latest() -> void:
+	var path := "/api/decks/" + DECK_ID
+	server.set_route_seq(path, [
+		{"status": 500, "body": "{}", "headers": JSON_H},
+		{"status": 200, "body": _fix("deck_put"), "headers": JSON_H}])
+	server.held[path] = true
+	var d := _detail()
+	d.name = "first"
+	svc.save(d)
+	await wait_until(func(): return server.requests.size() == 1, 3.0)
+	d.name = "latest"
+	svc.save(d)
+	server.release(path)
+	await wait_until(func(): return not svc.is_saving(DECK_ID), 3.0)
+	await wait_process_frames(2)
+	# Il primo PUT fallisce: niente secondo PUT automatico, nemmeno per la modifica in coda.
+	assert_eq(_reqs("PUT", path).size(), 1)
+	assert_true(svc.is_dirty(DECK_ID))
+	svc.retry_save(DECK_ID)
+	await wait_until(func(): return not svc.is_dirty(DECK_ID), 3.0)
+	var puts := _reqs("PUT", path)
+	assert_eq(puts.size(), 2)
+	assert_eq(_body(puts[1])["name"], "latest")
+	assert_signal_emitted_with_parameters(svc, "deck_saved", [DECK_ID])
+
+
+func _with_list() -> void:
+	server.set_route("/api/decks", 200, _fix("decks_get"), JSON_H)
+	server.set_route("/api/folders", 200, _fix("folders_get"), JSON_H)
+	await svc.load_list()
+
+
+func test_undo_delete_sends_nothing() -> void:
+	await _with_list()
+	server.set_route("/api/decks/" + DECK_ID, 204, "")
+	svc.delete_with_undo(DECK_ID)
+	assert_eq(svc.decks.size(), 0)
+	assert_signal_emitted_with_parameters(svc, "delete_pending", [DECK_ID])
+	now += 1.0
+	assert_true(svc.undo_delete(DECK_ID))
+	assert_eq(svc.decks.size(), 1)
+	now += svc.UNDO_SECS + 5.0
+	await wait_seconds(0.2)
+	assert_eq(_reqs("DELETE", "/api/decks/" + DECK_ID).size(), 0)
+	assert_false(svc.undo_delete(DECK_ID))
+	assert_signal_not_emitted(svc, "deck_deleted")
+
+
+func test_delete_sent_after_undo_window() -> void:
+	await _with_list()
+	server.set_route("/api/decks/" + DECK_ID, 204, "")
+	svc.delete_with_undo(DECK_ID)
+	now += svc.UNDO_SECS - 1.0
+	await wait_seconds(0.1)
+	assert_eq(_reqs("DELETE", "/api/decks/" + DECK_ID).size(), 0)
+	now += 2.0
+	await wait_until(func(): return _reqs("DELETE", "/api/decks/" + DECK_ID).size() == 1, 3.0)
+	await wait_until(func(): return get_signal_emit_count(svc, "deck_deleted") == 1, 3.0)
+	assert_signal_emitted_with_parameters(svc, "deck_deleted", [DECK_ID])
+	assert_false(svc.undo_delete(DECK_ID))
+	now += 100.0
+	await wait_seconds(0.1)
+	assert_eq(_reqs("DELETE", "/api/decks/" + DECK_ID).size(), 1)
+
+
+func test_failed_delete_restores_deck() -> void:
+	await _with_list()
+	server.set_route("/api/decks/" + DECK_ID, 500, "{}", JSON_H)
+	svc.delete_with_undo(DECK_ID)
+	now += svc.UNDO_SECS + 1.0
+	await wait_until(func(): return svc.decks.size() == 1, 3.0)
+	assert_eq(svc.decks[0].id, DECK_ID)
+	assert_signal_not_emitted(svc, "deck_deleted")
+	assert_signal_emitted(svc, "delete_failed")
+
+
+func test_load_list_hides_pending_delete() -> void:
+	await _with_list()
+	svc.delete_with_undo(DECK_ID)
+	await svc.load_list()
+	assert_eq(svc.decks.size(), 0)
+	assert_true(svc.undo_delete(DECK_ID))
+	assert_eq(svc.decks.size(), 1)
+
+
+func test_pending_delete_not_sent_on_quit() -> void:
+	await _with_list()
+	server.set_route("/api/decks/" + DECK_ID, 204, "")
+	svc.delete_with_undo(DECK_ID)
+	svc.notification(Node.NOTIFICATION_WM_CLOSE_REQUEST)
+	now += svc.UNDO_SECS + 10.0
+	await wait_seconds(0.2)
+	assert_eq(_reqs("DELETE", "/api/decks/" + DECK_ID).size(), 0)
+	assert_signal_not_emitted(svc, "deck_deleted")
+
+
+func test_move_to_folder() -> void:
+	await _with_list()
+	var moved := JsonUtil.parse(_fix("deck_create")) as Dictionary
+	moved["folderId"] = "00000000-0000-4000-8000-000000000004"
+	server.set_route("/api/decks/" + DECK_ID, 200, JSON.stringify(moved), JSON_H)
+	var ok: bool = await svc.move_to_folder(DECK_ID, "00000000-0000-4000-8000-000000000004")
+	assert_true(ok)
+	var reqs := _reqs("PATCH", "/api/decks/" + DECK_ID)
+	assert_eq(reqs.size(), 1)
+	assert_eq(_body(reqs[0]), {"folderId": "00000000-0000-4000-8000-000000000004"})
+	assert_eq(svc.decks[0].folder_id, "00000000-0000-4000-8000-000000000004")
+	# "" = nessuna cartella: il server vuole null.
+	ok = await svc.move_to_folder(DECK_ID, "")
+	assert_true(ok)
+	reqs = _reqs("PATCH", "/api/decks/" + DECK_ID)
+	assert_eq(_body(reqs[1]), {"folderId": null})
+
+
+func test_folder_create_rename_delete() -> void:
+	await _with_list()
+	server.set_route("/api/folders", 201, _fix("folder_create"), JSON_H)
+	var fid: String = await svc.create_folder("Recon sub")
+	assert_eq(fid, "00000000-0000-4000-8000-000000000004")
+	var post := _reqs("POST", "/api/folders")
+	assert_eq(_body(post[0]), {"name": "Recon sub", "parentId": null})
+	server.set_route("/api/folders/" + FOLDER_ID, 200, "{}", JSON_H)
+	assert_true(await svc.rename_folder(FOLDER_ID, "Renamed"))
+	assert_eq(_body(_reqs("PATCH", "/api/folders/" + FOLDER_ID)[0]), {"name": "Renamed"})
+	var f: Array = svc.folders.filter(func(x): return x["id"] == FOLDER_ID)
+	assert_eq(f[0]["name"], "Renamed")
+	server.set_route("/api/folders/" + FOLDER_ID, 204, "")
+	assert_true(await svc.delete_folder(FOLDER_ID))
+	assert_eq(_reqs("DELETE", "/api/folders/" + FOLDER_ID).size(), 1)
+	assert_true(svc.folders.filter(func(x): return x["id"] == FOLDER_ID).is_empty())
+	assert_eq(svc.decks[0].folder_id, "", "i deck della cartella eliminata restano senza cartella")
