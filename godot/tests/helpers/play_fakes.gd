@@ -66,6 +66,9 @@ class FakeShell extends Node:
 	var games: Array = []
 	var spectates: Array = []
 	var toasts: Array = []
+	var game := false # una partita aperta nella Shell
+	func game_open() -> bool:
+		return game
 	func open_table(id: String, service: Node = null) -> void:
 		tables.append([id, service])
 	func open_game(id: String) -> void:

@@ -1,8 +1,8 @@
 class_name PlayScreen
 extends Control
 ## Schermata Gioca (mockup lobby-deck-b7c2 e tavoli-m1): a sinistra le schede "Find a match",
-## "Open a table" (`OpenTablePanel`) e "Limited" (fase 4), a destra il pannello "What's happening
-## now" (`NowPanel`).
+## "Open a table" (`OpenTablePanel`), come il mockup m1 e il sito (Limited sta nella barra in alto);
+## a destra il pannello "What's happening now" (`NowPanel`).
 ##
 ## Contratto con la Shell: `interest_lists()` dà gli elenchi di `Lobby` mostrati. Il pannello di
 ## destra conta tavoli, coda, partite e cose proprie su ogni scheda, quindi `lobbies`,
@@ -34,8 +34,8 @@ const INTER := preload("res://assets/fonts/Inter.ttf")
 ## `staleTime` predefinita del sito (`appDefault`, 30 s): l'elenco dei deck si rilegge solo se
 ## è più vecchio.
 const DECKS_STALE_SECS := 30.0
-const TABS := ["find", "open", "limited"]
-const TAB_LABELS := {"find": "Find a match", "open": "Open a table", "limited": "Limited"}
+const TABS := ["find", "open"]
+const TAB_LABELS := {"find": "Find a match", "open": "Open a table"}
 
 ## Iniettabili (test, strumenti); se null, gli autoload. `shell` ha `open_game` e `show_toast`.
 var session: Node = null
@@ -73,6 +73,9 @@ var _find: FindMatchPanel
 var _open: OpenTablePanel
 var _now: NowPanel
 var _table_busy := false
+## Servizio dell'azione sui tavoli in volo (fuori dall'albero): se Gioca si libera prima della
+## risposta, si libera con lei (NOTIFICATION_PREDELETE) invece di restare legato al socket.
+var _inflight_service: Node = null
 
 
 static func cinzel(weight: int = 700, spacing: int = 1) -> FontVariation:
@@ -208,8 +211,6 @@ func _build() -> void:
 	_open.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	oscroll.add_child(_open)
 	_pages["open"] = oscroll
-	_pages["limited"] = _later(tr("Limited"))
-	body.add_child(_pages["limited"])
 
 	# Destra: "What's happening now".
 	var right := PanelContainer.new()
@@ -260,28 +261,7 @@ func _tab_style(on: bool) -> StyleBoxFlat:
 	return sb
 
 
-func _later(title: String) -> Control:
-	var c := CenterContainer.new()
-	var box := VBoxContainer.new()
-	box.add_theme_constant_override("separation", 8)
-	c.add_child(box)
-	var t := Label.new()
-	t.text = title
-	t.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	t.add_theme_font_override("font", cinzel(700, 1))
-	t.add_theme_font_size_override("font_size", 18)
-	t.add_theme_color_override("font_color", GOLD2)
-	box.add_child(t)
-	var s := Label.new()
-	s.text = tr("Coming in a later update")
-	s.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	s.add_theme_font_size_override("font_size", 14)
-	s.add_theme_color_override("font_color", DIM)
-	box.add_child(s)
-	return c
-
-
-## Apre la scheda `id` ("find", "open", "limited").
+## Apre la scheda `id` ("find", "open").
 func show_tab(id: String) -> void:
 	if not (id in TABS) or id == _tab:
 		return
@@ -340,31 +320,54 @@ func table_action(op: String, arg: String) -> String:
 	_table_busy = true
 	table_busy_changed.emit(true)
 	var svc: Node = make_table_service.call()
+	_inflight_service = svc
 	var ok := false
 	var fallback := tr("Failed to join lobby")
 	match op:
 		"create":
-			fallback = tr("Couldn't create the table")
+			fallback = tr("Failed to open table")
 			ok = await svc.create(arg, "")
 		"join":
 			ok = await svc.join(arg)
 		"code":
 			ok = await svc.join_by_code(arg)
+	_inflight_service = null
 	_table_busy = false
 	var err := ""
 	var t: Variant = svc.get("table")
-	if ok and t is TableInfo and (t as TableInfo).id != "":
-		if shell != null:
-			shell.open_table((t as TableInfo).id, svc)
-		else:
-			svc.free()
+	if ok and t is TableInfo and (t as TableInfo).id != "" and _can_open_table():
+		shell.open_table((t as TableInfo).id, svc)
 	else:
-		var e: Variant = svc.get("last_error")
-		err = str(e) if e is String and e != "" else fallback
+		if not ok:
+			var e: Variant = svc.get("last_error")
+			err = str(e) if e is String and e != "" else fallback
+		# Riuscita ma non più apribile (partita aperta nel frattempo, altra schermata): il tavolo
+		# resta sul server e compare in Yours con "Return"; il servizio non serve più.
 		if svc.get_parent() == null:
 			svc.free()
 	table_busy_changed.emit(false)
 	return err
+
+
+## true se la lobby si può ancora aprire alla fine di un'azione sui tavoli: Gioca è ancora la
+## schermata della Shell e nessuna partita è stata aperta nel frattempo (Review Focus 1: la partita
+## trovata o "Back" hanno la precedenza).
+func _can_open_table() -> bool:
+	if shell == null or not is_inside_tree() or is_queued_for_deletion():
+		return false
+	if shell.has_method("game_open") and shell.game_open():
+		return false
+	if shell.has_method("current_screen") and shell.current_screen() != self:
+		return false
+	return true
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_PREDELETE and _inflight_service != null \
+			and is_instance_valid(_inflight_service) and _inflight_service.get_parent() == null:
+		# La sua coroutine si annulla con lui; un tavolo già creato resta in Yours.
+		_inflight_service.free()
+		_inflight_service = null
 
 
 ## "Queue" di una riga di "In queue": le scelte di quel giocatore in "Find a match" (non entra in

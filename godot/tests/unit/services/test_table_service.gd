@@ -692,3 +692,30 @@ func test_sign_out_during_create_does_not_open_table() -> void:
 	assert_true(svc.is_closed)
 	assert_false(await svc.join_by_code("ABCD1234"), "istanza chiusa: nessuna richiesta")
 	assert_eq(_calls().size(), 1)
+
+
+## Gioca crea il servizio fuori dall'albero e la Shell lo mette sotto la schermata del tavolo, a
+## volte togliendolo da un altro genitore: a ogni ingresso il socket si ricollega e il polling di
+## riserva parte già col tavolo aperto.
+func test_service_out_of_tree_then_reparented_reattaches() -> void:
+	var t := TableService.new()
+	t.session = session
+	http.set_route("/api/lobbies", 201, _fix("lobby_create"), JSON_H)
+	assert_true(await t.create("constructed", ""))
+	assert_false(t.is_inside_tree())
+	var a := Node.new()
+	add_child_autofree(a)
+	a.add_child(t)
+	assert_true(sock.envelope_received.is_connected(t.handle_envelope), "socket collegato")
+	assert_false(t._poll.is_stopped(), "polling di riserva avviato all'ingresso")
+	a.remove_child(t)
+	assert_false(sock.envelope_received.is_connected(t.handle_envelope), "fuori dall'albero: scollegato")
+	var b := Node.new()
+	add_child_autofree(b)
+	b.add_child(t)
+	assert_true(sock.envelope_received.is_connected(t.handle_envelope), "ricollegato dopo lo spostamento")
+	assert_false(t._poll.is_stopped())
+	var upd := _fixd("lobby_create")
+	upd["name"] = "Renamed"
+	_ws({"type": "LOBBY_UPDATE", "payload": upd})
+	assert_eq(t.table.name, "Renamed", "i messaggi del tavolo arrivano di nuovo")

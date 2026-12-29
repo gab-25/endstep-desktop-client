@@ -118,12 +118,12 @@ func test_tile_creates_table_and_opens_lobby() -> void:
 	assert_false(o.tile("constructed").disabled)
 	# Errore: resta su Gioca con il messaggio, nessuna lobby.
 	next_ok = false
-	next_error = "Couldn't create the table (HTTP 500)"
+	next_error = "Failed to open table (HTTP 500)"
 	o.tile("commander").pressed.emit()
 	await wait_process_frames(3)
 	assert_eq(call_logs[1], [["create", "commander", ""]])
 	assert_eq(shell.tables.size(), 1)
-	assert_eq(o.status_text(), "Couldn't create the table (HTTP 500)")
+	assert_eq(o.status_text(), "Failed to open table (HTTP 500)")
 
 
 func test_join_by_code() -> void:
@@ -184,3 +184,36 @@ func test_shell_open_table_keeps_service() -> void:
 	await wait_process_frames(1)
 	assert_false(is_instance_valid(svc), "lasciando il tavolo il servizio si libera")
 	assert_eq(s.table_service(), null)
+
+
+func test_create_error_without_text_uses_site_message() -> void:
+	next_ok = false
+	next_error = ""
+	_panel().tile("freeplay").pressed.emit()
+	await wait_process_frames(3)
+	assert_eq(_panel().status_text(), "Failed to open table", "testo di pT del sito")
+
+
+## Gioca liberata con la creazione in volo: il servizio (fuori dall'albero) si libera con lei e
+## nessuna lobby si apre (niente servizio orfano legato al socket per tutta la sessione).
+func test_play_freed_mid_create_frees_service() -> void:
+	_panel().tile("constructed").pressed.emit()
+	assert_eq(services.size(), 1)
+	var svc: Node = services[0]
+	assert_true(is_instance_valid(svc))
+	play.get_parent().remove_child(play)
+	play.free()
+	assert_false(is_instance_valid(svc), "liberato con Gioca")
+	await wait_process_frames(4)
+	assert_eq(shell.tables, [], "nessuna lobby aperta")
+
+
+## Review Focus 1: se nel frattempo si è aperta una partita, il tavolo non si apre sopra.
+func test_no_lobby_if_game_opened_meanwhile() -> void:
+	_panel().tile("constructed").pressed.emit()
+	shell.game = true
+	await wait_process_frames(3)
+	assert_eq(shell.tables, [], "la partita ha la precedenza")
+	assert_false(is_instance_valid(services[0]), "il servizio non serve più")
+	assert_eq(_panel().status_text(), "", "nessun errore: il tavolo resta in Yours")
+	assert_false(play.table_busy())

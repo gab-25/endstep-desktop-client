@@ -6,13 +6,17 @@ extends VBoxContainer
 ## Schede, con i conteggi del sito:
 ## - **Tables** (`lobbies`): tavoli pubblici, i propri per primi. "Join" (`PlayScreen.table_action`
 ##   "join", poi la lobby), "Full" spento se i posti sono pieni, "Open" per i propri. Sotto, "Your
-##   table": i propri tavoli privati (`lobbiesMine`) che non sono nell'elenco, con "Open".
+##   table": i propri tavoli privati (`lobbiesMine`) che non sono nell'elenco, con "Open". Come il
+##   sito (`FS(lobbies, "constructed")`, `wx`) si mostrano solo i tavoli della famiglia Constructed:
+##   draft e sealed (Limited) sono nascosti, con la riga "N limited tables not shown" e "Show all
+##   tables". Fino alla fase 4 un tavolo Limited mostrato ha "Join" spento con "Coming soon". La
+##   ricerca guarda nome, host, giocatori seduti e formato (`kx`, senza il codice d'invito).
 ## - **In queue** (`queue`): chi è in coda (anonimo se Ranked). "Queue" porta le sue scelte in
 ##   "Find a match" ("Set to theirs: …" con Undo), senza entrare in coda; niente "Queue" sulla
 ##   propria riga né mentre si è in coda.
 ## - **Live** (`spectatable`, letta solo con questa scheda aperta): partite in corso dalla più
-##   recente, senza le proprie; conteggio "~N" dal contatore della barra (`GET /api/live/figures`,
-##   come il sito). "Watch" apre lo spettatore; con `watchable` false la riga dice "Closed to
+##   recente, senza le proprie; con la scheda aperta il conteggio è quello delle righe, chiusa è
+##   "~N" dal contatore della barra (`GET /api/live/figures`), come il sito. "Watch" apre lo spettatore; con `watchable` false la riga dice "Closed to
 ##   watchers" e non ha bottone.
 ## - **Yours** (`activeMatches`, `lobbiesMine`): le proprie partite ("Back", `Shell.open_game`) e i
 ##   propri tavoli ("Return", `Shell.open_table`). Le partite in corso vengono solo da
@@ -40,6 +44,12 @@ var _empty: Label
 var _empty_text := ""
 var _rows: Array[NowRow] = []
 var _tick: Timer
+## "Show all tables": anche i tavoli Limited (il sito parte dalla famiglia Constructed).
+var _show_all := false
+var _hidden_limited := 0
+var _hidden_row: HBoxContainer
+var _hidden_label: Label
+var _show_all_btn: Button
 
 
 ## Riga di un elenco: titolo, meta, etichetta, azione (bottone) o nota.
@@ -119,6 +129,7 @@ class NowRow extends PanelContainer:
 			_action.custom_minimum_size = Vector2(64, 0)
 			_action.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 			_action.disabled = item.get("off", false)
+			_action.tooltip_text = str(item.get("tip", ""))
 			var act: Variant = item.get("action")
 			if act is Callable and (act as Callable).is_valid():
 				_action.pressed.connect(act)
@@ -270,6 +281,29 @@ func _build() -> void:
 	_list = VBoxContainer.new()
 	_list.add_theme_constant_override("separation", 6)
 	box.add_child(_list)
+	_hidden_row = HBoxContainer.new()
+	_hidden_row.add_theme_constant_override("separation", 10)
+	_hidden_row.visible = false
+	box.add_child(_hidden_row)
+	_hidden_label = Label.new()
+	_hidden_label.add_theme_font_size_override("font_size", 12)
+	_hidden_label.add_theme_color_override("font_color", PlayScreen.DIM)
+	_hidden_row.add_child(_hidden_label)
+	_show_all_btn = Button.new()
+	_show_all_btn.text = tr("Show all tables")
+	_show_all_btn.flat = true
+	_show_all_btn.focus_mode = Control.FOCUS_NONE
+	_show_all_btn.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	_show_all_btn.add_theme_font_override("font", PlayScreen.inter(600))
+	_show_all_btn.add_theme_font_size_override("font_size", 12)
+	for c in ["font_color", "font_hover_color", "font_pressed_color"]:
+		_show_all_btn.add_theme_color_override(c, PlayScreen.GOLD2)
+	for st in ["normal", "hover", "pressed", "focus"]:
+		_show_all_btn.add_theme_stylebox_override(st, StyleBoxEmpty.new())
+	_show_all_btn.pressed.connect(func() -> void:
+		_show_all = true
+		refresh())
+	_hidden_row.add_child(_show_all_btn)
 	_empty = Label.new()
 	_empty.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_empty.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -311,7 +345,9 @@ func tab_count(id: String) -> String:
 			return str(_queue_rows().size())
 		"live":
 			var n := int(_lobby_get("matches_in_progress", 0))
-			return "~" + str(n) if n > 0 else str(_live_items().size())
+			if current_tab() == "live" or n <= 0:
+				return str(_live_items().size())
+			return "~" + str(n)
 		"yours":
 			return str(_yours_count())
 	return ""
@@ -327,6 +363,15 @@ func rows() -> Array[NowRow]:
 
 func empty_text() -> String:
 	return _empty_text
+
+
+## "N limited tables not shown", "" se la riga è nascosta.
+func hidden_text() -> String:
+	return _hidden_label.text if _hidden_row.visible else ""
+
+
+func show_all_button() -> Button:
+	return _show_all_btn
 
 
 # --- dati ----------------------------------------------------------------------------------------
@@ -442,15 +487,40 @@ func _rebuild_items() -> Array:
 	return []
 
 
+## true per i tavoli della famiglia Limited (`wx` del sito: draft, cioè `booster`, e sealed).
+static func is_limited(t: TableInfo) -> bool:
+	return str(t.config.get("format", "")) in ["booster", "draft", "sealed"]
+
+
+## Testo su cui cerca la ricerca dei tavoli (`kx`): nome, host, giocatori seduti, formato e gioco.
+static func _table_search(t: TableInfo) -> String:
+	var parts := [t.name]
+	if t.raw.get("seats") is Array:
+		for e in t.raw["seats"]:
+			if e is Dictionary and e.get("username") is String and e.get("identityHidden") != true:
+				parts.append(e["username"])
+	parts.append(_table_format(t))
+	var b := str(t.config.get("format", "constructed"))
+	parts.append(BUCKET_LABELS.get("draft" if b == "booster" else b, b))
+	return " ".join(parts)
+
+
 func _table_items() -> Array:
 	var me := str(_me().get("id", ""))
+	var q := _query.strip_edges().to_lower()
 	var listed: Array = _list_of("tables").duplicate()
 	listed.sort_custom(func(a: TableInfo, b: TableInfo) -> bool:
 		return a.is_host(me) and not b.is_host(me))
 	var out := []
 	var ids := []
+	_hidden_limited = 0
 	for t: TableInfo in listed:
 		ids.append(t.id)
+		var limited := is_limited(t)
+		if limited and not _show_all:
+			if q == "" or _table_search(t).to_lower().contains(q):
+				_hidden_limited += 1
+			continue
 		var s := _seats(t)
 		var full := s.x >= s.y or ((t.raw.get("openSeats") is float or t.raw.get("openSeats") is int) and int(t.raw["openSeats"]) <= 0)
 		var mine := t.is_host(me)
@@ -465,10 +535,15 @@ func _table_items() -> Array:
 		var item := {"key": "t-" + t.id, "title": t.name, "meta": " · ".join(meta),
 			"tag": tr("Host") if mine else (tr("Ranked") if ranked else tr("Casual")),
 			"tag_gold": mine or ranked,
-			"search": "%s %s" % [t.name, _table_format(t)]}
+			"search": _table_search(t)}
 		if mine:
 			item["verb"] = tr("Open")
 			item["action"] = _open_own.bind(t.id)
+		elif limited:
+			# Fase 4: la lobby di un pod Limited non c'è ancora.
+			item["verb"] = tr("Join")
+			item["off"] = true
+			item["tip"] = tr("Coming soon. Draft and Sealed tables arrive with Limited.")
 		elif full:
 			item["verb"] = tr("Full")
 			item["off"] = true
@@ -483,7 +558,7 @@ func _table_items() -> Array:
 			continue
 		own.append({"key": "m-" + t.id, "title": t.name, "meta": _own_table_meta(t),
 			"tag": tr("Host") if t.is_host(me) else "", "tag_gold": true, "verb": tr("Open"),
-			"action": _open_own.bind(t.id), "search": "%s %s" % [t.name, _table_format(t)],
+			"action": _open_own.bind(t.id), "search": _table_search(t),
 			"section": tr("Your table")})
 	return out + own
 
@@ -686,16 +761,22 @@ func refresh() -> void:
 		_empty_text = _empty_for(tab, items.is_empty())
 	_empty.text = _empty_text
 	_empty.visible = _empty_text != ""
+	var hide_n := _hidden_limited if tab == "tables" and not _show_all else 0
+	_hidden_row.visible = hide_n > 0
+	_hidden_label.text = (tr("%d limited table not shown") if hide_n == 1
+		else tr("%d limited tables not shown")) % hide_n
 
 
 func _empty_for(tab: String, none: bool) -> String:
 	match tab:
 		"tables":
-			if not none:
+			if none and _list_of("tables").is_empty():
+				var info := _queue_info()
+				var n := maxi(0, _queue_rows().size() - (1 if info.get("you") is Dictionary else 0))
+				return tr("No open tables.") + (" " + tr("%d in the queue.") % n if n > 0 else "")
+			if _query.strip_edges() != "" or _show_all:
 				return tr("No tables match.")
-			var info := _queue_info()
-			var n := maxi(0, _queue_rows().size() - (1 if info.get("you") is Dictionary else 0))
-			return tr("No open tables.") + (" " + tr("%d in the queue.") % n if n > 0 else "")
+			return tr("No constructed tables open.")
 		"queue":
 			return tr("Nobody in the queue.") if none else tr("Nobody matches.")
 		"live":

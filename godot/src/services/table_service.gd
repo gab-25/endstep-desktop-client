@@ -82,11 +82,17 @@ func _ready() -> void:
 	_poll.wait_time = POLL_SECS
 	_poll.timeout.connect(_on_poll)
 	add_child(_poll)
-	_attach()
 	# Create e join possono finire prima di entrare nell'albero (Gioca crea il servizio e lo passa
 	# alla Shell solo a tavolo aperto): il polling di riserva parte qui.
 	if table != null and not is_closed and _started_match == "":
 		_poll.start()
+
+
+## A ogni ingresso nell'albero (anche dopo una rimozione, per esempio quando la Shell sposta il
+## servizio sotto la schermata del tavolo) il socket si ricollega; `_exit_tree` lo scollega.
+func _enter_tree() -> void:
+	if not is_closed:
+		_attach()
 
 
 func _exit_tree() -> void:
@@ -123,7 +129,7 @@ func create(kind: String, name: String, is_private: bool = true) -> bool:
 	if is_closed:
 		return false
 	if not _is_table(r):
-		last_error = ApiErrors.describe(tr("Couldn't create the table"), r)
+		last_error = ApiErrors.describe(tr("Failed to open table"), r)
 		return false
 	_enter(r.data)
 	if not is_private:

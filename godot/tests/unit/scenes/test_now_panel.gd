@@ -106,6 +106,10 @@ func test_tab_counts_from_lobby() -> void:
 	assert_eq(n.tab_count("live"), "~401", "partite in corso dal contatore, come il sito")
 	assert_eq(n.tab_count("yours"), "2", "un tavolo e una partita")
 	assert_eq(n.current_tab(), "yours", "con qualcosa di proprio si apre Yours, come il sito")
+	n.show_tab("live")
+	assert_eq(n.tab_count("live"), "3", "con Live aperta: le righe, come il sito")
+	n.show_tab("yours")
+	n._user_tab = "" # di nuovo la scelta automatica
 	lobby.my_tables = Fakes.tables_of([])
 	lobby.my_matches = Fakes.matches_of([])
 	lobby.list_updated.emit("lobbiesMine")
@@ -140,8 +144,6 @@ func test_tables_rows_join_full_open() -> void:
 	var full := _row("jolu's Constructed table")
 	assert_eq(full.action_button().text, "Full")
 	assert_true(full.action_button().disabled)
-	var draft := _row("player_c's Draft pod")
-	assert_eq(draft.meta_text(), "Draft · Bo3 · 3/8 seated")
 	var mine := _row("player_a's practice table")
 	assert_not_null(mine, "il proprio tavolo privato sta sotto \"Your table\"")
 	assert_eq(mine.action_button().text, "Open")
@@ -185,9 +187,19 @@ func test_search_filters_rows() -> void:
 	n.search_edit().text_changed.emit("PLAYER_J")
 	assert_eq(_titles(), ["player_j vs player_k"], "per giocatore, senza maiuscole")
 	n.show_tab("tables")
+	n.search_edit().text = "masciu"
+	n.search_edit().text_changed.emit("masciu")
+	assert_eq(_titles(), ["masciu's Constructed table"], "per host")
+	n.search_edit().text = "kev"
+	n.search_edit().text_changed.emit("kev")
+	assert_eq(_titles(), ["jolu's Constructed table"], "per giocatore seduto")
+	n.search_edit().text = "premodern"
+	n.search_edit().text_changed.emit("premodern")
+	assert_eq(_titles(), ["jolu's Constructed table"], "per formato")
 	n.search_edit().text = "draft"
 	n.search_edit().text_changed.emit("draft")
-	assert_eq(_titles(), ["player_c's Draft pod"], "per nome del tavolo e formato")
+	assert_eq(_titles(), [], "i tavoli Limited restano nascosti anche cercando")
+	assert_eq(n.hidden_text(), "1 limited table not shown")
 	n.search_edit().text = "nothing here"
 	n.search_edit().text_changed.emit("nothing here")
 	assert_eq(_titles(), [])
@@ -238,3 +250,32 @@ func test_text_never_below_11px_at_1280() -> void:
 		for c in play.find_children("*", "Control", true, false):
 			if (c is Label or c is Button or c is LineEdit) and c.is_visible_in_tree():
 				assert_gte((c as Control).get_theme_font_size("font_size"), 11, tab + ": " + str(c.get("text")))
+
+
+## Come il sito (`FS(lobbies, "constructed")`): i tavoli Draft e Sealed non si mostrano finché
+## l'utente non preme "Show all tables"; fino alla fase 4 il loro "Join" è spento.
+func test_limited_tables_hidden_by_default() -> void:
+	var n := _now()
+	n.show_tab("tables")
+	assert_null(_row("player_c's Draft pod"), "nascosto: famiglia Constructed")
+	assert_eq(n.hidden_text(), "1 limited table not shown")
+	assert_true(n.show_all_button().is_visible_in_tree())
+	assert_eq(n.tab_count("tables"), "3", "il conteggio è quello di tutti i tavoli")
+	n.show_all_button().pressed.emit()
+	var d := _row("player_c's Draft pod")
+	assert_not_null(d)
+	assert_eq(d.meta_text(), "Draft · Bo3 · 3/8 seated")
+	assert_eq(d.action_button().text, "Join")
+	assert_true(d.action_button().disabled, "fase 4: niente lobby di draft")
+	assert_string_contains(d.action_button().tooltip_text, "Coming soon")
+	assert_eq(n.hidden_text(), "")
+	d.action_button().pressed.emit()
+	await wait_process_frames(2)
+	assert_eq(services.size(), 0, "nessun join")
+	# Solo tavoli Limited: il testo del sito per la famiglia vuota.
+	lobby.tables = Fakes.tables_of([Fakes.fixture("lobbies_get.json")[0]])
+	lobby.my_tables = Fakes.tables_of([])
+	var p2 := _make()
+	p2.now_panel().show_tab("tables")
+	assert_eq(p2.now_panel().empty_text(), "No constructed tables open.")
+	assert_eq(p2.now_panel().hidden_text(), "1 limited table not shown")
