@@ -39,7 +39,11 @@ var _saving: Dictionary = {} # id -> true con un PUT in volo
 var _dirty: Dictionary = {} # id -> true finché l'ultima versione non è sul server
 var _failed: Dictionary = {} # id -> true dopo un errore, fino a retry_save o a un nuovo save
 var _deleting: Dictionary = {} # id -> {at: istante del DELETE, deck: Deck, index: int}
-var _closing := false
+## Deck con il `DELETE` partito (in volo o riuscito): niente più `PUT`, esiti ignorati, fuori
+## dall'elenco anche dopo un `load_list`.
+var _gone: Dictionary = {}
+## Cresce a ogni uscita dall'account: gli esiti arrivati dopo appartengono all'utente di prima.
+var _gen := 0
 
 
 func _ready() -> void:
@@ -49,18 +53,27 @@ func _ready() -> void:
 
 
 func _notification(what: int) -> void:
-	# All'uscita un'eliminazione in attesa non parte: il deck resta, che è il caso sicuro.
+	# All'uscita un'eliminazione in attesa non parte: il deck resta, che è il caso sicuro. Le
+	# eliminazioni in attesa si annullano (i deck tornano nell'elenco), così se la chiusura viene
+	# annullata non resta nessun deck sparito ma non eliminato. I salvataggi non si toccano: il
+	# flush dell'editor all'uscita deve partire.
 	if what == NOTIFICATION_WM_CLOSE_REQUEST or what == NOTIFICATION_EXIT_TREE:
-		_closing = true
+		if _deleting.is_empty():
+			return
+		for id in _deleting.keys():
+			_restore(_deleting[id])
 		_deleting.clear()
+		if what == NOTIFICATION_WM_CLOSE_REQUEST:
+			list_changed.emit()
 
 
 func _process(_dt: float) -> void:
-	if _deleting.is_empty() or _closing:
+	if _deleting.is_empty():
 		return
 	var t := _now()
 	for id in _deleting.keys():
-		if t >= float(_deleting[id]["at"]):
+		# Con un PUT in volo il DELETE aspetta la sua risposta: mai un esito di PUT su un deck eliminato.
+		if t >= float(_deleting[id]["at"]) and not _saving.has(id):
 			_send_delete(id)
 
 
@@ -73,11 +86,14 @@ func load_list() -> bool:
 	if a == null:
 		last_error = TranslationServer.translate("Not connected to Endstep yet.")
 		return false
+	var gen := _gen
 	var r := await a.request(HTTPClient.METHOD_GET, "/api/decks")
 	if not r.ok or not (r.data is Array):
 		last_error = ApiErrors.describe(TranslationServer.translate("Couldn't load your decks"), r)
 		return false
 	var fr := await a.request(HTTPClient.METHOD_GET, "/api/folders")
+	if gen != _gen:
+		return false
 	if not fr.ok or not (fr.data is Dictionary):
 		last_error = ApiErrors.describe(TranslationServer.translate("Couldn't load your folders"), fr)
 		return false
@@ -85,7 +101,7 @@ func load_list() -> bool:
 	for e in r.data:
 		if e is Dictionary:
 			var d := Deck.from_dict(e)
-			if d.id != "" and not _deleting.has(d.id):
+			if d.id != "" and not _deleting.has(d.id) and not _gone.has(d.id):
 				list.append(d)
 	decks = list
 	var fl: Array[Dictionary] = []
@@ -106,7 +122,10 @@ func fetch(id: String) -> Deck:
 	if a == null:
 		last_error = TranslationServer.translate("Not connected to Endstep yet.")
 		return null
+	var gen := _gen
 	var r := await a.request(HTTPClient.METHOD_GET, "/api/decks/" + id.uri_encode())
+	if gen != _gen:
+		return null
 	if not r.ok or not (r.data is Dictionary) or Card.to_str(r.data.get("id")) == "":
 		last_error = ApiErrors.describe(TranslationServer.translate("Couldn't open the deck"), r)
 		return null
@@ -131,7 +150,10 @@ func create(deck: Deck) -> String:
 		body.erase("companion")
 	if (body.get("commanders") as Array).is_empty():
 		body.erase("commanders")
+	var gen := _gen
 	var r := await a.request(HTTPClient.METHOD_POST, "/api/decks", body)
+	if gen != _gen:
+		return ""
 	if not r.ok or not (r.data is Dictionary) or Card.to_str(r.data.get("id")) == "":
 		last_error = ApiErrors.describe(TranslationServer.translate("Couldn't create the deck"), r)
 		return ""
@@ -157,6 +179,10 @@ func save(deck: Deck) -> void:
 		save_failed.emit(deck.id, last_error)
 		return
 	var id := deck.id
+	if _gone.has(id):
+		last_error = TranslationServer.translate("This deck has been deleted.")
+		Log.warn("salvataggio di un deck eliminato ignorato", {"id": id})
+		return
 	_want[id] = _put_fields(deck)
 	_dirty[id] = true
 	_failed.erase(id)
@@ -166,7 +192,7 @@ func save(deck: Deck) -> void:
 
 ## Rimanda l'ultima versione non salvata (solo su richiesta dell'utente).
 func retry_save(id: String) -> void:
-	if not _dirty.has(id) or _saving.has(id):
+	if not _dirty.has(id) or _saving.has(id) or _gone.has(id):
 		return
 	_failed.erase(id)
 	_pump(id)
@@ -181,7 +207,8 @@ func is_saving(id: String) -> bool:
 
 
 func _pump(id: String) -> void:
-	while _want.has(id) and not _failed.has(id) and not _closing:
+	var gen := _gen
+	while _want.has(id) and not _failed.has(id) and not _gone.has(id):
 		var want: Dictionary = _want[id]
 		_want.erase(id)
 		var body := _diff(_base.get(id, {}), want)
@@ -193,7 +220,11 @@ func _pump(id: String) -> void:
 			return
 		_saving[id] = true
 		var r := await a.request(HTTPClient.METHOD_PUT, "/api/decks/" + id.uri_encode(), body)
+		if gen != _gen:
+			return
 		_saving.erase(id)
+		if _gone.has(id):
+			return
 		if not r.ok:
 			_fail_save(id, want, ApiErrors.describe(TranslationServer.translate("Couldn't save the deck"), r))
 			return
@@ -202,7 +233,7 @@ func _pump(id: String) -> void:
 		_base[id] = base
 		if r.data is Dictionary and Card.to_str(r.data.get("id")) == id:
 			_replace_entry(Deck.from_dict(r.data))
-	if _failed.has(id) or _closing:
+	if _failed.has(id) or _gone.has(id):
 		return
 	if _dirty.has(id) and not _want.has(id):
 		_dirty.erase(id)
@@ -247,17 +278,27 @@ func undo_delete(id: String) -> bool:
 func _send_delete(id: String) -> void:
 	var p: Dictionary = _deleting[id]
 	_deleting.erase(id)
-	_want.erase(id)
+	_gone[id] = true
+	var gen := _gen
 	var a := _api()
 	var r: ApiResult = null
 	if a != null:
 		r = await a.request(HTTPClient.METHOD_DELETE, "/api/decks/" + id.uri_encode())
+	if gen != _gen:
+		return
 	if r != null and r.ok:
 		_base.erase(id)
+		_want.erase(id)
 		_dirty.erase(id)
 		_failed.erase(id)
+		var i := _index_of(id)
+		if i >= 0:
+			decks.remove_at(i)
+			list_changed.emit()
 		deck_deleted.emit(id)
 		return
+	# Il deck c'è ancora: le modifiche non salvate restano "non salvate", senza reinvio.
+	_gone.erase(id)
 	last_error = ApiErrors.describe(TranslationServer.translate("Couldn't delete the deck"), r) \
 			if r != null else TranslationServer.translate("Not connected to Endstep yet.")
 	_restore(p)
@@ -439,5 +480,8 @@ func _on_signed_out() -> void:
 	_want.clear()
 	_dirty.clear()
 	_failed.clear()
+	_saving.clear()
 	_deleting.clear()
+	_gone.clear()
+	_gen += 1
 	list_changed.emit()

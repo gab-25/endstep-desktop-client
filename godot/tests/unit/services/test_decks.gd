@@ -288,6 +288,95 @@ func test_pending_delete_not_sent_on_quit() -> void:
 	await wait_seconds(0.2)
 	assert_eq(_reqs("DELETE", "/api/decks/" + DECK_ID).size(), 0)
 	assert_signal_not_emitted(svc, "deck_deleted")
+	# Se la chiusura viene annullata il deck è ancora lì, non sparito senza essere eliminato.
+	assert_eq(svc.decks.size(), 1)
+	assert_false(svc.undo_delete(DECK_ID))
+
+
+func test_save_after_close_request_still_sent() -> void:
+	var path := "/api/decks/" + DECK_ID
+	server.set_route(path, 200, _fix("deck_put"), JSON_H)
+	svc.notification(Node.NOTIFICATION_WM_CLOSE_REQUEST)
+	var d := _detail()
+	d.name = "flush on quit"
+	svc.save(d)
+	await wait_until(func(): return not svc.is_dirty(DECK_ID), 3.0)
+	assert_eq(_reqs("PUT", path).size(), 1)
+	assert_eq(_body(_reqs("PUT", path)[0])["name"], "flush on quit")
+	assert_signal_emitted_with_parameters(svc, "deck_saved", [DECK_ID])
+	# Il servizio resta usabile anche per le eliminazioni dopo una chiusura annullata.
+	await _with_list()
+	server.set_route(path, 204, "")
+	svc.delete_with_undo(DECK_ID)
+	now += svc.UNDO_SECS + 1.0
+	await wait_until(func(): return _reqs("DELETE", path).size() == 1, 3.0)
+
+
+func test_delete_waits_for_put_in_flight() -> void:
+	await _with_list()
+	var path := "/api/decks/" + DECK_ID
+	server.set_route_seq(path, [
+		{"status": 200, "body": _fix("deck_put"), "headers": JSON_H},
+		{"status": 204, "body": "", "headers": []}])
+	server.held[path] = true
+	var d := _detail()
+	d.name = "last edit"
+	svc.save(d)
+	await wait_until(func(): return server.requests.size() == 3, 3.0)
+	svc.delete_with_undo(DECK_ID)
+	now += svc.UNDO_SECS + 1.0
+	await wait_seconds(0.2)
+	assert_eq(_reqs("DELETE", path).size(), 0, "il DELETE aspetta il PUT in volo")
+	server.release(path)
+	await wait_until(func(): return get_signal_emit_count(svc, "deck_deleted") == 1, 3.0)
+	assert_eq(_reqs("PUT", path).size(), 1)
+	assert_eq(_reqs("DELETE", path).size(), 1)
+	assert_signal_not_emitted(svc, "save_failed")
+	# Dopo l'eliminazione un save() non manda nulla e non lascia il deck "non salvato".
+	d.name = "after delete"
+	svc.save(d)
+	svc.retry_save(DECK_ID)
+	await wait_seconds(0.2)
+	assert_eq(_reqs("PUT", path).size(), 1)
+	assert_false(svc.is_dirty(DECK_ID))
+	assert_signal_not_emitted(svc, "save_failed")
+
+
+func test_load_list_during_delete_does_not_resurrect() -> void:
+	await _with_list()
+	var path := "/api/decks/" + DECK_ID
+	server.set_route(path, 204, "")
+	server.held[path] = true
+	svc.delete_with_undo(DECK_ID)
+	now += svc.UNDO_SECS + 1.0
+	await wait_until(func(): return _reqs("DELETE", path).size() == 1, 3.0)
+	await svc.load_list()
+	assert_eq(svc.decks.size(), 0, "nessun deck fantasma con il DELETE in volo")
+	server.release(path)
+	await wait_until(func(): return get_signal_emit_count(svc, "deck_deleted") == 1, 3.0)
+	assert_eq(svc.decks.size(), 0)
+
+
+func test_signed_out_drops_put_in_flight() -> void:
+	var path := "/api/decks/" + DECK_ID
+	server.set_route(path, 500, "{\"error\":\"Server error\"}", JSON_H)
+	server.held[path] = true
+	var d := _detail()
+	d.name = "previous user"
+	svc.save(d)
+	await wait_until(func(): return server.requests.size() == 1, 3.0)
+	d.name = "queued"
+	svc.save(d)
+	svc._on_signed_out()
+	server.release(path)
+	await wait_until(func(): return server.events.has("resp " + path), 3.0)
+	await wait_seconds(0.2)
+	assert_signal_not_emitted(svc, "save_failed")
+	assert_false(svc.is_dirty(DECK_ID))
+	assert_false(svc.is_saving(DECK_ID))
+	svc.retry_save(DECK_ID)
+	await wait_seconds(0.1)
+	assert_eq(_reqs("PUT", path).size(), 1)
 
 
 func test_move_to_folder() -> void:
