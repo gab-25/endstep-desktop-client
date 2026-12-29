@@ -50,11 +50,14 @@ const _TABLE_CONFIGS := {
 
 
 ## Etichetta inglese del formato (come `h` di `gameFormats`): se il par non è noto, il formatId
-## stesso (per esempio i formati di `formatOptions` della coda). formatId vuoto vale `casual`.
+## stesso (per esempio i formati di `formatOptions` della coda). formatId vuoto vale `casual`;
+## il bucket `booster` dei tavoli draft vale `draft`.
 static func label(bucket: String, format_id: String) -> String:
 	var fid := format_id if format_id != "" else CASUAL
+	# I tavoli draft hanno `config.format: "booster"` (`_w`, U14): il sito li chiama "Draft".
+	var b := "draft" if bucket == "booster" else bucket
 	for f in ALL:
-		if f["bucket"] == bucket and f["format_id"] == fid:
+		if f["bucket"] == b and f["format_id"] == fid:
 			return f["label"]
 	return format_id
 

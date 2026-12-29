@@ -31,6 +31,12 @@ static func from_dict(d: Dictionary) -> MatchListing:
 				m.players.append(Card.to_str(d[k].get("username")))
 	if m.players.is_empty() and Card.to_str(d.get("opponentUsername")) != "":
 		m.players.append(Card.to_str(d.get("opponentUsername")))
+	# `participants` può ripetere un giocatore (visto dal vivo in Commander): un nome una volta.
+	var seen: Array[String] = []
+	for p in m.players:
+		if not seen.has(p):
+			seen.append(p)
+	m.players = seen
 	m.format_label = Formats.label(Card.to_str(d.get("format")), Card.to_str(d.get("formatId")))
 	m.game_number = Card.to_int(d.get("gameNumber"))
 	m.score = Card.to_str(d.get("score"))

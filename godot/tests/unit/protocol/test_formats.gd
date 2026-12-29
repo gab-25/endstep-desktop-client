@@ -37,6 +37,12 @@ func test_label() -> void:
 	assert_eq(Formats.label("freeplay", ""), "Freeplay", "formatId vuoto vale casual")
 
 
+func test_label_booster_is_draft() -> void:
+	# I tavoli draft hanno `config.format: "booster"` (U14, lobbies_get): il sito mostra "Draft".
+	assert_eq(Formats.label("booster", "casual"), "Draft")
+	assert_eq(Formats.label("booster", ""), "Draft")
+
+
 func test_deck_fits_table_rules() -> void:
 	assert_true(Formats.deck_fits_table(_deck("constructed", "Pauper"), "constructed", "casual"))
 	assert_false(Formats.deck_fits_table(_deck("commander", "Commander"), "constructed", "casual"))

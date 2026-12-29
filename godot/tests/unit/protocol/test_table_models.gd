@@ -94,3 +94,12 @@ func test_match_listing_from_active() -> void:
 	assert_eq(m.players, ["Forge AI"] as Array[String])
 	assert_eq(m.format_label, "Casual / no banlist")
 	assert_false(m.watchable)
+
+
+func test_match_listing_dedupes_players() -> void:
+	# matches_live: la partita Commander ripete "player_x" in `participants`.
+	var c := MatchListing.from_dict(_load("matches_live.json")["games"][1])
+	assert_eq(c.players, ["player_x", "player_h", "player_i"] as Array[String])
+	var p := MatchListing.from_dict({"matchId": "m", "player1": {"username": "a"},
+		"player2": {"username": "a"}})
+	assert_eq(p.players, ["a"] as Array[String])
