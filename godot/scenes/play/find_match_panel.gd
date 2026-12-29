@@ -34,11 +34,20 @@ const LENGTHS_FALLBACK := [
 ]
 const GAPS_FALLBACK := [100, 200, 400]
 const BOT_PICK := "\nbot"
+const Settings_GAP_MIN := 25
+const Settings_GAP_MAX := 1000
 
 ## Pin letti per utente (`formatPins` del sito ha staleTime infinita: una lettura per sessione).
 static var _pins_cache: Dictionary = {}
 ## Risposte di `queue/activity` per query: {at, data}.
 static var _activity_cache: Dictionary = {}
+const ACTIVITY_CACHE_MAX := 32
+
+
+## Svuota le cache di pin e attività (uscita dall'account: la Shell la chiama in `_exit_tree`).
+static func clear_caches() -> void:
+	_pins_cache.clear()
+	_activity_cache.clear()
 
 var screen: PlayScreen
 
@@ -60,6 +69,13 @@ var _status := ""
 var _status_error := false
 var _bot_busy := false
 var _pending_preselect := ""
+## Termini propri per formato (`overrides` del sito): id -> {stakes, length}.
+var _overrides: Dictionary = {}
+## Campo "Your own gap": testo in modifica e validità (`K` del sito).
+var _gap_text := ""
+var _gap_editing := false
+## Deck proposti per il bot quando l'elenco dei deck era vuoto (id -> dizionario di BotMatch).
+var _bot_choices: Dictionary = {}
 var _shown: Array = [null] # mai uguale al primo elenco, anche vuoto
 
 var _grid: CardGrid
@@ -83,6 +99,9 @@ var _status_label: Label
 var _picker: DeckPicker
 var _picker_for := ""
 var _all: AllFormatsDialog
+var _terms: TermsDialog
+var _gap_edit: LineEdit
+var _gap_note: Label
 
 
 ## Griglia delle carte: `COLUMNS` per riga, larghe uguali, alte 4/3 della larghezza (mockup 3:4).
@@ -250,6 +269,120 @@ class AllFormatsDialog extends PopupPanel:
 			tick_requested.emit(id)
 
 
+## "Length and stakes for this format" del sito (`rw`): termini propri di un formato spuntato.
+class TermsDialog extends PopupPanel:
+	signal terms_changed(id: String, terms: Dictionary)
+	signal reset_requested(id: String)
+
+	var _id := ""
+	var _box: VBoxContainer
+
+	func _init() -> void:
+		var sb := StyleBoxFlat.new()
+		sb.bg_color = Color("#1c150e")
+		sb.border_color = Color(PlayScreen.GOLD, 0.5)
+		sb.set_border_width_all(1)
+		sb.set_corner_radius_all(14)
+		sb.shadow_color = Color(0, 0, 0, 0.8)
+		sb.shadow_size = 18
+		for side in ["left", "right"]:
+			sb.set("content_margin_" + side, 22)
+		for side in ["top", "bottom"]:
+			sb.set("content_margin_" + side, 18)
+		add_theme_stylebox_override("panel", sb)
+		transparent_bg = true
+		_box = VBoxContainer.new()
+		_box.custom_minimum_size = Vector2(400, 0)
+		_box.add_theme_constant_override("separation", 10)
+		add_child(_box)
+
+	func _label(text: String, size: int, color: Color, font: Font = null) -> Label:
+		var l := Label.new()
+		l.text = text
+		l.add_theme_font_size_override("font_size", size)
+		l.add_theme_color_override("font_color", color)
+		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		if font != null:
+			l.add_theme_font_override("font", font)
+		return l
+
+	## `o`: opzione del formato; `eff`: termini effettivi; `own`: termini propri; `lengths`:
+	## [[valore, etichetta, blurb]]; `others`: riepilogo dei termini comuni ("Any clock · Either stakes").
+	func open(o: Dictionary, eff: Dictionary, own: bool, ladder: bool, lengths: Array,
+			others: String, chip: Callable) -> void:
+		_id = str(o["id"])
+		var fmt := str(o.get("displayName", _id))
+		title = fmt
+		for c in _box.get_children():
+			_box.remove_child(c)
+			c.queue_free()
+		_box.add_child(_label(fmt, 18, PlayScreen.GOLD2, PlayScreen.cinzel(700, 1)))
+		_box.add_child(_label(TranslationServer.translate("Length and stakes for this format"), 13,
+			PlayScreen.DIM))
+		_box.add_child(_label(TranslationServer.translate("Length").to_upper(), 11, PlayScreen.DIM))
+		var lrow := HFlowContainer.new()
+		lrow.add_theme_constant_override("h_separation", 6)
+		var len_off: bool = ladder and eff["stakes"] == "ranked"
+		for l in lengths:
+			var b: Button = chip.call(str(l[1]), eff["length"] == l[0], len_off)
+			b.tooltip_text = str(l[2]) if l.size() > 2 else ""
+			b.pressed.connect(func() -> void:
+				terms_changed.emit(_id, {"stakes": eff["stakes"], "length": str(l[0])}))
+			lrow.add_child(b)
+		_box.add_child(lrow)
+		var note := ""
+		if ladder and eff["stakes"] == "ranked":
+			note = "Ranked's clock is fixed by its ladder, so this doesn't apply."
+		elif ladder and eff["stakes"] == "either":
+			note = "Casual games only — ranked uses the ladder's clock."
+		if note != "":
+			_box.add_child(_label(TranslationServer.translate(note), 12, PlayScreen.DIM))
+		if ladder:
+			_box.add_child(_label(TranslationServer.translate("Stakes").to_upper(), 11, PlayScreen.DIM))
+			if o.get("ranked") == true:
+				var srow := HBoxContainer.new()
+				srow.add_theme_constant_override("separation", 6)
+				for st in FindMatchPanel.STAKES:
+					var b: Button = chip.call(TranslationServer.translate(st[1]), eff["stakes"] == st[0], false)
+					b.pressed.connect(func() -> void:
+						terms_changed.emit(_id, {"stakes": st[0], "length": eff["length"]}))
+					srow.add_child(b)
+				_box.add_child(srow)
+			else:
+				_box.add_child(_label(TranslationServer.translate("Casual") + " · " +
+					(TranslationServer.translate("No %s ladder") % fmt), 13, PlayScreen.INK))
+		if own:
+			var same := Button.new()
+			same.text = TranslationServer.translate("Same as the others: ") + others
+			same.flat = true
+			same.alignment = HORIZONTAL_ALIGNMENT_LEFT
+			same.add_theme_font_size_override("font_size", 13)
+			same.add_theme_color_override("font_color", PlayScreen.GOLD2)
+			same.pressed.connect(func() -> void:
+				reset_requested.emit(_id)
+				hide())
+			_box.add_child(same)
+		var done := Button.new()
+		done.text = TranslationServer.translate("Done")
+		done.size_flags_horizontal = Control.SIZE_SHRINK_END
+		done.add_theme_font_size_override("font_size", 14)
+		done.pressed.connect(hide)
+		_box.add_child(done)
+		reset_size()
+		if not visible:
+			popup_centered()
+
+	func format_id() -> String:
+		return _id
+
+	## Bottone con il testo `text` (per i test).
+	func button(text: String) -> Button:
+		for b in find_children("*", "Button", true, false):
+			if (b as Button).text == text:
+				return b
+		return null
+
+
 func _init(owner_screen: PlayScreen = null) -> void:
 	screen = owner_screen
 	add_theme_constant_override("separation", 16)
@@ -270,6 +403,9 @@ func _ready() -> void:
 	var cat: Node = screen.catalog
 	if cat != null and cat.has_signal("texture_ready"):
 		cat.texture_ready.connect(_on_texture_ready)
+	var ses: Node = screen.session
+	if ses != null and ses.has_signal("signed_out"):
+		ses.signed_out.connect(_on_signed_out)
 	_load_pins()
 	_schedule_activity()
 	refresh()
@@ -340,6 +476,21 @@ func _build() -> void:
 	opts.add_child(_stakes_box)
 	_gap_box = _chip_group("rating_range", tr("Opponents within"), [])
 	opts.add_child(_gap_box)
+	var gline: HBoxContainer = _gap_box.get_meta("line")
+	_gap_edit = LineEdit.new()
+	_gap_edit.placeholder_text = tr("other")
+	_gap_edit.max_length = 4
+	_gap_edit.custom_minimum_size = Vector2(66, 0)
+	_gap_edit.alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_gap_edit.add_theme_font_size_override("font_size", 13)
+	_gap_edit.text_changed.connect(_on_gap_text)
+	_gap_edit.text_submitted.connect(func(_t: String) -> void: _commit_gap())
+	_gap_edit.focus_exited.connect(_commit_gap)
+	gline.add_child(_gap_edit)
+	_gap_note = Label.new()
+	_gap_note.add_theme_font_size_override("font_size", 12)
+	_gap_note.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	gline.add_child(_gap_note)
 
 	var spacer := Control.new()
 	spacer.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -418,6 +569,10 @@ func _build() -> void:
 	_picker.catalog = screen.catalog
 	_picker.picked.connect(_on_deck_picked)
 	add_child(_picker)
+	_terms = TermsDialog.new()
+	_terms.terms_changed.connect(_set_terms)
+	_terms.reset_requested.connect(_reset_terms)
+	add_child(_terms)
 	_all = AllFormatsDialog.new()
 	_all.tick_requested.connect(toggle)
 	_all.pin_requested.connect(_set_pin)
@@ -432,10 +587,14 @@ func _chip_group(group: String, label: String, items: Array) -> VBoxContainer:
 	l.add_theme_font_size_override("font_size", 11)
 	l.add_theme_color_override("font_color", PlayScreen.DIM)
 	box.add_child(l)
+	var line := HBoxContainer.new()
+	line.add_theme_constant_override("separation", 8)
+	box.add_child(line)
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 6)
-	box.add_child(row)
+	line.add_child(row)
 	box.set_meta("row", row)
+	box.set_meta("line", line)
 	box.set_meta("group", group)
 	_fill_chips(box, items)
 	return box
@@ -480,7 +639,7 @@ func _fill_chips(box: VBoxContainer, items: Array) -> void:
 
 func _chip_style(state: String) -> StyleBoxFlat:
 	var sb := StyleBoxFlat.new()
-	var on: bool = state in ["pressed", "hover_pressed"]
+	var on: bool = state in ["pressed", "hover_pressed", "disabled_on"]
 	sb.bg_color = Color(PlayScreen.GOLD, 0.18) if on else Color(1, 1, 1, 0.04)
 	sb.border_color = PlayScreen.GOLD if on else (Color(PlayScreen.GOLD, 0.5) if state == "hover" else PlayScreen.LINE)
 	sb.set_border_width_all(1)
@@ -491,6 +650,9 @@ func _chip_style(state: String) -> StyleBoxFlat:
 	sb.content_margin_bottom = 6
 	if state == "disabled":
 		sb.bg_color = Color(1, 1, 1, 0.02)
+	elif state == "disabled_on":
+		sb.bg_color = Color(PlayScreen.GOLD, 0.12)
+		sb.border_color = Color(PlayScreen.GOLD, 0.7)
 	return sb
 
 
@@ -650,8 +812,48 @@ func _now() -> float:
 	return float(screen.clock.call())
 
 
-## Motivo per cui "Find match" è spento ("" se è acceso), testi del sito (`oe`) più il deck.
+## true quando `GET /api/queue` è letta: prima ranked e ladder non si conoscono e il corpo della
+## coda sarebbe sbagliato (il sito: `W = M ? tS(M, j) : null`).
+func queue_loaded() -> bool:
+	var fo: Variant = _queue_info().get("formatOptions")
+	return fo is Array and not fo.is_empty()
+
+
+## Limiti di "Opponents within" (`ratingRangeBounds`, 25–1000).
+func gap_bounds() -> Vector2i:
+	var b: Variant = _queue_info().get("ratingRangeBounds")
+	if b is Dictionary and (b.get("min") is int or b.get("min") is float) \
+			and (b.get("max") is int or b.get("max") is float):
+		return Vector2i(int(b["min"]), int(b["max"]))
+	return Vector2i(Settings_GAP_MIN, Settings_GAP_MAX)
+
+
+func _gap_valid(v: int) -> bool:
+	var b := gap_bounds()
+	return v == 0 or (v >= b.x and v <= b.y)
+
+
+## true se il gap si applica: un formato spuntato ranked con stakes diverso da casual (`Qx`).
+func gap_applies() -> bool:
+	if not any_ladder():
+		return false
+	return _ticked.any(func(id: String) -> bool:
+		var o := _option(id)
+		return o.get("ranked") == true and effective_terms(id)["stakes"] != "casual")
+
+
+## Gap in modifica non valido (`K` del sito).
+func _gap_bad() -> bool:
+	if not _gap_editing or _gap_text == "":
+		return false
+	return not (_gap_text.is_valid_int() and _gap_valid(_gap_text.to_int()) and _gap_text.to_int() > 0)
+
+
+## Motivo per cui "Find match" è spento ("" se è acceso): testi del sito (`oe`). Il deck non
+## blocca: il sito lo sceglie anche nel tavolo abbinato.
 func hint_text() -> String:
+	if not queue_loaded():
+		return tr("Loading…")
 	var ticked_opts := _ticked.map(_option).filter(func(o: Dictionary) -> bool: return not o.is_empty())
 	if ticked_opts.is_empty():
 		return tr("Tick at least one format.")
@@ -659,10 +861,48 @@ func hint_text() -> String:
 		return tr("Matchmaking is paused.")
 	if _mm_num("busy_until") > _now():
 		return tr("New games are paused for a moment.")
-	for o in ticked_opts:
-		if _needs_deck(o) and deck_for(str(o["id"])) == "":
-			return tr("Choose a %s deck") % str(o.get("displayName", o["id"]))
+	if gap_applies() and (_gap_bad() or not _gap_valid(_gap)):
+		var b := gap_bounds()
+		return tr("Enter %d to %d.") % [b.x, b.y]
 	return ""
+
+
+## Suggerimento (non blocca): il primo formato spuntato che vuole un deck e non ce l'ha.
+func suggestion_text() -> String:
+	for id in _ticked:
+		var o := _option(id)
+		if not o.is_empty() and _needs_deck(o) and deck_for(id) == "":
+			return tr("Choose a %s deck") % str(o.get("displayName", id))
+	return ""
+
+
+## Termini effettivi del formato `id` (`Wx` del sito): propri o comuni; con un ladder i formati
+## non ranked sono sempre casual, senza ladder "either".
+func effective_terms(id: String) -> Dictionary:
+	var r: Dictionary = _overrides.get(id, {"stakes": _stakes, "length": _length})
+	if not any_ladder():
+		return {"stakes": "either", "length": r["length"]}
+	if _option(id).get("ranked") == true:
+		return {"stakes": r["stakes"], "length": r["length"]}
+	return {"stakes": "casual", "length": r["length"]}
+
+
+func _length_label(v: String) -> String:
+	var lo: Variant = _queue_info().get("lengthOptions")
+	for l in (lo if lo is Array and not lo.is_empty() else LENGTHS_FALLBACK):
+		if l is Dictionary and str(l.get("value", "")) == v:
+			return str(l.get("label", v))
+	return v
+
+
+## Riepilogo dei termini (`lS` del sito): ["Ranked", "ladder clock"] oppure [durata, stakes].
+func terms_summary(t: Dictionary) -> Array:
+	var clock := tr("Any clock") if t["length"] == "any" else _length_label(t["length"])
+	if t["stakes"] == "ranked":
+		return [tr("Ranked"), tr("ladder clock")]
+	if any_ladder():
+		return [clock, {"casual": tr("Casual"), "either": tr("Either stakes")}.get(t["stakes"], tr("Casual"))]
+	return [clock, tr("Casual")]
 
 
 func can_find() -> bool:
@@ -724,6 +964,9 @@ func _on_deck_picked(deck_id: String) -> void:
 	var id := _picker_for
 	_picker_for = ""
 	if id == BOT_PICK:
+		if _bot_choices.has(deck_id):
+			_start_bot(_bot_choices[deck_id])
+			return
 		var d := _deck(deck_id)
 		if d != null:
 			_start_bot(_bot_dict(d))
@@ -744,7 +987,104 @@ func _on_chip(group: String, value: Variant) -> void:
 			_stakes = str(value)
 		"rating_range":
 			_gap = int(value)
+			_gap_editing = false
+			_gap_text = ""
+	if group in ["length", "stakes"]:
+		# Come `Xx`: i termini propri uguali ai nuovi comuni non sono più propri.
+		for id in _overrides.keys():
+			if _overrides[id]["stakes"] == _stakes and _overrides[id]["length"] == _length:
+				_overrides.erase(id)
 	_changed()
+
+
+## Termini propri del formato `id` (`Jx`): uguali ai comuni = nessun termine proprio.
+func _set_terms(id: String, t: Dictionary) -> void:
+	if t["stakes"] == _stakes and t["length"] == _length:
+		_overrides.erase(id)
+	else:
+		_overrides[id] = {"stakes": str(t["stakes"]), "length": str(t["length"])}
+	_changed()
+	_open_terms_dialog(id, false)
+
+
+func _reset_terms(id: String) -> void:
+	_overrides.erase(id)
+	_changed()
+
+
+func open_terms(id: String) -> void:
+	_open_terms_dialog(id, true)
+
+
+func _open_terms_dialog(id: String, force: bool) -> void:
+	var o := _option(id)
+	if o.is_empty() or _locked() or not (id in _ticked):
+		return
+	if not force and not (_terms.visible and _terms.format_id() == id):
+		return
+	var common := terms_summary({"stakes": _stakes if any_ladder() else "either", "length": _length})
+	_terms.open(o, effective_terms(id), _overrides.has(id), any_ladder(), _lengths(),
+		"%s · %s" % common, func(text: String, on: bool, off: bool) -> Button:
+			var b := Button.new()
+			b.text = text
+			b.toggle_mode = true
+			b.button_pressed = on
+			b.disabled = off
+			b.focus_mode = Control.FOCUS_NONE
+			b.add_theme_font_override("font", PlayScreen.inter(600))
+			b.add_theme_font_size_override("font_size", 13)
+			b.add_theme_color_override("font_pressed_color", PlayScreen.GOLD2)
+			b.add_theme_color_override("font_hover_pressed_color", PlayScreen.GOLD2)
+			for st in ["normal", "hover", "pressed", "hover_pressed", "focus", "disabled"]:
+				b.add_theme_stylebox_override(st, _chip_style(st))
+			return b)
+
+
+func terms_dialog() -> TermsDialog:
+	return _terms
+
+
+func _lengths() -> Array:
+	var out := []
+	var lo: Variant = _queue_info().get("lengthOptions")
+	for l in (lo if lo is Array and not lo.is_empty() else LENGTHS_FALLBACK):
+		if l is Dictionary:
+			out.append([str(l.get("value", "")), str(l.get("label", "")), str(l.get("blurb", ""))])
+	return out
+
+
+## Campo "Your own gap": solo cifre, al massimo 4 (come `cw` del sito).
+func _on_gap_text(t: String) -> void:
+	var digits := ""
+	for ch in t:
+		if ch >= "0" and ch <= "9":
+			digits += ch
+	digits = digits.substr(0, 4)
+	if digits != t:
+		_gap_edit.text = digits
+		_gap_edit.caret_column = digits.length()
+	_gap_text = digits
+	_gap_editing = true
+	refresh()
+
+
+## Conferma del gap scritto (Invio o uscita dal campo): valido → diventa il gap, altrimenti si
+## torna al valore di prima.
+func _commit_gap() -> void:
+	if not _gap_editing:
+		return
+	_gap_editing = false
+	var t := _gap_text
+	_gap_text = ""
+	if t != "" and t.is_valid_int() and t.to_int() > 0 and _gap_valid(t.to_int()):
+		_gap = t.to_int()
+		_changed()
+		return
+	refresh()
+
+
+func gap_edit() -> LineEdit:
+	return _gap_edit
 
 
 func _changed() -> void:
@@ -761,7 +1101,11 @@ func _on_find() -> void:
 		var o := _option(id)
 		if o.is_empty():
 			continue
-		sel.append({"format_id": id, "deck_id": deck_for(id), "ranked": o.get("ranked") == true})
+		var e := {"format_id": id, "deck_id": deck_for(id), "ranked": o.get("ranked") == true}
+		if _overrides.has(id):
+			e["stakes"] = _overrides[id]["stakes"]
+			e["length"] = _overrides[id]["length"]
+		sel.append(e)
 	_set_status("")
 	var mm: Node = screen.matchmaking
 	if mm == null or not mm.has_method("join"):
@@ -794,13 +1138,15 @@ func _on_bot() -> void:
 		_picker_for = BOT_PICK
 		_picker.open(all, tr("Choose your deck"))
 		return
-	# Nessun deck: un ospite riceve il deck di prova (60 Forest), come la home di prima.
+	# Elenco vuoto (forse non ancora arrivato o fallito): si rilegge. Si parte da soli solo con il
+	# deck di prova appena creato per l'ospite; altrimenti l'utente sceglie dall'elenco letto.
 	_bot_busy = true
 	_set_status(tr("Loading decks…"))
-	var list: Array = await screen.practice_decks.call()
+	var r: Variant = await screen.practice_decks.call()
 	if not is_instance_valid(self):
 		return
 	_bot_busy = false
+	var list: Array = r.get("decks", []) if r is Dictionary else []
 	if list.is_empty():
 		_set_status(BotMatch.last_error if BotMatch.last_error != "" \
 			else tr("Build a deck on endstep.cc to play vs bot."), true)
@@ -808,7 +1154,20 @@ func _on_bot() -> void:
 	var dk: Node = screen.decks
 	if dk != null and dk.has_method("load_list"):
 		dk.load_list()
-	_start_bot(list[0])
+	if r.get("created") == true:
+		_set_status("")
+		_start_bot(list[0])
+		return
+	_set_status("")
+	_bot_choices.clear()
+	var shown: Array[Deck] = []
+	for d in list:
+		if d is Dictionary and str(d.get("id", "")) != "":
+			_bot_choices[str(d["id"])] = d
+			shown.append(Deck.from_dict({"id": d["id"], "name": d.get("name", ""),
+				"format": d.get("format", ""), "formatId": d.get("formatId", "")}))
+	_picker_for = BOT_PICK
+	_picker.open(shown, tr("Choose your deck"))
 
 
 static func _bot_dict(d: Deck) -> Dictionary:
@@ -823,6 +1182,7 @@ func _start_bot(deck: Dictionary) -> void:
 	if not is_instance_valid(self):
 		return
 	_bot_busy = false
+	_bot_choices.clear()
 	var id := str(r.get("match_id", ""))
 	if id == "":
 		_set_status(str(r.get("error", "")), true)
@@ -967,6 +1327,7 @@ func activity_query() -> String:
 	var stakes := _stakes if any_ladder() else "either"
 	var length := _length
 	var ranges := {}
+	var terms := {}
 	var you: Variant = _queue_info().get("you")
 	if searching() and you is Dictionary and you.get("formats") is Array:
 		formats = (you["formats"] as Array).map(func(f): return str(f))
@@ -974,13 +1335,20 @@ func activity_query() -> String:
 		length = str(you.get("length", length))
 		if you.get("ratingRange") is Dictionary:
 			ranges = you["ratingRange"]
+		if you.get("intents") is Array:
+			for it in you["intents"]:
+				if it is Dictionary:
+					terms[str(it.get("format", ""))] = {"stakes": str(it.get("stakes", "")),
+						"length": str(it.get("length", ""))}
 	else:
 		for id in _ticked:
 			var o := _option(id)
 			if o.is_empty():
 				continue
 			formats.append(id)
-			if _gap > 0 and o.get("ranked") == true and stakes != "casual" and any_ladder():
+			var t := effective_terms(id)
+			terms[id] = t
+			if _gap > 0 and o.get("ranked") == true and t["stakes"] != "casual":
 				ranges[id] = _gap
 	if formats.is_empty():
 		return ""
@@ -993,6 +1361,13 @@ func activity_query() -> String:
 			r.append("%s:%d" % [f, int(ranges[f])])
 	if not r.is_empty():
 		parts.append("range=" + ",".join(r).uri_encode())
+	var tt := []
+	for f in formats:
+		var t: Variant = terms.get(f)
+		if t is Dictionary and (t["stakes"] != stakes or t["length"] != length):
+			tt.append("%s:%s:%s" % [f, t["stakes"], t["length"]])
+	if not tt.is_empty():
+		parts.append("terms=" + ",".join(tt).uri_encode())
 	return "&".join(parts)
 
 
@@ -1005,7 +1380,8 @@ func _schedule_activity() -> void:
 
 
 func _fetch_activity(q: String) -> void:
-	var c: Variant = _activity_cache.get(q)
+	var key := _user_id() + "\n" + q
+	var c: Variant = _activity_cache.get(key)
 	if c is Dictionary and _now() - float(c["at"]) < ACTIVITY_TTL:
 		_activity_key = q
 		apply_activity(c["data"])
@@ -1022,10 +1398,33 @@ func _fetch_activity(q: String) -> void:
 	if not r.ok or not (r.data is Dictionary):
 		Log.warn("play: queue/activity non letta (HTTP %d, %s)" % [r.status, r.error])
 		return
-	_activity_cache[q] = {"at": _now(), "data": r.data}
+	_cache_activity(key, r.data)
 	if activity_query() == q:
 		_activity_key = q
 		apply_activity(r.data)
+
+
+## Al massimo `ACTIVITY_CACHE_MAX` risposte: prima le scadute, poi le più vecchie.
+func _cache_activity(key: String, data: Dictionary) -> void:
+	var t := _now()
+	for k in _activity_cache.keys():
+		if t - float(_activity_cache[k]["at"]) >= ACTIVITY_TTL:
+			_activity_cache.erase(k)
+	while _activity_cache.size() >= ACTIVITY_CACHE_MAX:
+		var oldest := ""
+		for k in _activity_cache:
+			if oldest == "" or float(_activity_cache[k]["at"]) < float(_activity_cache[oldest]["at"]):
+				oldest = k
+		_activity_cache.erase(oldest)
+	_activity_cache[key] = {"at": t, "data": data}
+
+
+func activity_cache_size() -> int:
+	return _activity_cache.size()
+
+
+func _on_signed_out() -> void:
+	clear_caches()
 
 
 ## Partite recenti e rating da una risposta di `queue/activity` (`{games, ratings, windowHours}`).
@@ -1084,6 +1483,7 @@ func refresh() -> void:
 				card.toggle_requested.connect(toggle.bind(id))
 				card.choose_requested.connect(open_deck_picker.bind(id))
 				card.pin_requested.connect(func(on: bool) -> void: _set_pin(id, on))
+				card.terms_requested.connect(open_terms.bind(id))
 				_cards[id] = card
 				_grid.add_child(card)
 		for i in shown.size():
@@ -1107,7 +1507,14 @@ func refresh() -> void:
 			art = screen.catalog.texture(d.cover, "artCrop")
 			if art == _placeholder():
 				art = null
-		card.set_state(id in _ticked, id in pins, d.name if d != null else "", _rating(id), locked, art)
+		var eff := effective_terms(id)
+		# Rating solo su carta spuntata, formato ranked e stakes diverso da casual (come il sito).
+		var shows_rating: bool = id in _ticked and card.option.get("ranked") == true \
+			and eff["stakes"] != "casual" and any_ladder()
+		card.set_state(id in _ticked, id in pins, d.name if d != null else "",
+			_rating(id) if shows_rating else -1, locked, art)
+		var sm := terms_summary(eff)
+		card.set_terms("%s · %s" % sm, _overrides.has(id), id in _ticked)
 	_more.disabled = locked
 	_more_link.disabled = locked
 	# Opzioni.
@@ -1127,19 +1534,49 @@ func refresh() -> void:
 	var ladder := any_ladder()
 	_stakes_box.visible = ladder
 	_gap_box.visible = ladder
-	var gap_applies := _ticked.any(func(id: String) -> bool:
-		return _option(id).get("ranked") == true and _stakes != "casual")
+	var applies := gap_applies()
+	var presets := gaps.map(func(g: Array) -> int: return int(g[0]))
+	var own_gap := _gap > 0 and not (_gap in presets)
 	for k in _chips:
 		var b: Button = _chips[k]
 		var parts: PackedStringArray = str(k).split("/")
 		var cur: String = {"length": _length, "stakes": _stakes, "rating_range": str(_gap)}[parts[0]]
-		b.set_pressed_no_signal(parts[1] == cur)
+		var on := parts[1] == cur and not (parts[0] == "rating_range" and _gap_editing)
+		b.set_pressed_no_signal(on)
 		b.disabled = locked
 		if parts[0] == "length" and ladder and _stakes == "ranked":
 			b.disabled = true
 			b.tooltip_text = tr("Ranked's clock is fixed by its ladder, so this doesn't apply.")
-		if parts[0] == "rating_range" and not gap_applies:
+		if parts[0] == "rating_range" and not applies:
 			b.disabled = true
+		# Spenta ma scelta: resta evidenziata (lo stile "disabled" non copre "pressed").
+		b.add_theme_stylebox_override("disabled", _chip_style("disabled_on" if on else "disabled"))
+		b.add_theme_color_override("font_disabled_color",
+			Color(PlayScreen.GOLD2, 0.8) if on else Color(PlayScreen.DIM, 0.7))
+	var gb := gap_bounds()
+	_gap_edit.tooltip_text = tr("Your own gap, %d to %d") % [gb.x, gb.y]
+	_gap_edit.editable = not locked and applies
+	if not _gap_edit.has_focus() and not _gap_editing:
+		_gap_edit.text = str(_gap) if own_gap else ""
+	var gap_on := own_gap or (_gap_editing and _gap_text != "")
+	for st in ["normal", "focus", "read_only"]:
+		var sb := _chip_style("pressed" if gap_on else "normal")
+		sb.set_corner_radius_all(999)
+		if _gap_bad():
+			sb.border_color = PlayScreen.RED
+		_gap_edit.add_theme_stylebox_override(st, sb)
+	_gap_edit.add_theme_color_override("font_color", PlayScreen.GOLD2 if gap_on else PlayScreen.INK)
+	_gap_edit.add_theme_color_override("font_uneditable_color",
+		Color(PlayScreen.GOLD2, 0.8) if gap_on else Color(PlayScreen.DIM, 0.7))
+	if _gap_bad():
+		_gap_note.text = tr("Enter %d to %d") % [gb.x, gb.y]
+		_gap_note.add_theme_color_override("font_color", PlayScreen.RED)
+	elif not applies:
+		_gap_note.text = tr("Ranked only")
+		_gap_note.add_theme_color_override("font_color", PlayScreen.DIM)
+	else:
+		_gap_note.text = ""
+	_gap_note.visible = _gap_note.text != ""
 	# Bottoni e righe.
 	_go_row.visible = not on_search
 	_search_row.visible = on_search
@@ -1147,6 +1584,8 @@ func refresh() -> void:
 	_bot_btn.disabled = _bot_busy or on_search
 	_leave_btn.disabled = _status_mm() != "searching"
 	var why := hint_text()
+	if why == "":
+		why = suggestion_text()
 	_hint.text = why if why != "" else activity_text()
 	_hint.add_theme_color_override("font_color", PlayScreen.DIM)
 	_activity_label.text = activity_text() if on_search else ""
@@ -1161,6 +1600,8 @@ func refresh() -> void:
 	set_process(on_search or _activity_due >= 0.0)
 	if _all.visible:
 		_all.set_options(options(), _ticked, pins)
+	if _terms.visible and not (_terms.format_id() in _ticked):
+		_terms.hide()
 
 
 ## Formati in coda durante la ricerca (`you.formats`, altrimenti quelli spuntati).
@@ -1261,6 +1702,8 @@ func _load_settings() -> void:
 	_stakes = k if k is String else "either"
 	var g: Variant = s.get_value("play", "rating_range")
 	_gap = int(g) if g is int or g is float else 0
+	var t: Variant = s.get_value("play", "terms")
+	_overrides = (t as Dictionary).duplicate(true) if t is Dictionary else {}
 
 
 func _save_settings() -> void:
@@ -1272,6 +1715,7 @@ func _save_settings() -> void:
 	s.set_value("play", "length", _length)
 	s.set_value("play", "stakes", _stakes)
 	s.set_value("play", "rating_range", _gap)
+	s.set_value("play", "terms", _overrides.duplicate(true))
 
 
 # --- accesso per i test --------------------------------------------------------------------------

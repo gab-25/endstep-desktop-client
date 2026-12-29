@@ -5,9 +5,11 @@ extends GutTest
 
 const FIX := "res://tests/fixtures/lobby/"
 const SETTINGS_PATH := "user://test_find_match.cfg"
+const MatchmakingScript := preload("res://src/services/matchmaking.gd")
 
 
 class FakeSession extends Node:
+	signal signed_out()
 	var api: ApiClient = null
 	var socket: Node = null
 	var user: Dictionary = {"id": "u1", "username": "Gab25"}
@@ -97,12 +99,17 @@ var play: PlayScreen
 var now := 1000.0
 var bot_calls: Array = []
 var bot_result := {"match_id": "m1", "error": "", "resumed": false}
+var practice := {"decks": [], "created": false}
+var practice_calls := 0
 
 
 func before_each() -> void:
 	now = 1000.0
 	bot_calls = []
 	bot_result = {"match_id": "m1", "error": "", "resumed": false}
+	practice = {"decks": [], "created": false}
+	practice_calls = 0
+	FindMatchPanel.clear_caches()
 	DirAccess.remove_absolute(SETTINGS_PATH)
 	session = FakeSession.new()
 	add_child_autofree(session)
@@ -163,6 +170,9 @@ func _make(size := Vector2(1280, 720)) -> PlayScreen:
 	p.start_bot = func(deck: Dictionary) -> Dictionary:
 		bot_calls.append(deck)
 		return bot_result
+	p.practice_decks = func() -> Dictionary:
+		practice_calls += 1
+		return practice
 	host = Control.new()
 	host.size = size
 	add_child_autofree(host)
@@ -191,25 +201,57 @@ func test_select_multiple_formats() -> void:
 	assert_eq(f.format_card("Modern").choose_button().text, "Choose")
 
 
+## Il deck non blocca (decisione del coordinatore, come il sito): basta un formato spuntato.
 func test_find_disabled_without_deck() -> void:
 	var f := _panel()
 	assert_true(f.find_button().disabled, "nessun formato spuntato")
 	assert_eq(f.hint_text(), "Tick at least one format.")
 	f.format_card("Pauper").toggle_requested.emit()
-	assert_true(f.find_button().disabled, "Pauper senza deck")
-	assert_eq(f.hint_text(), "Choose a Pauper deck")
+	assert_false(f.find_button().disabled, "Pauper senza deck: si può cercare")
+	assert_eq(f.hint_text(), "")
+	assert_eq(f.suggestion_text(), "Choose a Pauper deck", "resta un suggerimento")
 	f.set_deck("Pauper", "d1")
-	assert_false(f.find_button().disabled)
+	assert_eq(f.suggestion_text(), "")
 	assert_eq(f.format_card("Pauper").deck_text(), "Elves")
 	assert_eq(f.format_card("Pauper").choose_button().text, "Change")
 	f.format_card("Modern").toggle_requested.emit()
-	assert_true(f.find_button().disabled, "ogni formato spuntato vuole il suo deck")
-	f.set_deck("Modern", "d2")
 	assert_false(f.find_button().disabled)
+	f.find_button().pressed.emit()
+	await wait_process_frames(1)
+	assert_eq(mm.joins[0]["selection"][1], {"format_id": "Modern", "deck_id": "", "ranked": true},
+		"senza deck: deck_id vuoto, queue_body non lo mette in decks")
+	var body := MatchmakingScript.queue_body(mm.joins[0]["selection"], "either", "any", 0)
+	assert_eq(body["decks"], {"Pauper": "d1"})
+	mm.cancel()
 	mm.cooldown_until = now + 60.0
 	f.refresh()
 	assert_true(f.find_button().disabled, "coda ferma per il cooldown")
 	assert_eq(f.hint_text(), "Matchmaking is paused.")
+
+
+## Prima di GET /api/queue ranked e ladder non si conoscono: niente "Find match" (IMPORTANT 1).
+func test_find_waits_for_queue_info() -> void:
+	settings.set_value("play", "stakes", "ranked")
+	settings.set_value("play", "rating_range", 200)
+	lobby.queue_info = {}
+	play = _make()
+	var f := _panel()
+	f.format_card("Pauper").toggle_requested.emit()
+	assert_true(f.find_button().disabled, "coda non letta")
+	assert_eq(f.hint_text(), "Loading…")
+	f.find_button().pressed.emit()
+	await wait_process_frames(1)
+	assert_eq(mm.joins.size(), 0)
+	lobby.queue_info = JsonUtil.parse(FileAccess.get_file_as_string(FIX + "queue_get.json"))
+	lobby.list_updated.emit("queue")
+	assert_false(f.find_button().disabled)
+	f.find_button().pressed.emit()
+	await wait_process_frames(1)
+	var j: Dictionary = mm.joins[0]
+	var body := MatchmakingScript.queue_body(j["selection"], j["stakes"], j["length"], j["rating_range"],
+		j["ladder"])
+	assert_eq(body["stakes"], "ranked")
+	assert_eq(body["ratingRange"], {"Pauper": 200}, "ranked e gap arrivano davvero al server")
 
 
 func test_find_calls_join_with_selection() -> void:
@@ -264,6 +306,7 @@ func test_choices_persist_in_settings() -> void:
 	assert_eq(settings.get_value("play", "length"), "any")
 	assert_eq(settings.get_value("play", "stakes"), "either")
 	assert_eq(settings.get_value("play", "rating_range"), 0)
+	assert_eq(settings.get_value("play", "terms"), {})
 	var f := _panel()
 	f.format_card("Pauper").toggle_requested.emit()
 	f.set_deck("Pauper", "d1")
@@ -383,6 +426,12 @@ func test_ratings_on_ticked_ranked_cards() -> void:
 	f.format_card("Pauper").toggle_requested.emit()
 	assert_eq(f.format_card("Pauper").rating_text(), "1,200", "solo il numero, come il sito")
 	assert_eq(f.format_card("Modern").rating_text(), "Ranked", "non spuntata: niente rating")
+	f.chip("stakes", "casual").pressed.emit()
+	assert_eq(f.format_card("Pauper").rating_text(), "Ranked", "stakes casual: niente rating")
+	f.chip("stakes", "either").pressed.emit()
+	f.terms_dialog()
+	f._set_terms("Pauper", {"stakes": "casual", "length": "any"})
+	assert_eq(f.format_card("Pauper").rating_text(), "Ranked", "termini propri casual: niente rating")
 	assert_eq(f.format_card("Commander").rating_text(), "Casual")
 	assert_eq(f.activity_text(), "1074 games matching these settings in the last 2 hours")
 
@@ -466,3 +515,155 @@ func test_shell_declares_play_interest() -> void:
 	s.show_screen("decks")
 	assert_false(lobby.owners.has("screen"), "fuori da Gioca nessun elenco")
 	await wait_process_frames(1)
+
+
+## Elenco dei deck vuoto (non arrivato o fallito): mai un deck non scelto (IMPORTANT 3).
+func test_vs_bot_with_empty_list_asks_to_choose() -> void:
+	decks.decks = []
+	practice = {"decks": [{"id": "x1", "name": "Real deck", "format": "constructed",
+		"formatId": "Modern", "commanders": 0}, {"id": "x2", "name": "Other", "format": "commander",
+		"formatId": "Commander", "commanders": 1}], "created": false}
+	play = _make()
+	var f := _panel()
+	f.bot_button().pressed.emit()
+	await wait_process_frames(2)
+	assert_eq(practice_calls, 1)
+	assert_eq(bot_calls.size(), 0, "nessuna partita senza scelta")
+	var picker := f.deck_picker()
+	assert_true(picker.visible)
+	assert_eq(picker.deck_ids(), ["x1", "x2"])
+	picker.pick("x2")
+	await wait_process_frames(2)
+	assert_eq(bot_calls, [practice["decks"][1]], "il dizionario intero, con i comandanti")
+	assert_eq(shell.games, ["m1"])
+
+
+## Solo il deck di prova appena creato per l'ospite fa partire la partita da sola.
+func test_vs_bot_guest_practice_deck_starts() -> void:
+	decks.decks = []
+	practice = {"decks": [{"id": "p1", "name": "Practice vs bot", "format": "constructed",
+		"formatId": "casual", "commanders": 0}], "created": true}
+	play = _make()
+	var f := _panel()
+	f.bot_button().pressed.emit()
+	await wait_process_frames(2)
+	assert_eq(bot_calls.size(), 1)
+	assert_eq(bot_calls[0]["id"], "p1")
+	assert_false(f.deck_picker().visible)
+	assert_eq(decks.loads, 1, "l'elenco si rilegge con il deck nuovo")
+
+
+## "Your own gap, 25 to 1000" (U18, `cw` del sito).
+func test_custom_gap() -> void:
+	var f := _panel()
+	f.format_card("Pauper").toggle_requested.emit()
+	var e := f.gap_edit()
+	assert_eq(e.tooltip_text, "Your own gap, 25 to 1000")
+	assert_true(e.editable)
+	e.text = "5"
+	e.text_changed.emit("5")
+	assert_eq(f.hint_text(), "Enter 25 to 1000.")
+	assert_true(f.find_button().disabled)
+	e.text = "12a3"
+	e.text_changed.emit("12a3")
+	assert_eq(e.text, "123", "solo cifre")
+	assert_eq(f.hint_text(), "")
+	e.text = "1500"
+	e.text_changed.emit("1500")
+	e.text_submitted.emit("1500")
+	assert_eq(settings.get_value("play", "rating_range"), 0, "fuori dai limiti: si torna a prima")
+	assert_eq(e.text, "")
+	e.text = "300"
+	e.text_changed.emit("300")
+	e.text_submitted.emit("300")
+	assert_eq(settings.get_value("play", "rating_range"), 300)
+	assert_eq(e.text, "300")
+	for g in [100, 200, 400, 0]:
+		assert_false(f.chip("rating_range", g).button_pressed, "nessun preset acceso")
+	f.find_button().pressed.emit()
+	await wait_process_frames(1)
+	assert_eq(mm.joins[0]["rating_range"], 300)
+	mm.cancel()
+	# Solo con un formato ranked non casual: altrimenti "Ranked only".
+	f.format_card("Pauper").toggle_requested.emit()
+	f.format_card("Commander").toggle_requested.emit()
+	assert_false(e.editable)
+	assert_false(f.gap_applies())
+
+
+## "Length and stakes for this format" e "Same as the others: " (U17, `rw` del sito).
+func test_terms_per_format() -> void:
+	var f := _panel()
+	f.format_card("Pauper").toggle_requested.emit()
+	f.format_card("Commander").toggle_requested.emit()
+	var card := f.format_card("Pauper")
+	assert_true(card.terms_button().is_visible_in_tree())
+	assert_eq(card.terms_button().text, "Any clock · Either stakes")
+	assert_eq(f.format_card("Commander").terms_button().text, "Any clock · Casual",
+		"senza ladder: sempre casual")
+	assert_false(f.format_card("Modern").terms_button().is_visible_in_tree(), "solo spuntate")
+	card.terms_button().pressed.emit()
+	var dlg := f.terms_dialog()
+	assert_true(dlg.visible)
+	assert_eq(dlg.title, "Pauper")
+	assert_not_null(dlg.button("Quick"))
+	dlg.button("Quick").pressed.emit()
+	assert_eq(card.terms_button().text, "Quick · Either stakes")
+	dlg.button("Ranked").pressed.emit()
+	assert_eq(card.terms_button().text, "Ranked · ladder clock")
+	assert_eq(settings.get_value("play", "terms"), {"Pauper": {"stakes": "ranked", "length": "quick"}})
+	assert_not_null(dlg.button("Same as the others: Any clock · Either stakes"))
+	assert_true(dlg.button("Quick").disabled, "Ranked: la durata la fissa il ladder")
+	f.format_card("Commander").terms_button().pressed.emit()
+	assert_eq(dlg.title, "Commander")
+	assert_null(dlg.button("Ranked"), "senza ladder niente Stakes")
+	dlg.hide()
+	f.find_button().pressed.emit()
+	await wait_process_frames(1)
+	var sel: Array = mm.joins[0]["selection"]
+	assert_eq(sel[0]["stakes"], "ranked")
+	assert_eq(sel[0]["length"], "quick")
+	assert_false(sel[1].has("stakes"), "Commander segue i termini comuni")
+	var body := MatchmakingScript.queue_body(sel, "either", "any", 0)
+	assert_eq(body["intents"][0], {"format": "Pauper", "stakes": "ranked", "length": "quick"})
+	mm.cancel()
+	# Termini comuni uguali a quelli propri: non sono più propri (`Xx`).
+	f.chip("stakes", "ranked").pressed.emit()
+	f.chip("length", "quick").pressed.emit()
+	assert_eq(settings.get_value("play", "terms"), {})
+	f.chip("stakes", "either").pressed.emit()
+	f.format_card("Pauper").terms_button().pressed.emit()
+	f.terms_dialog().button("Long").pressed.emit()
+	f.terms_dialog().button("Same as the others: Quick · Either stakes").pressed.emit()
+	assert_eq(settings.get_value("play", "terms"), {})
+	assert_false(f.terms_dialog().visible)
+	assert_string_contains(f.activity_query(), "terms=", "Commander casual differisce dai comuni")
+
+
+## Durante la ricerca le scelte restano evidenziate anche se spente.
+func test_searching_keeps_pills_highlighted() -> void:
+	var f := _panel()
+	f.format_card("Pauper").toggle_requested.emit()
+	f.chip("stakes", "ranked").pressed.emit()
+	f.chip("rating_range", 200).pressed.emit()
+	f.find_button().pressed.emit()
+	await wait_process_frames(1)
+	var b := f.chip("rating_range", 200)
+	assert_true(b.disabled)
+	assert_true(b.button_pressed)
+	var on: StyleBoxFlat = b.get_theme_stylebox("disabled")
+	var off: StyleBoxFlat = f.chip("rating_range", 100).get_theme_stylebox("disabled")
+	assert_ne(on.border_color, off.border_color, "la scelta si distingue dalle altre")
+	assert_eq(b.get_theme_color("font_disabled_color").r8, PlayScreen.GOLD2.r8)
+
+
+## Cache di pin e attività: per utente, svuotate all'uscita e limitate.
+func test_caches_cleared_and_bounded() -> void:
+	var f := _panel()
+	for i in 40:
+		f._cache_activity("u1\nq%d" % i, {"games": i})
+	assert_lte(f.activity_cache_size(), FindMatchPanel.ACTIVITY_CACHE_MAX)
+	FindMatchPanel._pins_cache["u1"] = ["Pauper"]
+	session.signed_out.emit()
+	assert_eq(f.activity_cache_size(), 0)
+	assert_eq(FindMatchPanel._pins_cache, {})

@@ -42,11 +42,14 @@ var clock: Callable = func() -> float: return Time.get_unix_time_from_system()
 var start_bot: Callable = func(deck: Dictionary) -> Dictionary:
 	var id: String = await BotMatch.start(deck)
 	return {"match_id": id, "error": BotMatch.last_error, "resumed": BotMatch.resumed}
-## Deck di prova per un ospite senza deck: `() -> Array` di dizionari come `BotMatch.playable_decks`.
-var practice_decks: Callable = func() -> Array:
+## Deck per "Play vs bot" quando l'elenco dei deck è vuoto: `() -> {decks: Array, created: bool}`,
+## con i dizionari di `BotMatch.playable_decks`; `created` se è appena nato il deck di prova
+## dell'ospite (l'unico caso in cui la partita parte senza una scelta dell'utente).
+var practice_decks: Callable = func() -> Dictionary:
 	var u: Variant = session.get("user") if session != null else null
 	var guest := BotMatch.is_guest(u if u is Dictionary else {})
-	return await BotMatch.playable_decks(null, guest)
+	var list: Array = await BotMatch.playable_decks(null, guest)
+	return {"decks": list, "created": BotMatch.created_practice}
 
 var _tab := "find"
 var _tab_buttons: Dictionary = {}

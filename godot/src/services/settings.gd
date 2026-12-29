@@ -22,7 +22,9 @@ const DEFAULTS := {
 	},
 	# Gioca, "Find a match" (U18): formati spuntati (id di `formatOptions`), deck per formato
 	# (id formato -> id deck), Length, Stakes e "Opponents within" (0 = "Any").
-	"play": {"formats": [], "decks": {}, "length": "any", "stakes": "either", "rating_range": 0},
+	# `terms`: termini propri per formato (id -> {stakes, length}), "Length and stakes for this format".
+	"play": {"formats": [], "decks": {}, "length": "any", "stakes": "either", "rating_range": 0,
+		"terms": {}},
 }
 ## Valori di U18 per la sezione `play`.
 const PLAY_LENGTHS := ["any", "quick", "standard", "long"]
@@ -76,6 +78,14 @@ func get_value(section: String, key: String) -> Variant:
 				return def
 		["play", "formats"]:
 			return (v as Array).filter(func(x: Variant) -> bool: return x is String)
+		["play", "terms"]:
+			var terms := {}
+			for k in v:
+				var t: Variant = v[k]
+				if k is String and t is Dictionary and t.get("stakes") in PLAY_STAKES \
+						and t.get("length") in PLAY_LENGTHS:
+					terms[k] = {"stakes": t["stakes"], "length": t["length"]}
+			return terms
 		["play", "decks"]:
 			var out := {}
 			for k in v:

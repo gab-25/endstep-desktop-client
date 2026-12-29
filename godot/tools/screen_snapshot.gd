@@ -7,7 +7,8 @@ extends SceneTree
 ## about (finestra About), toast (un toast con azione).
 ## I Task 13–18 aggiungono le loro schermate in `_prepare()` registrando `screen_factories`.
 ## Gioca (Task 13): play (due formati spuntati, uno con il deck), play_searching (ricerca in corso),
-## play_picker (scelta del deck), play_all (elenco "All formats"). Copertine ritagliate dalle
+## play_picker (scelta del deck), play_all (elenco "All formats"), play_gap (gap personalizzato
+## ±300 e termini propri per Pauper). Copertine ritagliate dalle
 ## immagini già in cache (user://cache/cards/*-normal.jpg), nessun download.
 
 const FIX := "res://tests/fixtures/lobby/"
@@ -152,7 +153,7 @@ func _init() -> void:
 			shell.open_table("00000000-0000-4000-8000-000000000029")
 		"deck":
 			shell.open_deck("d1")
-		"play", "play_searching", "play_picker", "play_all":
+		"play", "play_searching", "play_picker", "play_all", "play_gap":
 			_after_play(shell)
 		_:
 			shell.show_screen(_screen)
@@ -188,7 +189,10 @@ func _prepare(shell: Shell) -> void:
 	shell.decks = decks
 	shell.catalog = catalog
 	var vals := {"formats": ["Pauper", "Commander"], "decks": {"Pauper": "d1", "Modern": "d4"},
-		"length": "any", "stakes": "either", "rating_range": 0}
+		"length": "any", "stakes": "either", "rating_range": 0, "terms": {}}
+	if _screen == "play_gap":
+		vals["rating_range"] = 300
+		vals["terms"] = {"Pauper": {"stakes": "ranked", "length": "any"}}
 	shell.settings.set_meta("play", vals)
 
 

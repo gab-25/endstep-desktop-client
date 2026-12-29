@@ -8,6 +8,7 @@ extends Control
 signal toggle_requested()
 signal choose_requested()
 signal pin_requested(pinned: bool)
+signal terms_requested()
 
 const RADIUS := 10.0
 const MASK_SHADER := """
@@ -37,6 +38,7 @@ var cover: Texture2D = null
 var _name: Label
 var _deck: Label
 var _choose: Button = null
+var _terms: Button
 var _rating: Label
 var _pin: PinButton
 var _hover := false
@@ -153,6 +155,29 @@ func _init(opt: Dictionary = {}) -> void:
 		_choose.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 		_choose.pressed.connect(func() -> void: choose_requested.emit())
 		row.add_child(_choose)
+	# Termini della carta spuntata ("Any clock · Either stakes"): apre "Length and stakes for this format".
+	_terms = Button.new()
+	_terms.flat = true
+	_terms.focus_mode = Control.FOCUS_NONE
+	_terms.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	_terms.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	_terms.clip_text = true
+	_terms.add_theme_font_size_override("font_size", 11)
+	_terms.add_theme_color_override("font_color", PlayScreen.DIM)
+	_terms.add_theme_color_override("font_hover_color", PlayScreen.GOLD2)
+	_terms.add_theme_color_override("font_disabled_color", PlayScreen.DIM)
+	for s in ["normal", "hover", "pressed", "focus", "disabled"]:
+		var e := StyleBoxFlat.new()
+		e.bg_color = Color(0, 0, 0, 0.5) if s != "hover" else Color(PlayScreen.GOLD, 0.2)
+		e.set_corner_radius_all(6)
+		e.content_margin_left = 6
+		e.content_margin_right = 6
+		e.content_margin_top = 1
+		e.content_margin_bottom = 2
+		_terms.add_theme_stylebox_override(s, e)
+	_terms.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	_terms.pressed.connect(func() -> void: terms_requested.emit())
+	box.add_child(_terms)
 	resized.connect(_on_resized)
 
 
@@ -207,6 +232,19 @@ func set_state(is_ticked: bool, is_pinned: bool, deck_name: String, rating: int,
 	_pin.queue_redraw()
 	mouse_default_cursor_shape = Control.CURSOR_ARROW if locked else Control.CURSOR_POINTING_HAND
 	queue_redraw()
+
+
+## Riepilogo dei termini; `own` se il formato ha termini propri (`◆` del sito: qui in oro).
+func set_terms(text: String, own: bool, shown: bool) -> void:
+	_terms.text = text
+	_terms.visible = shown
+	_terms.disabled = locked
+	_terms.add_theme_color_override("font_color", PlayScreen.GOLD2 if own else PlayScreen.DIM)
+	_terms.tooltip_text = text + (", " + tr("set for this format") if own else "") + ". " + tr("Change")
+
+
+func terms_button() -> Button:
+	return _terms
 
 
 func title_text() -> String:

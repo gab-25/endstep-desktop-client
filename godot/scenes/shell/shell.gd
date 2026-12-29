@@ -121,6 +121,8 @@ func _exit_tree() -> void:
 	# La Shell esce (uscita dall'account, client da aggiornare): nessun elenco resta dichiarato.
 	if lobby != null and is_instance_valid(lobby):
 		lobby.set_interest([])
+	# Pin e attività della coda appartengono all'utente che esce.
+	FindMatchPanel.clear_caches()
 
 
 func _autoload(v: Node, name: String) -> Node:

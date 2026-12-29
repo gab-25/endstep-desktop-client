@@ -13,6 +13,8 @@ const TEST_DECK_NAME := "Practice vs bot"
 static var last_error := ""
 ## true se `start` ha restituito una partita già aperta (409 ALREADY_IN_GAME) invece di una nuova.
 static var resumed := false
+## true se l'ultima `playable_decks` ha appena creato il deck di prova dell'ospite.
+static var created_practice := false
 
 
 ## Bucket dei deck senza regole da constructed: vanno al tavolo Freeplay ("Any cards, no deck rules").
@@ -84,6 +86,7 @@ static func lobby_config(deck: Dictionary) -> Dictionary:
 ## deck di prova di 60 Forest (`POST /api/decks`), come lo smoke della fase 1.
 static func playable_decks(api: ApiClient = null, guest: bool = false) -> Array:
 	last_error = ""
+	created_practice = false
 	if api == null:
 		api = _session_get("api")
 	if api == null:
@@ -101,6 +104,7 @@ static func playable_decks(api: ApiClient = null, guest: bool = false) -> Array:
 	if not r.ok or not (r.data is Dictionary) or str(r.data.get("id", "")) == "":
 		last_error = ApiErrors.describe(TranslationServer.translate("Couldn't create the practice deck"), r)
 		return []
+	created_practice = true
 	return [{"id": str(r.data["id"]), "name": TEST_DECK_NAME, "format": "constructed",
 		"formatId": "casual", "commanders": 0}]
 
