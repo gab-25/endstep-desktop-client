@@ -16,7 +16,10 @@ extends SceneTree
 ## table, table_guest, table_issues, table_ready (vedi `_open_table`). Decks (Task 16): decks
 ## ("In folders", griglia, Pauper chiusa con le copertine in anteprima), decks-list (vista a elenco), decks-one-list
 ## ("One list"), decks-toast ("Deleted <name>." con "Undo"), decks-menu (menu "···" di un deck),
-## decks-empty (nessun deck).
+## decks-empty (nessun deck). Editor (Task 17): editor (lo stesso con deck o deck-editor), la lista
+## Elves del mockup b7c2 (`tests/fixtures/decks/elves_mockup.json`) con le immagini già in cache;
+## editor-gallery, editor-list (le altre viste), editor-error ("Not saved" con "Try again"),
+## editor-hover (− e + su una carta).
 
 const FIX := "res://tests/fixtures/lobby/"
 
@@ -91,13 +94,31 @@ class FakeDecks extends Node:
 		return true
 	func search_cards(_q: String) -> Variant:
 		return {}
+	# Editor (Task 17).
+	signal deck_saved(id: String)
+	signal save_failed(id: String, message: String)
+	var full: Dictionary = {}
+	var last_error := ""
+	func fetch(id: String) -> Deck:
+		await get_tree().process_frame
+		return Deck.from_dict(full[id]) if full.has(id) else null
+	func save(_deck: Deck) -> void:
+		pass
+	func is_saving(_id: String) -> bool:
+		return false
 
 
 ## Copertine finte: la parte dell'illustrazione di una carta già in cache, scelta dal nome.
+## Con `exact` (editor) le carte già in cache si mostrano intere, cercate per nome in
+## `cards_info.json`; le altre restano senza immagine. `data`: dati delle carte (`info`).
 class FakeCatalog extends Node:
 	signal texture_ready(card_name: String, size: String)
+	signal info_ready(card_name: String)
 	var _files: Array = []
 	var _tex: Dictionary = {}
+	var exact := false
+	var data: Dictionary = {}
+	var _ids: Dictionary = {}
 	func _ready() -> void:
 		var dir := "user://cache/cards"
 		if DirAccess.dir_exists_absolute(dir):
@@ -105,9 +126,23 @@ class FakeCatalog extends Node:
 				if f.ends_with("-normal.jpg"):
 					_files.append(dir.path_join(f))
 		_files.sort()
+		var info: Variant = JSON.parse_string(FileAccess.get_file_as_string(dir.path_join("cards_info.json"))) \
+				if FileAccess.file_exists(dir.path_join("cards_info.json")) else null
+		if info is Dictionary and info.get("cards") is Dictionary:
+			for n in info["cards"]:
+				var c: Variant = info["cards"][n]
+				if c is Dictionary:
+					c = c.get("card", c)
+					_ids[n] = str(c.get("scryfallId", ""))
 	func placeholder() -> Texture2D:
 		return null
-	func texture(card_name: String, _size: String = "normal") -> Texture2D:
+	func info(card_name: String) -> Dictionary:
+		return data.get(card_name, {})
+	func request(_names: Array) -> void:
+		pass
+	func texture(card_name: String, size: String = "normal") -> Texture2D:
+		if exact:
+			return _exact(card_name, size)
 		if _files.is_empty():
 			return null
 		if not _tex.has(card_name):
@@ -117,6 +152,20 @@ class FakeCatalog extends Node:
 			_tex[card_name] = ImageTexture.create_from_image(
 				img.get_region(Rect2i(int(w * 0.08), int(h * 0.11), int(w * 0.84), int(h * 0.44))))
 		return _tex[card_name]
+	func _exact(card_name: String, size: String) -> Texture2D:
+		var k := card_name + "\n" + size
+		if _tex.has(k):
+			return _tex[k]
+		var path := "user://cache/cards/%s-normal.jpg" % _ids.get(card_name, "-")
+		if not FileAccess.file_exists(path):
+			return null
+		var img := Image.load_from_file(path)
+		if size == "artCrop":
+			var w := img.get_width()
+			var h := img.get_height()
+			img = img.get_region(Rect2i(int(w * 0.08), int(h * 0.11), int(w * 0.84), int(h * 0.44)))
+		_tex[k] = ImageTexture.create_from_image(img)
+		return _tex[k]
 
 
 class FakeSettings extends Node:
@@ -185,8 +234,8 @@ func _init() -> void:
 			shell.show_toast("Opponent found", "Open", Callable(), 0.0)
 		"table", "table_guest", "table_issues", "table_ready":
 			_open_table(shell)
-		"deck":
-			shell.open_deck("d1")
+		"deck", "editor", "deck-editor", "editor-gallery", "editor-list", "editor-error", "editor-hover":
+			await _open_editor(shell)
 		"decks", "decks-list", "decks-one-list", "decks-toast", "decks-menu", "decks-empty":
 			_open_decks(shell)
 		"play", "play_searching", "play_picker", "play_all", "play_gap", "play-open-table", \
@@ -307,6 +356,37 @@ func _open_decks(shell: Shell) -> void:
 				t.dots_button().modulate.a = 1.0
 				var r := t.dots_button().get_global_rect()
 				s.open_deck_menu("d2", Vector2(r.position.x, r.end.y + 4))
+
+
+## Editor (Task 17) sulla lista Elves del mockup b7c2.
+func _open_editor(shell: Shell) -> void:
+	var fix: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(
+			"res://tests/fixtures/decks/elves_mockup.json"))
+	var fd: FakeDecks = shell.decks
+	fd.full["d1"] = fix["deck"]
+	var cat: FakeCatalog = shell.catalog
+	cat.exact = true
+	cat.data = fix["info"]
+	shell.open_deck("d1")
+	var e := shell.current_screen() as DeckEditor
+	for i in 4:
+		await process_frame
+	if e == null:
+		return
+	match _screen:
+		"editor-gallery":
+			e.piles().set_layout("gallery")
+		"editor-list":
+			e.piles().set_layout("list")
+		"editor-error":
+			e.draft().add("Forest")
+			e.before_leave()
+			fd.save_failed.emit("d1", "Couldn't save the deck: the server didn't answer.")
+		"editor-hover":
+			await process_frame
+			var col := e.piles().column_with("Priest of Titania")
+			col.hover_card("Priest of Titania")
+			e.sideboard().hover_row("Monstrous Emergence")
 
 
 func _fill_decks(fd: FakeDecks) -> void:

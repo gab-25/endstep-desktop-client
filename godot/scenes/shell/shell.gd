@@ -3,8 +3,8 @@ extends Control
 ## Contenitore dell'interfaccia dopo l'accesso: barra superiore, schermata corrente, toast, menu
 ## dell'account e GameScreen a tutto schermo. Le schermate dei Task 13–18 si registrano in
 ## `screen_factories`; finché manca una scena, al suo posto c'è un `PlaceholderScreen`. Gioca
-## (`PlayScreen`), il tavolo e Decks (`DeckListScreen`) sono registrati di loro (`default_screens`),
-## con i servizi della Shell.
+## (`PlayScreen`), il tavolo, Decks (`DeckListScreen`) e l'editor (`DeckEditor`) sono registrati di
+## loro (`default_screens`), con i servizi della Shell.
 ##
 ## Contratto delle schermate (facoltativo):
 ## - `before_leave()`: chiamata prima di sostituirle, prima di aprire un tavolo e prima di aprire
@@ -110,6 +110,8 @@ func _ready() -> void:
 		screen_factories["table"] = _make_table
 	if default_screens and not screen_factories.has("decks"):
 		screen_factories["decks"] = _make_decks
+	if default_screens and not screen_factories.has("deck"):
+		screen_factories["deck"] = _make_deck
 	_build()
 	if lobby != null and lobby.has_signal("figures_changed"):
 		lobby.figures_changed.connect(_on_figures)
@@ -254,13 +256,15 @@ func table_service() -> Node:
 	return _table_service.get_ref() as Node
 
 
-## Editor del deck `deck_id` (Task 17: `screen_factories["deck"]`; fino ad allora un segnaposto).
-func open_deck(deck_id: String) -> void:
+## Editor del deck `deck_id`: `screen_factories["deck"].call(deck_id, return_to)` (`DeckEditor`;
+## senza voce un segnaposto). `return_to` è la destinazione del ritorno, per esempio
+## `{"kind": "table", "id": …}` da "Fix it in the editor" (la usa il Task 18).
+func open_deck(deck_id: String, return_to: Dictionary = {}) -> void:
 	if deck_id == "":
 		return
 	var node: Control
 	if screen_factories.has("deck"):
-		node = screen_factories["deck"].call(deck_id)
+		node = screen_factories["deck"].call(deck_id, return_to)
 	else:
 		node = _placeholder("deck")
 	_set_screen("deck", node)
@@ -294,6 +298,16 @@ func _make_decks() -> Control:
 	d.settings = settings
 	d.shell = self
 	return d
+
+
+func _make_deck(deck_id: String, return_to: Dictionary) -> Control:
+	var e := DeckEditor.new()
+	e.decks = decks
+	e.catalog = catalog
+	e.settings = settings
+	e.shell = self
+	e.open(deck_id, return_to)
+	return e
 
 
 func _make_table(table_id: String, service: Node) -> Control:

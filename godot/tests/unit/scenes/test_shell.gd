@@ -385,6 +385,19 @@ func test_open_table_and_deck_call_before_leave() -> void:
 	assert_eq(fake2.leaves, 1, "before_leave anche prima della partita")
 
 
+## Editor (Task 17): la fabbrica riceve il deck e la destinazione del ritorno.
+func test_open_deck_passes_return_target() -> void:
+	var got: Array = []
+	shell.screen_factories["deck"] = func(id: String, back: Dictionary) -> Control:
+		got.append([id, back])
+		return FakeScreen.new()
+	shell.open_deck("d1", {"kind": "table", "id": "t1"})
+	shell.open_deck("d2")
+	assert_eq(got, [["d1", {"kind": "table", "id": "t1"}], ["d2", {}]])
+	assert_eq(shell.current_deck_id, "d2")
+	await wait_process_frames(2) # la prima schermata si libera
+
+
 func test_game_closed_returns_to_previous_screen() -> void:
 	shell.show_screen("tournaments")
 	var before := shell.current_screen()

@@ -1,0 +1,328 @@
+{
+ "_note": "Lista Elves del mockup b7c2 (deck builder), con i dati delle carte (cmc, tipo, colori) scelti per riprodurre le pile del mockup.",
+ "deck": {
+  "id": "d1",
+  "name": "Elves",
+  "format": "constructed",
+  "formatId": "Pauper",
+  "folderId": null,
+  "cards": [
+   {
+    "name": "Forest",
+    "quantity": 10
+   },
+   {
+    "name": "Elvish Mystic",
+    "quantity": 2
+   },
+   {
+    "name": "Fyndhorn Elves",
+    "quantity": 3
+   },
+   {
+    "name": "Llanowar Elves",
+    "quantity": 3
+   },
+   {
+    "name": "Nyxborn Hydra",
+    "quantity": 4
+   },
+   {
+    "name": "Quirion Ranger",
+    "quantity": 4
+   },
+   {
+    "name": "Land Grant",
+    "quantity": 2
+   },
+   {
+    "name": "Masked Vandal",
+    "quantity": 4
+   },
+   {
+    "name": "Priest of Titania",
+    "quantity": 4
+   },
+   {
+    "name": "Wellwisher",
+    "quantity": 2
+   },
+   {
+    "name": "Winding Way",
+    "quantity": 4
+   },
+   {
+    "name": "Lead the Stampede",
+    "quantity": 4
+   },
+   {
+    "name": "Timberwatch Elf",
+    "quantity": 4
+   },
+   {
+    "name": "Generous Ent",
+    "quantity": 4
+   },
+   {
+    "name": "Sagu Wildling",
+    "quantity": 2
+   },
+   {
+    "name": "Avenging Hunter",
+    "quantity": 4
+   }
+  ],
+  "sideboard": [
+   {
+    "name": "Faerie Macabre",
+    "quantity": 4
+   },
+   {
+    "name": "Monstrous Emergence",
+    "quantity": 4
+   },
+   {
+    "name": "Vitu-Ghazi Inspector",
+    "quantity": 3
+   },
+   {
+    "name": "Rooftop Percher",
+    "quantity": 2
+   },
+   {
+    "name": "Gingerbread Cabin",
+    "quantity": 1
+   },
+   {
+    "name": "Lignify",
+    "quantity": 1
+   }
+  ],
+  "commanders": [],
+  "companion": null,
+  "cover": {
+   "cardName": "Llanowar Elves",
+   "setCode": null,
+   "collectorNumber": null,
+   "chosen": false
+  },
+  "createdAt": "2026-12-01T10:00:00Z",
+  "updatedAt": "2026-12-29T10:00:00Z"
+ },
+ "info": {
+  "Forest": {
+   "name": "Forest",
+   "typeLine": "Basic Land — Forest",
+   "cmc": 0,
+   "colors": [],
+   "rarity": "common",
+   "manaCost": ""
+  },
+  "Elvish Mystic": {
+   "name": "Elvish Mystic",
+   "typeLine": "Creature — Elf Druid",
+   "cmc": 1,
+   "colors": [
+    "G"
+   ],
+   "rarity": "common",
+   "manaCost": ""
+  },
+  "Fyndhorn Elves": {
+   "name": "Fyndhorn Elves",
+   "typeLine": "Creature — Elf Druid",
+   "cmc": 1,
+   "colors": [
+    "G"
+   ],
+   "rarity": "common",
+   "manaCost": ""
+  },
+  "Llanowar Elves": {
+   "name": "Llanowar Elves",
+   "typeLine": "Creature — Elf Druid",
+   "cmc": 1,
+   "colors": [
+    "G"
+   ],
+   "rarity": "common",
+   "manaCost": ""
+  },
+  "Nyxborn Hydra": {
+   "name": "Nyxborn Hydra",
+   "typeLine": "Enchantment Creature — Hydra",
+   "cmc": 1,
+   "colors": [
+    "G"
+   ],
+   "rarity": "common",
+   "manaCost": ""
+  },
+  "Quirion Ranger": {
+   "name": "Quirion Ranger",
+   "typeLine": "Creature — Elf",
+   "cmc": 1,
+   "colors": [
+    "G"
+   ],
+   "rarity": "common",
+   "manaCost": ""
+  },
+  "Land Grant": {
+   "name": "Land Grant",
+   "typeLine": "Sorcery",
+   "cmc": 2,
+   "colors": [
+    "G"
+   ],
+   "rarity": "common",
+   "manaCost": ""
+  },
+  "Masked Vandal": {
+   "name": "Masked Vandal",
+   "typeLine": "Creature — Shapeshifter",
+   "cmc": 2,
+   "colors": [
+    "G"
+   ],
+   "rarity": "common",
+   "manaCost": ""
+  },
+  "Priest of Titania": {
+   "name": "Priest of Titania",
+   "typeLine": "Creature — Elf Druid",
+   "cmc": 2,
+   "colors": [
+    "G"
+   ],
+   "rarity": "common",
+   "manaCost": ""
+  },
+  "Wellwisher": {
+   "name": "Wellwisher",
+   "typeLine": "Creature — Elf",
+   "cmc": 2,
+   "colors": [
+    "G"
+   ],
+   "rarity": "common",
+   "manaCost": ""
+  },
+  "Winding Way": {
+   "name": "Winding Way",
+   "typeLine": "Sorcery",
+   "cmc": 2,
+   "colors": [
+    "G"
+   ],
+   "rarity": "common",
+   "manaCost": ""
+  },
+  "Lead the Stampede": {
+   "name": "Lead the Stampede",
+   "typeLine": "Sorcery",
+   "cmc": 3,
+   "colors": [
+    "G"
+   ],
+   "rarity": "common",
+   "manaCost": ""
+  },
+  "Timberwatch Elf": {
+   "name": "Timberwatch Elf",
+   "typeLine": "Creature — Elf",
+   "cmc": 3,
+   "colors": [
+    "G"
+   ],
+   "rarity": "common",
+   "manaCost": ""
+  },
+  "Generous Ent": {
+   "name": "Generous Ent",
+   "typeLine": "Creature — Treefolk",
+   "cmc": 6,
+   "colors": [
+    "G"
+   ],
+   "rarity": "common",
+   "manaCost": ""
+  },
+  "Sagu Wildling": {
+   "name": "Sagu Wildling",
+   "typeLine": "Creature — Dog",
+   "cmc": 5,
+   "colors": [
+    "G"
+   ],
+   "rarity": "common",
+   "manaCost": ""
+  },
+  "Avenging Hunter": {
+   "name": "Avenging Hunter",
+   "typeLine": "Creature — Elf Warrior",
+   "cmc": 5,
+   "colors": [
+    "G"
+   ],
+   "rarity": "common",
+   "manaCost": ""
+  },
+  "Faerie Macabre": {
+   "name": "Faerie Macabre",
+   "typeLine": "Creature — Faerie Spirit",
+   "cmc": 3,
+   "colors": [
+    "B"
+   ],
+   "rarity": "common",
+   "manaCost": ""
+  },
+  "Monstrous Emergence": {
+   "name": "Monstrous Emergence",
+   "typeLine": "Sorcery",
+   "cmc": 2,
+   "colors": [
+    "G"
+   ],
+   "rarity": "common",
+   "manaCost": ""
+  },
+  "Vitu-Ghazi Inspector": {
+   "name": "Vitu-Ghazi Inspector",
+   "typeLine": "Creature — Elf Detective",
+   "cmc": 4,
+   "colors": [
+    "G"
+   ],
+   "rarity": "common",
+   "manaCost": ""
+  },
+  "Rooftop Percher": {
+   "name": "Rooftop Percher",
+   "typeLine": "Creature — Shapeshifter",
+   "cmc": 5,
+   "colors": [],
+   "rarity": "common",
+   "manaCost": ""
+  },
+  "Gingerbread Cabin": {
+   "name": "Gingerbread Cabin",
+   "typeLine": "Land — Forest",
+   "cmc": 0,
+   "colors": [],
+   "rarity": "common",
+   "manaCost": ""
+  },
+  "Lignify": {
+   "name": "Lignify",
+   "typeLine": "Kindred Enchantment — Treefolk Aura",
+   "cmc": 2,
+   "colors": [
+    "G"
+   ],
+   "rarity": "common",
+   "manaCost": ""
+  }
+ }
+}

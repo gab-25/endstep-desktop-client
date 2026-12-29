@@ -28,9 +28,16 @@ const DEFAULTS := {
 	# Elenco dei deck (`endstep:decks:view` e `deck-library:collapsed-folders` del sito): "In
 	# folders" o "One list", ordinamento, griglia o elenco, cartelle chiuse (id).
 	"decks": {"by_folder": true, "sort": "edited", "view": "grid", "collapsed": []},
+	# Editor dei deck (`deck:view-preference` e `endstep:deck:cardWidth` del sito): "Layout",
+	# "Group by" e "Card size" (larghezza in px).
+	"deck_editor": {"layout": "stacks", "group": "cost", "card_width": 128},
 }
 const DECKS_SORTS := ["edited", "name", "format", "manual"]
 const DECKS_VIEWS := ["grid", "list"]
+const EDITOR_LAYOUTS := ["stacks", "gallery", "list"]
+const EDITOR_GROUPS := ["cost", "type", "color", "rarity", "none"]
+const EDITOR_CARD_MIN := 90
+const EDITOR_CARD_MAX := 200
 ## Valori di U18 per la sezione `play`.
 const PLAY_LENGTHS := ["any", "quick", "standard", "long"]
 const PLAY_STAKES := ["ranked", "casual", "either"]
@@ -96,6 +103,15 @@ func get_value(section: String, key: String) -> Variant:
 				return def
 		["decks", "view"]:
 			if not v in DECKS_VIEWS:
+				return def
+		["deck_editor", "layout"]:
+			if not v in EDITOR_LAYOUTS:
+				return def
+		["deck_editor", "group"]:
+			if not v in EDITOR_GROUPS:
+				return def
+		["deck_editor", "card_width"]:
+			if v < EDITOR_CARD_MIN or v > EDITOR_CARD_MAX:
 				return def
 		["decks", "collapsed"]:
 			return (v as Array).filter(func(x: Variant) -> bool: return x is String)
