@@ -20,7 +20,15 @@ const DEFAULTS := {
 		"pass_until_my_turn": "T", "pass_until_before_my_turn": "B", "pass_until_action": "R",
 		"undo": "Ctrl+Z", "yield_to_stack": "F3", "yield_turn": "F4", "yield_always": "F6",
 	},
+	# Gioca, "Find a match" (U18): formati spuntati (id di `formatOptions`), deck per formato
+	# (id formato -> id deck), Length, Stakes e "Opponents within" (0 = "Any").
+	"play": {"formats": [], "decks": {}, "length": "any", "stakes": "either", "rating_range": 0},
 }
+## Valori di U18 per la sezione `play`.
+const PLAY_LENGTHS := ["any", "quick", "standard", "long"]
+const PLAY_STAKES := ["ranked", "casual", "either"]
+const PLAY_GAP_MIN := 25
+const PLAY_GAP_MAX := 1000
 
 var path: String = "user://settings.cfg"
 var _cfg := ConfigFile.new()
@@ -57,6 +65,25 @@ func get_value(section: String, key: String) -> Variant:
 		["visuals", "effects"]:
 			if not v in ["full", "subtle", "off"]:
 				return def
+		["play", "length"]:
+			if not v in PLAY_LENGTHS:
+				return def
+		["play", "stakes"]:
+			if not v in PLAY_STAKES:
+				return def
+		["play", "rating_range"]:
+			if v != 0 and (v < PLAY_GAP_MIN or v > PLAY_GAP_MAX):
+				return def
+		["play", "formats"]:
+			return (v as Array).filter(func(x: Variant) -> bool: return x is String)
+		["play", "decks"]:
+			var out := {}
+			for k in v:
+				if k is String and v[k] is String:
+					out[k] = v[k]
+			return out
+	if v is Array or v is Dictionary:
+		return v.duplicate(true) # mai il default costante né il valore interno del file
 	return v
 
 
@@ -85,6 +112,8 @@ func set_value(section: String, key: String, value: Variant) -> void:
 			Log.warn("Settings: valore rifiutato", {"section": section, "key": key})
 			return
 		value = c
+	if value is Array or value is Dictionary:
+		value = value.duplicate(true)
 	if get_value(section, key) == value and _cfg.has_section_key(section, key):
 		return
 	_cfg.set_value(section, key, value)

@@ -32,6 +32,8 @@ var decks: Array[Deck] = []
 ## `{id, name, parent_id}` (`parent_id` "" in cima).
 var folders: Array[Dictionary] = []
 var last_error: String = ""
+## Istante (`clock`) dell'ultima `load_list` riuscita, -1 se mai letta.
+var loaded_at: float = -1.0
 
 var _base: Dictionary = {} # id -> campi del PUT dell'ultima versione nota del server
 var _want: Dictionary = {} # id -> campi del PUT da mandare (il più recente)
@@ -110,6 +112,7 @@ func load_list() -> bool:
 			if f is Dictionary and Card.to_str(f.get("id")) != "":
 				fl.append(_folder(f))
 	folders = fl
+	loaded_at = _now()
 	list_changed.emit()
 	return true
 
@@ -133,6 +136,12 @@ func fetch(id: String) -> Deck:
 	if not _dirty.has(d.id):
 		_base[d.id] = _put_fields(d)
 	return d
+
+
+## Secondi dall'ultima `load_list` riuscita (INF se mai letta): Gioca rilegge l'elenco solo se
+## è più vecchio della `staleTime` predefinita del sito (30 s).
+func list_age() -> float:
+	return INF if loaded_at < 0.0 else _now() - loaded_at
 
 
 # --- scrittura ---
@@ -476,6 +485,7 @@ func _on_signed_out() -> void:
 	# Nessun DELETE in attesa parte per un altro utente: i deck restano.
 	decks.clear()
 	folders.clear()
+	loaded_at = -1.0
 	_base.clear()
 	_want.clear()
 	_dirty.clear()

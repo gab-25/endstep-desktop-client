@@ -6,6 +6,9 @@ extends SceneTree
 ## social, reports, table, deck, più le viste della Shell: menu (menu dell'account aperto),
 ## about (finestra About), toast (un toast con azione).
 ## I Task 13–18 aggiungono le loro schermate in `_prepare()` registrando `screen_factories`.
+## Gioca (Task 13): play (due formati spuntati, uno con il deck), play_searching (ricerca in corso),
+## play_picker (scelta del deck), play_all (elenco "All formats"). Copertine ritagliate dalle
+## immagini già in cache (user://cache/cards/*-normal.jpg), nessun download.
 
 const FIX := "res://tests/fixtures/lobby/"
 
@@ -27,17 +30,65 @@ class FakeLobby extends Node:
 	signal list_updated(list: String)
 	var online := 0
 	var matches_in_progress := 0
+	var queue_info: Dictionary = {}
 	func set_interest(_lists: Array, _owner: String = "screen") -> void:
 		pass
 
 
 class FakeMatchmaking extends Node:
 	signal match_found(found: Dictionary)
+	signal status_changed(status: String)
+	var status := "idle"
+	var searching_since := 0.0
+	var last_error := ""
+	var cooldown_until := 0.0
+	var busy_until := 0.0
+	func join(_sel: Array, _stakes: String, _length: String, _gap: int, _ladder: bool = true) -> bool:
+		return false
+	func cancel() -> bool:
+		return false
+
+
+class FakeDecks extends Node:
+	signal list_changed()
+	var decks: Array[Deck] = []
+	func list_age() -> float:
+		return 0.0
+	func load_list() -> bool:
+		return true
+
+
+## Copertine finte: la parte dell'illustrazione di una carta già in cache, scelta dal nome.
+class FakeCatalog extends Node:
+	signal texture_ready(card_name: String, size: String)
+	var _files: Array = []
+	var _tex: Dictionary = {}
+	func _ready() -> void:
+		var dir := "user://cache/cards"
+		if DirAccess.dir_exists_absolute(dir):
+			for f in DirAccess.get_files_at(dir):
+				if f.ends_with("-normal.jpg"):
+					_files.append(dir.path_join(f))
+		_files.sort()
+	func placeholder() -> Texture2D:
+		return null
+	func texture(card_name: String, _size: String = "normal") -> Texture2D:
+		if _files.is_empty():
+			return null
+		if not _tex.has(card_name):
+			var img := Image.load_from_file(_files[hash(card_name) % _files.size()])
+			var w := img.get_width()
+			var h := img.get_height()
+			_tex[card_name] = ImageTexture.create_from_image(
+				img.get_region(Rect2i(int(w * 0.08), int(h * 0.11), int(w * 0.84), int(h * 0.44))))
+		return _tex[card_name]
 
 
 class FakeSettings extends Node:
 	signal changed(section: String, key: String)
-	func get_value(_section: String, _key: String) -> Variant:
+	func get_value(section: String, key: String) -> Variant:
+		if section == "play" and has_meta("play"):
+			return get_meta("play").get(key)
 		return true
 	func set_value(_section: String, _key: String, _v: Variant) -> void:
 		pass
@@ -101,8 +152,8 @@ func _init() -> void:
 			shell.open_table("00000000-0000-4000-8000-000000000029")
 		"deck":
 			shell.open_deck("d1")
-		"play":
-			pass
+		"play", "play_searching", "play_picker", "play_all":
+			_after_play(shell)
 		_:
 			shell.show_screen(_screen)
 	for i in 8:
@@ -116,5 +167,44 @@ func _init() -> void:
 
 
 ## Le schermate vere dei Task 13–18 si registrano qui (servizi finti, dati delle fixture).
-func _prepare(_shell: Shell) -> void:
-	pass
+func _prepare(shell: Shell) -> void:
+	shell.lobby.queue_info = JSON.parse_string(FileAccess.get_file_as_string(FIX + "queue_get.json"))
+	var decks := FakeDecks.new()
+	for d in [
+		{"id": "d1", "name": "Elves", "format": "constructed", "formatId": "Pauper", "cardCount": 60,
+			"cover": {"cardName": "Llanowar Elves"}},
+		{"id": "d2", "name": "Mono-Red Burn", "format": "constructed", "formatId": "Pauper", "cardCount": 60,
+			"cover": {"cardName": "Lightning Bolt"}},
+		{"id": "d3", "name": "Slimefoot & Squee", "format": "commander", "formatId": "Commander",
+			"cardCount": 99, "cover": {"cardName": "Slimefoot and Squee"},
+			"commanders": [{"name": "Slimefoot and Squee", "quantity": 1}]},
+		{"id": "d4", "name": "Murktide", "format": "constructed", "formatId": "Modern", "cardCount": 60,
+			"cover": {"cardName": "Murktide Regent"}},
+	]:
+		decks.decks.append(Deck.from_dict(d))
+	shell.add_child(decks)
+	var catalog := FakeCatalog.new()
+	shell.add_child(catalog)
+	shell.decks = decks
+	shell.catalog = catalog
+	var vals := {"formats": ["Pauper", "Commander"], "decks": {"Pauper": "d1", "Modern": "d4"},
+		"length": "any", "stakes": "either", "rating_range": 0}
+	shell.settings.set_meta("play", vals)
+
+
+func _after_play(shell: Shell) -> void:
+	var play := shell.current_screen() as PlayScreen
+	if play == null:
+		return
+	var f := play.find_panel()
+	f.apply_activity({"games": 1074, "ratings": {"Pauper": 1334}, "windowHours": 2})
+	match _screen:
+		"play_searching":
+			var mm: FakeMatchmaking = shell.matchmaking
+			mm.status = "searching"
+			mm.searching_since = Time.get_unix_time_from_system() - 47.0
+			mm.status_changed.emit("searching")
+		"play_picker":
+			f.format_card("Pauper").choose_button().pressed.emit()
+		"play_all":
+			f.all_formats_button().pressed.emit()

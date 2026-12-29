@@ -58,6 +58,21 @@ func test_load_list_parses_decks_and_folders() -> void:
 	assert_signal_emitted(svc, "list_changed")
 
 
+## Gioca rilegge l'elenco solo oltre la staleTime del sito: serve l'età dell'ultima lettura.
+func test_list_age_tracks_last_successful_load() -> void:
+	assert_eq(svc.list_age(), INF, "mai letto")
+	server.set_route("/api/decks", 200, _fix("decks_get"), JSON_H)
+	server.set_route("/api/folders", 200, _fix("folders_get"), JSON_H)
+	await svc.load_list()
+	now += 12.0
+	assert_eq(svc.list_age(), 12.0)
+	server.set_route("/api/decks", 500, "{\"error\":\"boom\"}", JSON_H)
+	await svc.load_list()
+	assert_eq(svc.list_age(), 12.0, "un errore non rinfresca l'età")
+	svc._on_signed_out()
+	assert_eq(svc.list_age(), INF, "all'uscita dall'account si rilegge")
+
+
 func test_load_list_failure_keeps_error() -> void:
 	server.set_route("/api/decks", 500, "{\"error\":\"boom\"}", JSON_H)
 	server.set_route("/api/folders", 200, _fix("folders_get"), JSON_H)

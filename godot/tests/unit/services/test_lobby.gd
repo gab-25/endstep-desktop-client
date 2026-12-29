@@ -433,3 +433,17 @@ func test_interest_is_union_of_owners() -> void:
 	# L'uscita dall'account svuota tutti i proprietari.
 	session.signed_out.emit()
 	assert_eq(svc.interest(), [])
+
+
+## Gioca legge `formatOptions`, `lengthOptions` e `you` dalla stessa `GET /api/queue` dell'elenco.
+func test_queue_info_keeps_whole_response() -> void:
+	assert_eq(svc.queue_info, {})
+	_sign_in(["queue"])
+	assert_true(await _wait_until(func(): return not svc.queue_info.is_empty()))
+	var fix: Dictionary = JsonUtil.parse(_fix("queue_get"))
+	assert_eq(svc.queue_info["formatOptions"], fix["formatOptions"])
+	assert_eq(svc.queue_info["lengthOptions"], fix["lengthOptions"])
+	assert_true(svc.queue_info.has("you"))
+	session.user = {}
+	session.signed_out.emit()
+	assert_eq(svc.queue_info, {}, "svuotata all'uscita")

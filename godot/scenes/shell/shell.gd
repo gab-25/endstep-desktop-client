@@ -2,14 +2,17 @@ class_name Shell
 extends Control
 ## Contenitore dell'interfaccia dopo l'accesso: barra superiore, schermata corrente, toast, menu
 ## dell'account e GameScreen a tutto schermo. Le schermate dei Task 13–18 si registrano in
-## `screen_factories`; finché manca una scena, al suo posto c'è un `PlaceholderScreen`.
+## `screen_factories`; finché manca una scena, al suo posto c'è un `PlaceholderScreen`. Gioca
+## (`PlayScreen`) è registrata di suo (`default_screens`), con i servizi della Shell.
 ##
 ## Contratto delle schermate (facoltativo):
 ## - `before_leave()`: chiamata prima di sostituirle, prima di aprire un tavolo e prima di aprire
 ##   una partita (l'editor dei deck la usa per mandare i salvataggi in sospeso);
 ## - `interest_lists() -> Array`: elenchi di `Lobby` mostrati (per esempio Gioca). La Shell li
 ##   dichiara (proprietario "screen") quando la schermata diventa visibile, anche dopo un nuovo
-##   accesso, e li toglie quando esce o quando la copre una partita.
+##   accesso, e li toglie quando esce o quando la copre una partita;
+## - segnale `interest_changed()`: gli elenchi mostrati sono cambiati (per esempio un'altra scheda
+##   di Gioca); la Shell li ridichiara.
 ##
 ## Partita trovata dalla coda (`Matchmaking.match_found`): si apre il **tavolo** abbinato
 ## (`open_table(found.lobby_id)`, dove si preme "Begin" prima di `readyDeadlineAt`) da qualunque
@@ -48,6 +51,10 @@ var session: Node = null
 var lobby: Node = null
 var matchmaking: Node = null
 var settings: Node = null
+var decks: Node = null
+var catalog: Node = null
+## Registra da sé le schermate pronte (Gioca); false nei test della Shell, che usano le proprie.
+var default_screens := true
 ## Dialoghi di sistema per "Open a replay…" (false nei test).
 var native_dialogs := true
 var open_url: Callable = func(u: String) -> void: OS.shell_open(u)
@@ -92,6 +99,10 @@ func _ready() -> void:
 	lobby = _autoload(lobby, "Lobby")
 	matchmaking = _autoload(matchmaking, "Matchmaking")
 	settings = _autoload(settings, "Settings")
+	decks = _autoload(decks, "Decks")
+	catalog = _autoload(catalog, "CardCatalog")
+	if default_screens and not screen_factories.has("play"):
+		screen_factories["play"] = _make_play
 	_build()
 	if lobby != null and lobby.has_signal("figures_changed"):
 		lobby.figures_changed.connect(_on_figures)
@@ -235,6 +246,18 @@ func top_bar() -> ShellTopBar:
 	return _bar
 
 
+func _make_play() -> Control:
+	var p := PlayScreen.new()
+	p.session = session
+	p.lobby = lobby
+	p.matchmaking = matchmaking
+	p.settings = settings
+	p.decks = decks
+	p.catalog = catalog
+	p.shell = self
+	return p
+
+
 func _placeholder(id: String) -> PlaceholderScreen:
 	var action := ""
 	if id == "history":
@@ -261,6 +284,8 @@ func _set_screen(id: String, node: Control) -> void:
 	node.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_content.add_child(node)
 	_bar.set_active(NAV_OF.get(id, id))
+	if node.has_signal("interest_changed"):
+		node.interest_changed.connect(_on_screen_interest.bind(node))
 	_declare_interest()
 
 
@@ -278,6 +303,11 @@ func _leave_screen() -> void:
 func _call_before_leave() -> void:
 	if _screen != null and is_instance_valid(_screen) and _screen.has_method("before_leave"):
 		_screen.before_leave()
+
+
+func _on_screen_interest(node: Control) -> void:
+	if node == _screen:
+		_declare_interest()
 
 
 func _declare_interest() -> void:

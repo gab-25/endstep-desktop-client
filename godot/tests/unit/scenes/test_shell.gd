@@ -114,6 +114,7 @@ func _make() -> Shell:
 	s.lobby = lobby
 	s.matchmaking = mm
 	s.settings = settings
+	s.default_screens = false
 	s.native_dialogs = false
 	s.window_hidden = func() -> bool: return minimized
 	s.open_url = func(u: String) -> void: urls.append(u)
@@ -480,6 +481,7 @@ func test_reports_polling_paused_when_hidden() -> void:
 	s.lobby = lobby
 	s.matchmaking = mm
 	s.settings = settings
+	s.default_screens = false
 	s.window_hidden = func() -> bool: return minimized
 	s.reports_poll_secs = 0.2
 	add_child_autofree(s)

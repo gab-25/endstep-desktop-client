@@ -80,6 +80,9 @@ var live_matches: Array[MatchListing] = []
 var my_matches: Array[MatchListing] = []
 ## Righe di `GET /api/queue` (`rows`, dizionari come arrivano).
 var queue_entries: Array = []
+## Risposta intera dell'ultima `GET /api/queue` (U9): `formatOptions`, `lengthOptions`,
+## `ratingRangeBounds`, `ratingRangeOptions`, `you`; {} finché non è letta. La usa Gioca.
+var queue_info: Dictionary = {}
 ## `GET /api/drafts/active` come arriva: nessuna interfaccia fino alla fase 4.
 var active_drafts: Array = []
 var online: int = 0
@@ -219,6 +222,7 @@ func _reset() -> void:
 	live_matches = []
 	my_matches = []
 	queue_entries = []
+	queue_info = {}
 	active_drafts = []
 	online = 0
 	matches_in_progress = 0
@@ -340,6 +344,7 @@ func _apply(l: String, data: Variant) -> bool:
 			if not (data is Dictionary and data.get("rows") is Array):
 				return false
 			queue_entries = data["rows"]
+			queue_info = data
 	return true
 
 
