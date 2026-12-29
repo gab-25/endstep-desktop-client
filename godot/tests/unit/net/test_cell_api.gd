@@ -339,3 +339,56 @@ func test_describe_message_code_and_network() -> void:
 	r.error = "network"
 	r.status = 0
 	assert_eq(ApiErrors.describe("X", r), "X: can't reach Endstep.")
+
+
+## Un token chiesto prima di `reset` (uscita o nuovo accesso) e arrivato dopo non si tiene: nessuna
+## credenziale né rotta vecchia (generazione `k` del sito).
+func test_token_in_flight_after_reset_is_discarded() -> void:
+	var cell := _cell()
+	cell.bind("lobby:L1", "c2")
+	_token_route()
+	http.held["/api/cells/token"] = true
+	http.set_route("/api/lobbies/L1", 200, '{"id":"L1"}', JSON_H)
+	var res := {}
+	var go := func() -> void:
+		res["r"] = await cell.request(HTTPClient.METHOD_GET, "/lobbies/L1")
+	go.call()
+	var t := 0.0
+	while _calls().size() < 1 and t < 3.0:
+		await get_tree().create_timer(0.02).timeout
+		t += 0.02
+	assert_eq(_calls(), ["POST /api/cells/token"])
+	cell.reset(sock)
+	http.release("/api/cells/token")
+	t = 0.0
+	while not res.has("r") and t < 3.0:
+		await get_tree().create_timer(0.02).timeout
+		t += 0.02
+	assert_true(res.has("r"))
+	assert_eq((res["r"] as ApiResult).error, "cell_auth", "token della sessione vecchia scartato")
+	assert_eq(_calls(), ["POST /api/cells/token"], "nessuna chiamata con il token vecchio")
+	assert_eq(cell._creds, {}, "nessuna credenziale scritta")
+	assert_eq(cell.cell_for("lobby:L1"), "")
+
+
+## `POST /lobbies` rifiutato dalla cell con 421 verso c1: una ripetizione sul gateway con il cookie
+## (`ke` del sito), senza token.
+func test_create_misdirected_to_c1_falls_back_to_gateway() -> void:
+	http.set_route_seq("/api/lobbies", [
+		{"status": 421, "body": '{"code":"CELL_MISDIRECTED","cell":"c1"}', "headers": JSON_H},
+		{"status": 201, "body": '{"id":"L5"}', "headers": JSON_H},
+	])
+	var cell := _cell()
+	var r: ApiResult = await cell.request(HTTPClient.METHOD_POST, "/lobbies", {"name": "x"})
+	assert_true(r.ok)
+	assert_eq(r.data, {"id": "L5"})
+	assert_eq(_calls(), ["POST /api/lobbies", "POST /api/lobbies"])
+	assert_eq(_auth(0), "Bearer " + BEARER)
+	assert_eq(_auth(1), null, "gateway con il cookie, senza bearer")
+	assert_eq(JsonUtil.parse(http.requests[1]["body"]), {"name": "x"})
+	# Una rotta che non è la creazione non ricade sul gateway: token per c1 e ripetizione lì.
+	http.set_route("/api/lobbies/L5", 421, '{"code":"CELL_MISDIRECTED","cell":"c1"}', JSON_H)
+	http.set_route("/api/cells/token", 403, "{}", JSON_H)
+	r = await cell.request(HTTPClient.METHOD_PATCH, "/lobbies/L5", {"name": "y"})
+	assert_eq(r.status, 421)
+	assert_eq(_calls().slice(2), ["PATCH /api/lobbies/L5", "POST /api/cells/token"])

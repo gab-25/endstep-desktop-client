@@ -103,3 +103,25 @@ func test_match_listing_dedupes_players() -> void:
 	var p := MatchListing.from_dict({"matchId": "m", "player1": {"username": "a"},
 		"player2": {"username": "a"}})
 	assert_eq(p.players, ["a"] as Array[String])
+
+
+func test_table_ready_match_visibility_deck_format() -> void:
+	var t := TableInfo.from_dict(_load("lobby_detail_playing.json"))
+	assert_eq(t.status, "playing")
+	assert_eq(t.match_id, "00000000-0000-4000-8000-000000000038")
+	assert_eq(t.visibility, "private")
+	assert_eq(t.ready, [GUEST, HOST] as Array[String])
+	assert_true(t.is_ready(HOST))
+	assert_false(t.is_ready(""))
+	assert_eq(t.deck_format, {HOST: "casual", GUEST: "casual"})
+	assert_true(t.has_seat(GUEST))
+	assert_false(t.has_seat("someone"))
+	var c := TableInfo.from_dict(_load("lobby_create.json"))
+	assert_eq(c.match_id, "")
+	assert_eq(c.ready, [] as Array[String])
+	assert_eq(c.deck_format, {})
+	# Senza `visibility` si ricava da `is_private`; senza nessuno dei due resta vuota.
+	assert_eq(TableInfo.from_dict({"is_private": false}).visibility, "public")
+	assert_eq(TableInfo.from_dict({"is_private": true}).visibility, "private")
+	assert_eq(TableInfo.from_dict({}).visibility, "")
+	assert_eq(TableInfo.from_dict({"ready": ["a", 3, "", null]}).ready, ["a"] as Array[String])

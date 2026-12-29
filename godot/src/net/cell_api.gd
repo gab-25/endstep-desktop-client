@@ -12,6 +12,10 @@ extends RefCounted
 ##   la cell sbagliata non ha eseguito la richiesta.
 ## - Dopo un `POST /lobbies` riuscito su una cell nota, l'id del tavolo nuovo si lega a quella cell.
 ## - Un 401 della cell cancella il suo bearer, senza nuovi tentativi.
+## - Un `POST /lobbies` mandato a una cell che risponde 421 `CELL_MISDIRECTED` con cell `c1` si
+##   ripete una volta sul gateway con il cookie (`ke` del sito: `i&&c.cell==="c1" → a ? n() : s`).
+## - `reset` fa crescere una generazione (`k` del sito): un token o una risposta arrivati dopo
+##   un'uscita o un nuovo accesso si scartano, senza scrivere credenziali o rotte vecchie.
 ## L'istanza condivisa è `Session.cell_api`: Lobby, Matchmaking e TableService imparano le stesse
 ## rotte. Bearer e codici d'invito non finiscono mai nei log.
 
@@ -37,6 +41,8 @@ var _sock: Object
 var _creds := {}
 ## route_key → cell, in ordine d'uso (le più vecchie escono oltre MAX_ROUTES).
 var _routes := {}
+## Cresce a ogni `reset`.
+var _gen := 0
 
 static var _cell_re := _compile(CELL_RE)
 static var _bearer_re := _compile(BEARER_RE)
@@ -49,6 +55,7 @@ func _init(api: ApiClient, sock: Object) -> void:
 
 ## Nuovo socket principale (nuovo accesso o uscita): rotte e bearer si dimenticano.
 func reset(sock: Object, api: ApiClient = null) -> void:
+	_gen += 1
 	_sock = sock
 	if api != null:
 		_api = api
@@ -100,24 +107,30 @@ func request(method: int, path: String, body: Variant = null, route_key: String 
 		route_key = route_key_for(path)
 	var creating := path == "/lobbies" and method == HTTPClient.METHOD_POST
 	var cell := cell_for(route_key) if route_key != "" else ""
+	var gen := _gen
 	var r: ApiResult
 	if cell != "":
 		r = await _to_cell(cell, method, path, body)
 	else:
 		r = await _api.request(method, _url(_prop("cell_origin"), path), body, _prop("cell_bearer"))
+	if gen != _gen:
+		return r # uscita o nuovo accesso durante la richiesta: niente rotte vecchie
 	if r.status != 421 or not (r.data is Dictionary) or str(r.data.get("code", "")) != "CELL_MISDIRECTED":
 		if creating and cell != "":
 			_bind_created(cell, r)
 		return r
 	var target := str(r.data.get("cell", ""))
 	Log.info("CellApi: 421 CELL_MISDIRECTED", {"path": Redact.url(path), "cell": target})
+	if creating and target == "c1":
+		# Come il sito: la creazione rifiutata da una cell verso c1 si ripete sul gateway.
+		return await _api.request(method, "/api" + path, body)
 	if _cell_re.search(target) == null:
 		return r
 	if route_key != "":
 		bind(route_key, target)
 	var again := await _to_cell(target, method, path, body)
-	if again.error == "cell_auth":
-		return r
+	if again.error == "cell_auth" or gen != _gen:
+		return r if again.error == "cell_auth" else again
 	if creating:
 		_bind_created(target, again)
 	return again
@@ -142,7 +155,11 @@ func _credentials(cell: String) -> Dictionary:
 	if not c.is_empty() and int(now_ms.call()) + RENEW_MARGIN_MS < int(c["expires_at"]):
 		return c
 	_creds.erase(cell)
+	var gen := _gen
 	var t := await _api.request(HTTPClient.METHOD_POST, "/api/cells/token", {"cell": cell})
+	if gen != _gen:
+		Log.warn("CellApi: sessione cambiata durante il token, scartato", {"cell": cell})
+		return {}
 	c = _accept_token(cell, t.data) if t.ok else {}
 	if c.is_empty():
 		Log.warn("CellApi: token per la cell non ottenuto", {"cell": cell, "status": t.status})

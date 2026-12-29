@@ -12,6 +12,14 @@ var is_private: bool = false
 var invite_code: String = ""
 var host_user_id: String = ""
 var config: Dictionary = {}
+## "private" | "friends" | "public" (U14); senza campo, da `is_private` ("" se manca anche quello).
+var visibility: String = ""
+## Utenti pronti (premuto "Begin"), user id.
+var ready: Array[String] = []
+## Partita del tavolo avviato (`status:"playing"`), "" prima dell'avvio.
+var match_id: String = ""
+## Formato del deck di ogni posto: `deckFormat {userId: formatId}`.
+var deck_format: Dictionary = {}
 var seats: Array[SeatInfo] = []
 ## Cell del tavolo (`cellSocket.cell`, per esempio "c1") da create e join; "" altrove.
 var cell: String = ""
@@ -29,6 +37,16 @@ static func from_dict(d: Dictionary) -> TableInfo:
 	t.host_user_id = Card.to_str(d.get("host_user_id"))
 	if d.get("config") is Dictionary:
 		t.config = d["config"]
+	t.visibility = Card.to_str(d.get("visibility"))
+	if t.visibility == "" and d.get("is_private") is bool:
+		t.visibility = "private" if t.is_private else "public"
+	t.match_id = Card.to_str(d.get("matchId"))
+	if d.get("deckFormat") is Dictionary:
+		t.deck_format = d["deckFormat"]
+	if d.get("ready") is Array:
+		for u in d["ready"]:
+			if u is String and u != "":
+				t.ready.append(u)
 	if d.get("cellSocket") is Dictionary:
 		t.cell = Card.to_str(d["cellSocket"].get("cell"))
 	var decks: Dictionary = t.config["seatDecks"] if t.config.get("seatDecks") is Dictionary else {}
@@ -58,3 +76,12 @@ static func from_dict(d: Dictionary) -> TableInfo:
 
 func is_host(user_id: String) -> bool:
 	return user_id != "" and user_id == host_user_id
+
+
+## true se `user_id` ha un posto (non un bot).
+func has_seat(user_id: String) -> bool:
+	return user_id != "" and seats.any(func(s: SeatInfo) -> bool: return not s.is_bot and s.user_id == user_id)
+
+
+func is_ready(user_id: String) -> bool:
+	return user_id != "" and user_id in ready
