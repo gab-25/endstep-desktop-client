@@ -3,12 +3,11 @@ extends RefCounted
 ## Partita di prova contro il bot, come lo smoke della fase 1: tavolo privato 1 contro 1
 ## (`POST /api/lobbies`, `PATCH {vsBot, aiOpponent}`, `PUT seats/me/deck`, `POST launch`).
 ## Le rotte /lobbies passano da `CellApi` (cell del socket principale, ripetizione su 421).
-## Default: `Session.api` e `Session.socket`; nei test si passano api e socket finti.
+## Default: `Session.cell_api` (rotte condivise); nei test si passano api e socket finti, oppure
+## un `CellApi` già pronto.
 
 const LOBBY_NAME := "Practice game"
 const TEST_DECK_NAME := "Practice vs bot"
-## Chiave di instradamento di `CellApi` per il tavolo contro il bot.
-const ROUTE_KEY := "bot-match"
 
 ## Testo dell'ultimo errore di `start` o `playable_decks` (vuoto se tutto è andato bene).
 static var last_error := ""
@@ -26,39 +25,39 @@ const FREEPLAY_BUCKETS := ["freeplay", "draft", "sealed"]
 ## `playable_decks`) e lo avvia. Restituisce il `matchId`, oppure "" (motivo in `last_error`).
 ## Se l'utente ha già una partita aperta, chiude il tavolo appena creato e restituisce quella
 ## (`resumed`).
-static func start(deck: Dictionary, api: ApiClient = null, sock: Object = null) -> String:
+static func start(deck: Dictionary, api: ApiClient = null, sock: Object = null,
+		cell: CellApi = null) -> String:
 	last_error = ""
 	var deck_id := str(deck.get("id", ""))
 	resumed = false
-	if api == null:
-		api = _session_get("api")
-	if sock == null:
-		sock = _session_get("socket")
-	var cell := CellApi.new(api, sock)
+	if cell == null:
+		if api == null and sock == null:
+			cell = _session_get("cell_api")
+		if cell == null:
+			cell = CellApi.new(api if api != null else _session_get("api"),
+				sock if sock != null else _session_get("socket"))
 	if not cell.is_ready():
 		last_error = TranslationServer.translate("Not connected to Endstep yet: try again in a moment.")
 		return ""
-	# Una sola chiave per tutto il tavolo: dopo un 421 anche le chiamate seguenti vanno subito
-	# alla cell giusta, come prima.
 	var r := await cell.request(HTTPClient.METHOD_POST, "/lobbies", {"name": LOBBY_NAME,
-		"config": lobby_config(deck), "isPrivate": true}, ROUTE_KEY)
+		"config": lobby_config(deck), "isPrivate": true})
 	if not r.ok or not (r.data is Dictionary) or str(r.data.get("id", "")) == "":
 		last_error = ApiErrors.describe(TranslationServer.translate("Couldn't create the table"), r)
 		return ""
 	var lobby := str(r.data["id"])
 	var base := "/lobbies/" + lobby.uri_encode()
-	r = await cell.request(HTTPClient.METHOD_PATCH, base, {"vsBot": true, "aiOpponent": true}, ROUTE_KEY)
+	r = await cell.request(HTTPClient.METHOD_PATCH, base, {"vsBot": true, "aiOpponent": true})
 	if r.ok:
-		r = await cell.request(HTTPClient.METHOD_PUT, base + "/seats/me/deck", {"deckId": deck_id}, ROUTE_KEY)
+		r = await cell.request(HTTPClient.METHOD_PUT, base + "/seats/me/deck", {"deckId": deck_id})
 	if r.ok:
-		r = await cell.request(HTTPClient.METHOD_POST, base + "/launch", null, ROUTE_KEY)
+		r = await cell.request(HTTPClient.METHOD_POST, base + "/launch", null)
 	if r.ok and r.data is Dictionary and str(r.data.get("matchId", "")) != "":
 		return str(r.data["matchId"])
 	var old := ""
 	if r.status == 409 and r.data is Dictionary and str(r.data.get("code", "")) == "ALREADY_IN_GAME":
 		old = str(r.data.get("matchId", ""))
 	# Il tavolo non avviato non deve restare aperto.
-	await cell.request(HTTPClient.METHOD_DELETE, base, null, ROUTE_KEY)
+	await cell.request(HTTPClient.METHOD_DELETE, base, null)
 	if old != "":
 		resumed = true
 		return old

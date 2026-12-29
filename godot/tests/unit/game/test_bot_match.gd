@@ -67,17 +67,22 @@ func test_bot_match_sequence() -> void:
 
 
 ## 421 CELL_MISDIRECTED: bearer per l'altra cell (POST /api/cells/token, con i cookie) e nuovo
-## tentativo; le chiamate successive usano la nuova cell.
+## tentativo; l'id del tavolo creato si lega alla nuova cell e le chiamate successive ci vanno.
 func test_cell_misdirected_gets_token_and_retries() -> void:
 	http.set_route_seq("/api/lobbies", [
 		{"status": 421, "body": '{"code":"CELL_MISDIRECTED","cell":"c2","origin":"x"}', "headers": JSON_H},
 		{"status": 201, "body": '{"id":"L9"}', "headers": JSON_H},
 	])
-	http.set_route("/api/cells/token", 200, '{"origin":"%s","bearer":"ecb2.other"}' % http.url(), JSON_H)
+	var now := int(Time.get_unix_time_from_system() * 1000.0)
+	http.set_route("/api/cells/token", 200, JSON.stringify({"cell": "c2", "origin": http.url(),
+		"bearer": "ecb2.other", "expiresAt": now + 600000, "sessionExpiresAt": now + 3600000}), JSON_H)
 	http.set_route("/api/lobbies/L9", 200, "{}", JSON_H)
 	http.set_route("/api/lobbies/L9/seats/me/deck", 200, "{}", JSON_H)
 	http.set_route("/api/lobbies/L9/launch", 201, '{"matchId":"M9"}', JSON_H)
-	var id: String = await BotMatch.start(DECK, api, sock)
+	# Il server finto è http su 127.0.0.1: CellApi accetta la sua origine solo se dichiarata.
+	var cell := CellApi.new(api, sock)
+	cell.trusted_test_origin = http.url()
+	var id: String = await BotMatch.start(DECK, api, sock, cell)
 	assert_eq(id, "M9")
 	assert_eq(_calls(), ["POST /api/lobbies", "POST /api/cells/token", "POST /api/lobbies",
 		"PATCH /api/lobbies/L9", "PUT /api/lobbies/L9/seats/me/deck", "POST /api/lobbies/L9/launch"])

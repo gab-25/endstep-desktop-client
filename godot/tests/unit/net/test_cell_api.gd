@@ -44,9 +44,21 @@ func _auth(i: int) -> Variant:
 	return http.requests[i]["headers"].get("authorization")
 
 
+## Risposta di /api/cells/token come la manda il server (scadenza in ms).
+func _token_body(cell := "c2", bearer := OTHER_BEARER, origin := "", exp_in_ms := 600000) -> String:
+	var now := int(Time.get_unix_time_from_system() * 1000.0)
+	return JSON.stringify({"cell": cell, "origin": origin if origin != "" else http.url(),
+		"bearer": bearer, "expiresAt": now + exp_in_ms, "sessionExpiresAt": now + 3600000})
+
+
 func _token_route() -> void:
-	http.set_route("/api/cells/token", 200,
-		JSON.stringify({"origin": http.url(), "bearer": OTHER_BEARER}), JSON_H)
+	http.set_route("/api/cells/token", 200, _token_body(), JSON_H)
+
+
+func _cell() -> CellApi:
+	var c := CellApi.new(api, sock)
+	c.trusted_test_origin = http.url()
+	return c
 
 
 func test_is_ready() -> void:
@@ -61,8 +73,7 @@ func test_is_ready() -> void:
 
 func test_routes_to_socket_cell_with_bearer() -> void:
 	http.set_route("/api/lobbies/L1", 200, '{"id":"L1"}', JSON_H)
-	var cell := CellApi.new(api, sock)
-	var r: ApiResult = await cell.request(HTTPClient.METHOD_PATCH, "/lobbies/L1", {"vsBot": true})
+	var r: ApiResult = await _cell().request(HTTPClient.METHOD_PATCH, "/lobbies/L1", {"vsBot": true})
 	assert_true(r.ok)
 	assert_eq(r.data, {"id": "L1"})
 	assert_eq(_calls(), ["PATCH /api/lobbies/L1"])
@@ -77,8 +88,7 @@ func test_421_gets_token_and_retries_once() -> void:
 		{"status": 201, "body": '{"id":"L9"}', "headers": JSON_H},
 	])
 	_token_route()
-	var cell := CellApi.new(api, sock)
-	var r: ApiResult = await cell.request(HTTPClient.METHOD_POST, "/lobbies", {"name": "x"})
+	var r: ApiResult = await _cell().request(HTTPClient.METHOD_POST, "/lobbies", {"name": "x"})
 	assert_true(r.ok)
 	assert_eq(r.data, {"id": "L9"})
 	assert_eq(_calls(), ["POST /api/lobbies", "POST /api/cells/token", "POST /api/lobbies"])
@@ -91,8 +101,7 @@ func test_421_gets_token_and_retries_once() -> void:
 func test_second_421_is_returned_not_retried() -> void:
 	http.set_route("/api/lobbies/L1/launch", 421, MISDIRECTED, JSON_H)
 	_token_route()
-	var cell := CellApi.new(api, sock)
-	var r: ApiResult = await cell.request(HTTPClient.METHOD_POST, "/lobbies/L1/launch")
+	var r: ApiResult = await _cell().request(HTTPClient.METHOD_POST, "/lobbies/L1/launch")
 	assert_false(r.ok)
 	assert_eq(r.status, 421)
 	assert_eq(_calls(), ["POST /api/lobbies/L1/launch", "POST /api/cells/token",
@@ -102,18 +111,30 @@ func test_second_421_is_returned_not_retried() -> void:
 func test_token_failure_returns_the_421() -> void:
 	http.set_route("/api/lobbies/L1", 421, MISDIRECTED, JSON_H)
 	http.set_route("/api/cells/token", 403, '{"error":"Forbidden"}', JSON_H)
-	var cell := CellApi.new(api, sock)
-	var r: ApiResult = await cell.request(HTTPClient.METHOD_DELETE, "/lobbies/L1")
+	var r: ApiResult = await _cell().request(HTTPClient.METHOD_DELETE, "/lobbies/L1")
 	assert_eq(r.status, 421)
 	assert_eq(_calls(), ["DELETE /api/lobbies/L1", "POST /api/cells/token"])
 
 
 func test_other_421_not_retried() -> void:
 	http.set_route("/api/lobbies/L1", 421, '{"code":"SOMETHING_ELSE"}', JSON_H)
-	var cell := CellApi.new(api, sock)
-	var r: ApiResult = await cell.request(HTTPClient.METHOD_GET, "/lobbies/L1")
+	var r: ApiResult = await _cell().request(HTTPClient.METHOD_GET, "/lobbies/L1")
 	assert_eq(r.status, 421)
 	assert_eq(_calls(), ["GET /api/lobbies/L1"])
+
+
+func test_route_key_from_path() -> void:
+	assert_eq(CellApi.route_key_for("/lobbies/L9"), "lobby:L9")
+	assert_eq(CellApi.route_key_for("/lobbies/L9/seats/me/deck"), "lobby:L9")
+	assert_eq(CellApi.route_key_for("/lobbies/L9?x=1"), "lobby:L9")
+	assert_eq(CellApi.route_key_for("/matches/M1/backlog"), "match:M1")
+	assert_eq(CellApi.route_key_for("/drafts/D1"), "draft:D1")
+	assert_eq(CellApi.route_key_for("/tournaments/T1/x"), "tournament:T1")
+	assert_eq(CellApi.route_key_for("/queue"), "queue:self")
+	assert_eq(CellApi.route_key_for("/queue/activity"), "queue:self")
+	assert_eq(CellApi.route_key_for("/lobbies"), "")
+	assert_eq(CellApi.route_key_for("/lobbies/"), "")
+	assert_eq(CellApi.route_key_for("/decks/D1"), "")
 
 
 func test_route_key_remembers_cell() -> void:
@@ -124,17 +145,152 @@ func test_route_key_remembers_cell() -> void:
 	http.set_route("/api/lobbies/L9/launch", 201, '{"matchId":"M9"}', JSON_H)
 	http.set_route("/api/lobbies/L5", 200, "{}", JSON_H)
 	_token_route()
-	var cell := CellApi.new(api, sock)
-	var r: ApiResult = await cell.request(HTTPClient.METHOD_GET, "/lobbies/L9", null, "L9")
+	var cell := _cell()
+	var r: ApiResult = await cell.request(HTTPClient.METHOD_GET, "/lobbies/L9")
 	assert_true(r.ok)
-	r = await cell.request(HTTPClient.METHOD_POST, "/lobbies/L9/launch", null, "L9")
+	assert_eq(cell.cell_for("lobby:L9"), "c2")
+	r = await cell.request(HTTPClient.METHOD_POST, "/lobbies/L9/launch")
 	assert_eq(r.data, {"matchId": "M9"})
-	r = await cell.request(HTTPClient.METHOD_GET, "/lobbies/L5", null, "L5")
+	r = await cell.request(HTTPClient.METHOD_GET, "/lobbies/L5")
 	assert_true(r.ok)
 	assert_eq(_calls(), ["GET /api/lobbies/L9", "POST /api/cells/token", "GET /api/lobbies/L9",
 		"POST /api/lobbies/L9/launch", "GET /api/lobbies/L5"])
-	assert_eq(_auth(3), "Bearer " + OTHER_BEARER, "stessa chiave: subito alla cell giusta")
-	assert_eq(_auth(4), "Bearer " + BEARER, "un'altra chiave resta sulla cell del socket")
+	assert_eq(_auth(3), "Bearer " + OTHER_BEARER, "stesso tavolo: subito alla cell giusta")
+	assert_eq(_auth(4), "Bearer " + BEARER, "un altro tavolo resta sulla cell del socket")
+
+
+func test_explicit_route_key() -> void:
+	http.set_route("/api/lobbies/by-code/ABCD1234/join", 200, '{"id":"L4"}', JSON_H)
+	_token_route()
+	var cell := _cell()
+	cell.bind("lobby:L4", "c2")
+	var r: ApiResult = await cell.request(HTTPClient.METHOD_POST, "/lobbies/by-code/ABCD1234/join", null,
+		"lobby:L4")
+	assert_true(r.ok)
+	assert_eq(_calls(), ["POST /api/cells/token", "POST /api/lobbies/by-code/ABCD1234/join"])
+	assert_eq(_auth(1), "Bearer " + OTHER_BEARER)
+
+
+## Dopo un create reindirizzato l'id del tavolo nuovo è legato alla cell che l'ha creato.
+func test_created_lobby_bound_to_its_cell() -> void:
+	http.set_route_seq("/api/lobbies", [
+		{"status": 421, "body": MISDIRECTED, "headers": JSON_H},
+		{"status": 201, "body": '{"id":"L9"}', "headers": JSON_H},
+	])
+	http.set_route("/api/lobbies/L9", 200, "{}", JSON_H)
+	_token_route()
+	var cell := _cell()
+	await cell.request(HTTPClient.METHOD_POST, "/lobbies", {"name": "x"})
+	assert_eq(cell.cell_for("lobby:L9"), "c2")
+	var r: ApiResult = await cell.request(HTTPClient.METHOD_PATCH, "/lobbies/L9", {"vsBot": true})
+	assert_true(r.ok)
+	assert_eq(_calls(), ["POST /api/lobbies", "POST /api/cells/token", "POST /api/lobbies",
+		"PATCH /api/lobbies/L9"], "diretto, senza un secondo 421 né un nuovo token")
+	assert_eq(_auth(3), "Bearer " + OTHER_BEARER)
+
+
+## bind da `cellSocket.cell`: la prima chiamata va già alla cell giusta.
+func test_bind() -> void:
+	http.set_route("/api/lobbies/L1", 200, "{}", JSON_H)
+	_token_route()
+	var cell := _cell()
+	cell.bind("lobby:L1", "c2")
+	cell.bind("lobby:L2", "not-a-cell")
+	assert_eq(cell.cell_for("lobby:L2"), "", "cell non valida ignorata")
+	var r: ApiResult = await cell.request(HTTPClient.METHOD_GET, "/lobbies/L1")
+	assert_true(r.ok)
+	assert_eq(_calls(), ["POST /api/cells/token", "GET /api/lobbies/L1"])
+	assert_eq(_auth(1), "Bearer " + OTHER_BEARER)
+
+
+func test_expired_token_is_requested_again() -> void:
+	http.set_route("/api/lobbies/L1", 200, "{}", JSON_H)
+	_token_route() # scade fra 10 minuti: si tiene al massimo 5 minuti
+	var cell := _cell()
+	var clock := [int(Time.get_unix_time_from_system() * 1000.0)]
+	cell.now_ms = func() -> int: return clock[0]
+	cell.bind("lobby:L1", "c2")
+	await cell.request(HTTPClient.METHOD_GET, "/lobbies/L1")
+	clock[0] += 300000 - 6000 # mancano 6 s al limite di 5 minuti: ancora buono
+	await cell.request(HTTPClient.METHOD_GET, "/lobbies/L1")
+	clock[0] += 2000 # mancano 4 s: se ne chiede uno nuovo
+	await cell.request(HTTPClient.METHOD_GET, "/lobbies/L1")
+	assert_eq(_calls(), ["POST /api/cells/token", "GET /api/lobbies/L1", "GET /api/lobbies/L1",
+		"POST /api/cells/token", "GET /api/lobbies/L1"])
+
+
+func test_401_drops_credentials_without_retry() -> void:
+	http.set_route_seq("/api/lobbies/L1", [
+		{"status": 401, "body": '{"error":"Unauthorized"}', "headers": JSON_H},
+		{"status": 200, "body": "{}", "headers": JSON_H},
+	])
+	_token_route()
+	var cell := _cell()
+	cell.bind("lobby:L1", "c2")
+	var r: ApiResult = await cell.request(HTTPClient.METHOD_GET, "/lobbies/L1")
+	assert_eq(r.status, 401)
+	assert_eq(_calls(), ["POST /api/cells/token", "GET /api/lobbies/L1"], "nessun nuovo tentativo")
+	r = await cell.request(HTTPClient.METHOD_GET, "/lobbies/L1")
+	assert_true(r.ok)
+	assert_eq(_calls()[2], "POST /api/cells/token", "bearer dimenticato: se ne chiede uno nuovo")
+
+
+func test_invalid_token_is_discarded() -> void:
+	http.set_route("/api/lobbies/L1", 421, MISDIRECTED, JSON_H)
+	var bad := [
+		_token_body("c3"),
+		_token_body("c2", OTHER_BEARER, "https://evil.example"),
+		_token_body("c2", ""),
+		_token_body("c2", "bad bearer!"),
+		_token_body("c2", OTHER_BEARER, "", -1000),
+		'{"cell":"c2","origin":"%s","bearer":"%s"}' % [http.url(), OTHER_BEARER],
+	]
+	for body in bad:
+		http.requests.clear()
+		http.set_route("/api/cells/token", 200, body, JSON_H)
+		var r: ApiResult = await _cell().request(HTTPClient.METHOD_GET, "/lobbies/L1")
+		assert_eq(r.status, 421, body)
+		assert_eq(_calls(), ["GET /api/lobbies/L1", "POST /api/cells/token"], body)
+
+
+func test_valid_origin() -> void:
+	assert_true(CellApi.valid_origin("c2", "https://c2.endstep.cc", "endstep.cc"))
+	for o in ["http://c2.endstep.cc", "https://c2.endstep.cc:8443", "https://u:p@c2.endstep.cc",
+			"https://c2.endstep.cc/", "https://c3.endstep.cc", "https://c2.evil.cc", "https://c2.endstep.cc.evil"]:
+		assert_false(CellApi.valid_origin("c2", o, "endstep.cc"), o)
+	assert_false(CellApi.valid_origin("x2", "https://x2.endstep.cc", "endstep.cc"))
+	# Senza origine di prova si confronta con l'host del gateway (base_url di ApiClient).
+	api.base_url = "https://endstep.cc"
+	var cell := CellApi.new(api, sock)
+	assert_false(cell._accept_token("c2", JsonUtil.parse(_token_body())).size() > 0, "http su 127.0.0.1")
+	var ok: Dictionary = cell._accept_token("c2", JsonUtil.parse(_token_body("c2", OTHER_BEARER,
+		"https://c2.endstep.cc")))
+	assert_eq(ok.get("bearer"), OTHER_BEARER)
+
+
+## Chiave già legata a c2: un 421 verso c3 chiede il token di c3 una volta sola e lega la chiave a c3.
+func test_second_421_on_bound_key_gets_new_token_once() -> void:
+	http.set_route_seq("/api/lobbies/L1", [
+		{"status": 421, "body": '{"code":"CELL_MISDIRECTED","cell":"c3"}', "headers": JSON_H},
+		{"status": 421, "body": '{"code":"CELL_MISDIRECTED","cell":"c3"}', "headers": JSON_H},
+		{"status": 200, "body": "{}", "headers": JSON_H},
+	])
+	http.set_route_seq("/api/cells/token", [
+		{"status": 200, "body": _token_body("c2"), "headers": JSON_H},
+		{"status": 200, "body": _token_body("c3", "bearerC3"), "headers": JSON_H},
+	])
+	var cell := _cell()
+	cell.bind("lobby:L1", "c2")
+	var r: ApiResult = await cell.request(HTTPClient.METHOD_GET, "/lobbies/L1")
+	assert_eq(r.status, 421, "il secondo 421 si restituisce")
+	assert_eq(_calls(), ["POST /api/cells/token", "GET /api/lobbies/L1", "POST /api/cells/token",
+		"GET /api/lobbies/L1"])
+	assert_eq(JsonUtil.parse(http.requests[2]["body"]), {"cell": "c3"})
+	assert_eq(_auth(3), "Bearer bearerC3")
+	assert_eq(cell.cell_for("lobby:L1"), "c3")
+	r = await cell.request(HTTPClient.METHOD_GET, "/lobbies/L1")
+	assert_true(r.ok)
+	assert_eq(_calls().size(), 5, "token di c3 ancora valido: nessuna nuova richiesta")
 
 
 func _log_text() -> String:
@@ -149,8 +305,7 @@ func test_bearer_not_in_logs() -> void:
 		{"status": 500, "body": '{"error":"boom"}', "headers": JSON_H},
 	])
 	_token_route()
-	var cell := CellApi.new(api, sock)
-	var r: ApiResult = await cell.request(HTTPClient.METHOD_POST, "/lobbies/by-code/ABCD1234/join")
+	var r: ApiResult = await _cell().request(HTTPClient.METHOD_POST, "/lobbies/by-code/ABCD1234/join")
 	Log.debug_enabled = old
 	assert_eq(r.status, 500)
 	var text := _log_text()

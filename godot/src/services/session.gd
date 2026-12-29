@@ -21,6 +21,8 @@ const MSG_OTHER := "Login failed. Try again in a moment."
 
 var api: ApiClient
 var socket: EndstepSocket
+## Instradamento condiviso verso la cell (rotte e bearer per cell), legato al socket principale.
+var cell_api: CellApi
 var user: Dictionary = {}
 var jar_path: String = JAR_PATH
 ## Nei test si disattiva per non aprire il WebSocket reale.
@@ -53,6 +55,8 @@ func _ensure_api() -> void:
 	if api == null:
 		api = ApiClient.from_config(ClientConfig.load_config())
 		add_child(api)
+	if cell_api == null:
+		cell_api = CellApi.new(api, socket)
 
 
 func restore() -> bool:
@@ -202,6 +206,10 @@ func _enter(u: Dictionary) -> void:
 			socket.backoff = socket_backoff
 		add_child(socket)
 		socket.connect_gateway(api.jar)
+	if cell_api == null:
+		cell_api = CellApi.new(api, socket)
+	else:
+		cell_api.reset(socket, api)
 	signed_in.emit(user)
 
 
@@ -253,6 +261,8 @@ func _on_fatal_close(code: int, reason: String) -> void:
 
 func _leave() -> void:
 	_close_socket()
+	if cell_api != null:
+		cell_api.reset(null)
 	if api != null:
 		_use_jar(CookieJar.new(), false)
 	_remember = false
