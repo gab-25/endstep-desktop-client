@@ -102,9 +102,10 @@ func test_link_import_empty_deck() -> void:
 	assert_eq(r["error"], "The Archidekt deck came through empty.")
 
 
-func test_link_import_network_error_and_no_retry() -> void:
-	client.base_url = "http://127.0.0.1:1"
+func test_link_import_server_error_not_retried() -> void:
+	server.set_route(LINK, 500, "{}", JSON_H)
 	var r: Dictionary = await imp.from_link("https://moxfield.com/decks/abc")
-	assert_ne(r["error"], "")
+	assert_eq(r["error"], "The import failed.")
 	assert_eq(r["main"], [])
-	assert_eq(_reqs(LINK).size(), 0)
+	await wait_seconds(0.3)
+	assert_eq(_reqs(LINK).size(), 1)

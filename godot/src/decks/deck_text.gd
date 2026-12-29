@@ -11,15 +11,22 @@ extends RefCounted
 ## - intestazioni `Deck|Mainboard|Main Deck|Main`, `Sideboard|SB|Side`, `Commander`, `Companion`
 ##   (il compagno va nel sideboard, come sul sito, e in `companion`), `About` + `Name …`,
 ##   `// sideboard`; intestazioni di gruppo di altri siti ("Creatures (12)") ignorate;
-## - senza intestazioni, una riga vuota tra due blocchi fa da sideboard MTGO; un blocco di 1–2
+## - senza intestazioni, una riga vuota tra due blocchi fa da sideboard MTGO (se il secondo ha al
+##   massimo 15 copie e meno del primo, altrimenti tutto nel main come il sito); un blocco di 1–2
 ##   carte da una copia che porta il totale a 100 sono i comandanti; più di due blocchi (liste
 ##   raggruppate) vanno tutti nel main, come sul sito;
 ## - commenti `//` e `#` ignorati; `*F*` tolto; `A // B` ridotto ad `A`; apostrofi e trattini
-##   tipografici normalizzati; nomi uguali sommati.
+##   tipografici normalizzati; nomi uguali sommati; BOM in testa e spazi non separabili tolti.
+##
+## Scrittura (`export`): uguale a `deckExport` del sito, tranne `mtga`, che aggiunge una sezione
+## `Companion` (MTG Arena la accetta) perché il compagno non si perda nel giro import/export.
 
 ## Testo del sito quando non si legge nessuna carta.
 const NOTHING_READ := "Nothing here reads as a card list: one card per line, like “4 Lightning Bolt”."
 const KINDS := ["text", "mtga", "mtgo"]
+## Senza intestazioni, il blocco dopo la riga vuota è un sideboard MTGO solo se ha al massimo
+## tante copie e meno copie del primo blocco; altrimenti si somma al main, come sul sito.
+const MTGO_SIDEBOARD_MAX := 15
 ## Dominio → sorgente. Il server legge anche MTGTop8 e Deckstats (U5).
 const LINK_SOURCES := {
 	"moxfield.com": "moxfield",
@@ -60,14 +67,21 @@ static func _rx(pattern: String) -> RegEx:
 ## name: String, errors: Array}`; `errors` = `[{line, text}]` (riga da 1, testo com'era).
 static func parse(text: String) -> Dictionary:
 	var st := {"main": [], "sideboard": [], "commanders": [], "companion": "", "name": "",
-		"errors": [], "saw_commander": false}
-	var t := text.strip_edges()
+		"errors": [], "saw_commander": false, "companion_card": null}
+	# BOM in testa (file salvati da Windows) e spazi non separabili (copia da pagine web).
+	var src := text.trim_prefix("\uFEFF").replace("\u00A0", " ")
+	var t := src.strip_edges()
 	if t.begins_with("<?xml") or t.begins_with("<Deck"):
-		_parse_dek(text, st)
+		_parse_dek(src, st)
 	elif t.contains("[Main]") or t.contains("[metadata]"):
-		_parse_dck(text, st)
+		_parse_dck(src, st)
 	else:
-		_parse_text(text, st)
+		_parse_text(src, st)
+	# Il compagno sta nel sideboard (il sito lo azzera altrimenti). L'export MTGA lo elenca sia in
+	# `Companion` sia in `Sideboard`: lo si aggiunge solo se il sideboard non l'ha già.
+	var comp: Variant = st["companion_card"]
+	if comp != null and not st["sideboard"].any(func(c): return c.name == comp.name):
+		st["sideboard"].push_front(comp)
 	_fold_commanders(st)
 	var main: Array[DeckCard] = []
 	main.assign(st["main"])
@@ -153,10 +167,11 @@ static func _parse_text(text: String, st: Dictionary) -> void:
 			_add(st["sideboard"], card)
 		elif section == "commander":
 			_add(st["commanders"], card)
-		else: # companion: nel sideboard, come il sito; il primo è il compagno
+		elif st["companion"] == "": # companion: il primo è il compagno, nel sideboard alla fine
+			st["companion"] = card.name
+			st["companion_card"] = card
+		else:
 			_add(st["sideboard"], card)
-			if st["companion"] == "":
-				st["companion"] = card.name
 	if header_seen:
 		return
 	var filled := blocks.filter(func(b): return not b.is_empty())
@@ -172,10 +187,12 @@ static func _parse_text(text: String, st: Dictionary) -> void:
 			_flush_blocks([b], st)
 			st["commanders"] = a
 			st["saw_commander"] = true
-		else:
+		elif _total(b) <= MTGO_SIDEBOARD_MAX and _total(b) < _total(a):
 			_flush_blocks([a], st)
 			for c in b:
 				_add(st["sideboard"], c)
+		else: # "20 creature, riga vuota, 24 terre": tutto nel main, come il sito
+			_flush_blocks([a, b], st)
 	else:
 		_flush_blocks(filled, st)
 
@@ -340,9 +357,22 @@ static func export(deck: Deck, kind: String) -> String:
 		"mtgo":
 			return _export_mtgo(deck, cmd)
 		"mtga":
-			return _export_sections(deck, cmd, true)
+			return _export_sections(deck, cmd, true, _companion_card(deck))
 		_:
 			return _export_sections(deck, cmd, false)
+
+
+## Una copia del compagno, con la stampa della carta nel sideboard se c'è; null senza compagno.
+static func _companion_card(deck: Deck) -> DeckCard:
+	if deck.companion == "":
+		return null
+	var c := DeckCard.new()
+	c.name = deck.companion
+	for s in deck.sideboard:
+		if s.name == deck.companion:
+			c.printing = s.printing
+			break
+	return c
 
 
 static func _line(c: DeckCard, with_printing: bool) -> String:
@@ -356,10 +386,13 @@ static func _lines_of(list: Array, with_printing: bool) -> Array:
 	return list.map(func(c): return _line(c, with_printing))
 
 
-static func _export_sections(deck: Deck, cmd: Array[DeckCard], deck_header: bool) -> String:
+static func _export_sections(deck: Deck, cmd: Array[DeckCard], deck_header: bool,
+		companion: DeckCard = null) -> String:
 	var blocks := PackedStringArray()
 	if not cmd.is_empty():
 		blocks.append("\n".join(PackedStringArray(["Commander"] + _lines_of(cmd, true))))
+	if companion != null:
+		blocks.append("Companion\n" + _line(companion, true))
 	var header := deck_header or not cmd.is_empty()
 	if not deck.main.is_empty() or header:
 		var lines: Array = ["Deck"] if header else []

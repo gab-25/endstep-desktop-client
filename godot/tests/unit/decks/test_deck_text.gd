@@ -57,6 +57,19 @@ func test_parse_mtgo_blank_line_sideboard() -> void:
 	assert_eq(c["commanders"], ["Azusa, Lost but Seeking"])
 	assert_eq(c["sideboard"], [])
 	assert_eq(_counts(c["main"]), [99])
+	# 60 + 15: il secondo blocco è il sideboard.
+	var full := DeckText.parse("4 Lightning Bolt\n36 Goblin Guide\n20 Mountain\n\n4 Duress\n11 Smash to Smithereens\n")
+	assert_eq(_names(full["main"]), ["Lightning Bolt", "Goblin Guide", "Mountain"])
+	assert_eq(_names(full["sideboard"]), ["Duress", "Smash to Smithereens"])
+	# 20 + 24 (creature, riga vuota, terre): il secondo blocco non è un sideboard, tutto nel main.
+	var split := DeckText.parse("20 Goblin Guide\n\n24 Mountain\n")
+	assert_eq(_names(split["main"]), ["Goblin Guide", "Mountain"])
+	assert_eq(_counts(split["main"]), [20, 24])
+	assert_eq(split["sideboard"], [])
+	# Più di 15 copie dopo la riga vuota: tutto nel main.
+	var big := DeckText.parse("40 Mountain\n\n16 Duress\n")
+	assert_eq(big["sideboard"], [])
+	assert_eq(_counts(big["main"]), [40, 16])
 	# Più di due blocchi (lista raggruppata): tutto nel main, come il sito.
 	var g := DeckText.parse("4 Lightning Bolt\n\n4 Duress\n\n20 Mountain\n")
 	assert_eq(_names(g["main"]), ["Lightning Bolt", "Duress", "Mountain"])
@@ -166,3 +179,36 @@ func test_link_source() -> void:
 	assert_eq(DeckText.link_source("https://moxfield.com.evil.example/decks"), "")
 	assert_eq(DeckText.link_source("ftp://moxfield.com/decks/abc"), "")
 	assert_eq(DeckText.link_source(""), "")
+
+
+func test_export_mtga_companion_roundtrip() -> void:
+	var d := Deck.new()
+	d.commanders = ["Jegantha, the Wellspring"]
+	d.companion = "Lurrus of the Dream-Den"
+	d.main = [_card("Lightning Bolt", 1, "2x2:117"), _card("Mountain", 97)]
+	d.sideboard = [_card("Lurrus of the Dream-Den", 1, "iko:226"), _card("Duress", 1)]
+	var text := DeckText.export(d, "mtga")
+	assert_eq(text, "Commander\n1 Jegantha, the Wellspring\n\nCompanion\n1 Lurrus of the Dream-Den (IKO) 226\n\nDeck\n1 Lightning Bolt (2X2) 117\n97 Mountain\n\nSideboard\n1 Lurrus of the Dream-Den (IKO) 226\n1 Duress")
+	var r := DeckText.parse(text)
+	assert_eq(r["commanders"], d.commanders)
+	assert_eq(r["companion"], d.companion)
+	var back := Deck.new()
+	back.commanders.assign(r["commanders"])
+	back.companion = r["companion"]
+	back.main = r["main"]
+	back.sideboard = r["sideboard"]
+	assert_eq(_counts(r["sideboard"]), [1, 1])
+	assert_eq(DeckText.export(back, "mtga"), text)
+	# L'export "text" resta quello del sito: niente sezione Companion.
+	assert_false(DeckText.export(d, "text").contains("Companion"))
+
+
+func test_parse_bom_crlf_nbsp() -> void:
+	var r := DeckText.parse("\uFEFFDeck\r\n4\u00A0Lightning Bolt\r\n20 Mountain\r\n\r\nSideboard\r\n2 Duress\r\n")
+	assert_eq(_names(r["main"]), ["Lightning Bolt", "Mountain"])
+	assert_eq(_counts(r["main"]), [4, 20])
+	assert_eq(_names(r["sideboard"]), ["Duress"])
+	assert_eq(r["errors"], [])
+	var dek := DeckText.parse("\uFEFF<?xml version=\"1.0\"?>\r\n<Deck>\r\n<Cards CatID=\"1\" Quantity=\"4\" Sideboard=\"false\" Name=\"Lightning Bolt\" />\r\n</Deck>")
+	assert_eq(_names(dek["main"]), ["Lightning Bolt"])
+	assert_eq(_counts(dek["main"]), [4])
