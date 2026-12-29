@@ -36,10 +36,12 @@ extends Node
 ## `NOTIFICATION queue_matched`, i codici d'errore `ranked_requeue_cooldown` e 429 `server_busy`
 ## con `retryAfterSeconds`, e il fatto che `GET /api/queue` abbia `you:null` dopo l'abbinamento.
 ##
-## Riconnessione: a ogni `ready_changed(true)` durante "searching" si legge `GET /api/queue`
-## (la verità è il server). Con `you` presente si resta in coda; con `you:null` si legge una volta
-## `GET /api/lobbies/mine`: un tavolo abbinato apre la partita, altrimenti si torna a "idle" con
-## "You are no longer in the queue.". Mai un rientro automatico in coda.
+## Riconnessione: a ogni `ready_changed(true)` durante "searching" si legge `GET /queue` (la
+## verità è il server; stesso instradamento di POST e DELETE) e una volta `GET /api/lobbies/mine`.
+## Un tavolo abbinato apre la partita anche con `you` presente; altrimenti con `you` si resta in
+## coda, con `you:null` si torna a "idle" con "You are no longer in the queue.". Mai un rientro
+## automatico in coda. Mentre si cerca, `lobbiesMine` è nell'interesse di `Lobby` (proprietario
+## "matchmaking"), così il ripiego funziona su qualunque schermata.
 ##
 ## "Attesa media": il sito non la ha (`average_wait` resta -1). Si mostra il tempo trascorso da
 ## `searching_since` (da `you.createdAt`) e, come il sito, le partite recenti di
@@ -208,12 +210,23 @@ func _set_status(s: String) -> void:
 	if s == status:
 		return
 	status = s
+	_declare_interest()
 	status_changed.emit(s)
 
 
 func _set_idle() -> void:
 	searching_since = 0.0
+	_formats = [] # una notifica arrivata da altrove non eredita il formato della coda locale
 	_set_status("idle")
+
+
+## Mentre si cerca, `lobbiesMine` resta nell'interesse di `Lobby` (proprietario "matchmaking"),
+## per il ripiego quando la notifica non arriva; le schermate dichiarano il loro a parte.
+func _declare_interest() -> void:
+	if lobby == null or not lobby.has_method("set_interest"):
+		return
+	var lists: Array = ["lobbiesMine"] if status in ["searching", "cancelling"] else []
+	lobby.set_interest(lists, "matchmaking")
 
 
 func _start_searching(you: Variant) -> void:
@@ -269,6 +282,7 @@ func _announce(lobby_id: String, cell: String, format_id: String, deadline: int,
 		session.cell_api.bind("lobby:" + lobby_id, cell)
 	if format_id == "" and _formats.size() == 1:
 		format_id = str(_formats[0])
+	_formats = []
 	found = {"lobby_id": lobby_id, "cell": cell, "format_id": format_id,
 		"ready_deadline_at": deadline, "ranked": ranked, "source": source}
 	searching_since = 0.0
@@ -342,25 +356,18 @@ func _on_ready_changed(is_ready: bool) -> void:
 		_reconcile()
 
 
-## Dopo una riconnessione: lo stato della coda è quello del server.
+## Dopo una riconnessione: lo stato della coda è quello del server. Si legge `GET /queue`
+## (instradata come le altre chiamate di coda) e sempre una volta `GET /api/lobbies/mine`: la
+## notifica può essersi persa con il socket giù, e il server può tenere la riga in coda fino a
+## "Begin" (non osservato), quindi il tavolo abbinato si cerca anche con `you` presente.
 func _reconcile() -> void:
 	if _reconciling:
 		return
 	_reconciling = true
 	var gen := _gen
-	var r: ApiResult = await session.api.request(HTTPClient.METHOD_GET, QUEUE_PATH)
+	var r := await _queue_request(HTTPClient.METHOD_GET)
 	if gen != _gen:
 		return
-	if status != "searching" or not r.ok or not (r.data is Dictionary):
-		_reconciling = false
-		if status == "searching" and not r.ok:
-			Log.warn("Matchmaking: coda non riletta (HTTP %d, %s)" % [r.status, r.error])
-		return
-	if r.data.get("you") is Dictionary:
-		_reconciling = false
-		_start_searching(r.data["you"])
-		return
-	# Fuori dalla coda: forse abbinati mentre il socket era giù (notifica persa).
 	var mine: ApiResult = await session.api.request(HTTPClient.METHOD_GET, MINE_PATH)
 	if gen != _gen:
 		return
@@ -371,6 +378,12 @@ func _reconcile() -> void:
 	if tables is Dictionary and tables.get("lobbies") is Array:
 		tables = tables["lobbies"]
 	if mine.ok and tables is Array and _check_mine(tables):
+		return
+	if not r.ok or not (r.data is Dictionary):
+		Log.warn("Matchmaking: coda non riletta (HTTP %d, %s)" % [r.status, r.error])
+		return
+	if r.data.get("you") is Dictionary:
+		_start_searching(r.data["you"])
 		return
 	last_error = tr("You are no longer in the queue.")
 	_set_idle()

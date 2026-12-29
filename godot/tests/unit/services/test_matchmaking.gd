@@ -25,6 +25,10 @@ class FakeSession extends Node:
 class FakeLobby extends Node:
 	signal list_updated(list: String)
 	var my_tables: Array[TableInfo] = []
+	var interest_calls: Array = [] # [lists, owner]
+
+	func set_interest(lists: Array, owner: String = "screen") -> void:
+		interest_calls.append([lists.duplicate(), owner])
 
 
 var http: FakeHttpServer
@@ -364,14 +368,14 @@ func test_reconnect_reconciles_with_get_queue() -> void:
 	assert_true(await _wait_until(func(): return _count("GET", "/api/queue") == 1))
 	await _settle()
 	assert_eq(svc.status, "searching")
-	assert_eq(_count("GET", "/api/lobbies/mine"), 0)
+	assert_eq(_count("GET", "/api/lobbies/mine"), 1, "lobbies/mine si legge sempre una volta")
 	# Il socket cade; intanto il server ci ha tolto dalla coda, senza tavolo.
 	http.set_route("/api/queue", 200, _queue_json(false), JSON_H)
 	gateway.drop_all()
 	assert_true(await _wait_until(func(): return _count("GET", "/api/queue") == 2))
 	assert_true(await _wait_until(func(): return svc.status == "idle"))
 	assert_eq(svc.last_error, "You are no longer in the queue.")
-	assert_eq(_count("GET", "/api/lobbies/mine"), 1)
+	assert_eq(_count("GET", "/api/lobbies/mine"), 2)
 	assert_eq(found_events.size(), 0)
 	assert_eq(_count("POST", "/api/queue"), 1, "nessun rientro automatico")
 	# In idle una riconnessione non chiede nulla.
@@ -403,3 +407,67 @@ func test_sign_out_resets() -> void:
 	sock.message.emit("NOTIFICATION", _queue_matched())
 	assert_eq(found_events.size(), 0, "fuori dall'account: niente")
 	assert_false(await svc.join(SELECTION, "ranked", "any", 0))
+
+
+func test_reconnect_uses_bound_queue_cell() -> void:
+	_sign_in()
+	var now_ms := int(Time.get_unix_time_from_system() * 1000.0)
+	http.set_route("/api/cells/token", 200, JSON.stringify({"cell": "c2", "origin": http.url(),
+		"bearer": "cellbearer2", "expiresAt": now_ms + 600000,
+		"sessionExpiresAt": now_ms + 3600000}), JSON_H)
+	http.set_route_seq("/api/queue", [
+		{"status": 421, "body": '{"code":"CELL_MISDIRECTED","cell":"c2"}', "headers": JSON_H},
+		{"status": 201, "body": _queue_json(true), "headers": JSON_H}])
+	assert_true(await svc.join(SELECTION, "ranked", "any", 0))
+	assert_eq(session.cell_api.cell_for("queue:self"), "c2")
+	sock.ready_changed.emit(true)
+	assert_true(await _wait_until(func(): return _count("GET", "/api/lobbies/mine") == 1))
+	await _settle()
+	var gets: Array = http.requests.filter(
+		func(r): return r["method"] == "GET" and r["path"] == "/api/queue")
+	assert_eq(gets.size(), 1)
+	assert_eq(gets[0]["headers"].get("authorization"), "Bearer cellbearer2",
+		"GET /queue sulla cell legata, non sul gateway")
+	assert_eq(svc.status, "searching")
+	assert_false(http.requests.filter(func(r): return r["path"] == "/api/lobbies/mine")[0][
+		"headers"].has("authorization"), "lobbies/mine sul gateway con il cookie")
+
+
+func test_reconnect_finds_table_even_if_still_queued() -> void:
+	await _start_searching()
+	# Il server tiene la riga in coda (you presente), ma il tavolo abbinato c'è già.
+	http.set_route("/api/lobbies/mine", 200,
+		JSON.stringify([_matched_table(now * 1000.0 + 30000.0)]), JSON_H)
+	sock.ready_changed.emit(true)
+	assert_true(await _wait_until(func(): return found_events.size() == 1))
+	assert_eq(svc.status, "found")
+	assert_eq(found_events[0]["lobby_id"], LOBBY_ID)
+	assert_eq(found_events[0]["source"], "lobbies_mine")
+
+
+func test_declares_lobbies_mine_interest_while_searching() -> void:
+	await _start_searching()
+	assert_eq(lobby.interest_calls[-1], [["lobbiesMine"], "matchmaking"])
+	http.held["/api/queue"] = true
+	svc.cancel()
+	assert_true(await _wait_until(func(): return svc.status == "cancelling"))
+	assert_eq(lobby.interest_calls[-1], [["lobbiesMine"], "matchmaking"], "anche durante l'annulla")
+	http.set_route("/api/queue", 204, "", [])
+	http.release("/api/queue")
+	assert_true(await _wait_until(func(): return svc.status == "idle"))
+	assert_eq(lobby.interest_calls[-1], [[], "matchmaking"])
+	http.set_route("/api/queue", 201, _queue_json(true), JSON_H)
+	assert_true(await svc.join(SELECTION, "ranked", "any", 0))
+	sock.message.emit("NOTIFICATION", _queue_matched())
+	assert_eq(svc.status, "found")
+	assert_eq(lobby.interest_calls[-1], [[], "matchmaking"], "trovata: interesse tolto")
+	assert_true(lobby.interest_calls.all(func(c): return c[1] == "matchmaking"))
+
+
+func test_notification_after_idle_has_no_stale_format() -> void:
+	await _start_searching()
+	http.set_route("/api/queue", 204, "", [])
+	assert_true(await svc.cancel())
+	sock.message.emit("NOTIFICATION", _queue_matched())
+	assert_eq(found_events.size(), 1)
+	assert_eq(found_events[0]["format_id"], "", "nessun formato ereditato dalla coda lasciata")

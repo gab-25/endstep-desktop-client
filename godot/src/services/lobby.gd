@@ -8,6 +8,10 @@ extends Node
 ## `["lobbies", "lobbiesMine", "activeMatches", "queue"]` su Gioca, più `spectatable` con la scheda
 ## Live aperta) e `set_interest([])` quando escono. Dopo l'accesso l'insieme è vuoto (si svuota a
 ## ogni uscita dall'account): senza interesse nessun elenco si legge.
+## Più proprietari: `set_interest(lists, owner)` tiene un insieme per proprietario (le schermate
+## usano quello predefinito, "screen"; `Matchmaking` dichiara `lobbiesMine` come "matchmaking"
+## mentre cerca). `LISTS_INTEREST`, sporco, `staleTime` e ingresso valgono per l'unione: un
+## proprietario che si svuota non toglie gli elenchi degli altri.
 ##
 ## - `LISTS_INTEREST` con l'insieme dichiarato a ogni suo cambio e a ogni `ready_changed(true)`
 ##   del socket principale. A una riconnessione (non alla prima apertura) si rileggono gli elenchi
@@ -88,7 +92,8 @@ var _inflight: Dictionary = {} # elenco -> true con una richiesta in volo
 var _last_start: Dictionary = {} # elenco -> istante dell'ultima rilettura partita
 var _loaded_at: Dictionary = {} # elenco -> istante dell'ultima lettura riuscita
 var _dirty: Dictionary = {} # elenco -> true se è cambiato mentre era fuori dall'interesse
-var _interest: Array = [] # elenchi seguiti, nell'ordine di LISTS
+var _interest: Array = [] # elenchi seguiti (unione dei proprietari), nell'ordine di LISTS
+var _owners: Dictionary = {} # proprietario -> elenchi dichiarati
 var _had_ready := false # il socket di questa sessione è già stato pronto una volta
 var _figures_due := -1.0
 var _figures_inflight := false
@@ -117,10 +122,14 @@ func _now() -> float:
 
 ## Elenchi da seguire (sottoinsieme di `LISTS`; i nomi sconosciuti si ignorano). Manda
 ## `LISTS_INTEREST` se l'insieme cambia; gli elenchi che entrano si rileggono se sporchi o vecchi.
-func set_interest(lists: Array) -> void:
+func set_interest(lists: Array, owner: String = "screen") -> void:
+	if lists.is_empty():
+		_owners.erase(owner)
+	else:
+		_owners[owner] = lists.duplicate()
 	var want: Array = []
 	for l in LISTS:
-		if l in lists:
+		if _owners.values().any(func(o): return l in o):
 			want.append(l)
 	if want == _interest:
 		return
@@ -188,6 +197,7 @@ func _on_signed_in(_user: Dictionary) -> void:
 func _on_signed_out() -> void:
 	_reset()
 	_interest = []
+	_owners.clear()
 	_emit_all_lists()
 	figures_changed.emit()
 

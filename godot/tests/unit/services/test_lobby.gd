@@ -396,3 +396,40 @@ func test_refresh_all_loads_every_interest_list_once() -> void:
 	for p in ALL_PATHS:
 		assert_eq(_count(p), 2, p)
 	assert_eq(svc.queue_entries.size(), JsonUtil.parse(_fix("queue_get"))["rows"].size())
+
+
+func test_interest_is_union_of_owners() -> void:
+	_sign_in([])
+	await _connect_ready()
+	svc.set_interest(["lobbies", "queue"])
+	assert_true(await _wait_until(func(): return _interests().size() == 2))
+	svc.set_interest(["lobbiesMine"], "matchmaking")
+	assert_true(await _wait_until(func(): return _interests().size() == 3))
+	assert_eq(_interests()[2]["payload"]["lists"], ["lobbies", "lobbiesMine", "queue"])
+	assert_true(await _wait_until(func(): return _count("/api/lobbies/mine") == 1),
+		"l'elenco che entra con un altro proprietario si legge")
+	assert_eq(svc.interest(), ["lobbies", "lobbiesMine", "queue"])
+	# Lo stesso elenco da due proprietari: chi si svuota non lo toglie all'altro.
+	svc.set_interest(["lobbies", "lobbiesMine"])
+	assert_true(await _wait_until(func(): return _interests().size() == 4))
+	assert_eq(_interests()[3]["payload"]["lists"], ["lobbies", "lobbiesMine"])
+	svc.set_interest([], "matchmaking")
+	await _settle()
+	assert_eq(_interests().size(), 4, "unione invariata: nessun invio")
+	assert_eq(svc.interest(), ["lobbies", "lobbiesMine"])
+	# La schermata esce: resta solo ciò che dichiara Matchmaking.
+	svc.set_interest(["lobbiesMine"], "matchmaking")
+	svc.set_interest([])
+	assert_true(await _wait_until(func(): return _interests().size() == 5))
+	assert_eq(_interests()[4]["payload"]["lists"], ["lobbiesMine"])
+	# LISTS_CHANGED rilegge un elenco tenuto solo dall'altro proprietario.
+	var before := _count("/api/lobbies/mine")
+	now += 10.0
+	_changed(["lobbiesMine", "lobbies"])
+	now += 1.1
+	assert_true(await _wait_until(func(): return _count("/api/lobbies/mine") == before + 1))
+	await _settle()
+	assert_eq(_count("/api/lobbies"), 1, "lobbies è fuori dall'unione")
+	# L'uscita dall'account svuota tutti i proprietari.
+	session.signed_out.emit()
+	assert_eq(svc.interest(), [])
