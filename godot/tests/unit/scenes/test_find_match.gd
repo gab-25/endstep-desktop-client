@@ -5,6 +5,7 @@ extends GutTest
 
 const FIX := "res://tests/fixtures/lobby/"
 const SETTINGS_PATH := "user://test_find_match.cfg"
+const PLAY_LISTS := ["lobbies", "lobbiesMine", "activeMatches", "queue"]
 const MatchmakingScript := preload("res://src/services/matchmaking.gd")
 
 
@@ -438,12 +439,12 @@ func test_ratings_on_ticked_ranked_cards() -> void:
 
 func test_interest_lists_follow_tab() -> void:
 	watch_signals(play)
-	assert_eq(play.interest_lists(), ["queue"], "Find a match legge GET /api/queue dalla Lobby")
+	assert_true("queue" in play.interest_lists(), "Find a match legge GET /api/queue dalla Lobby")
 	play.show_tab("open")
 	assert_signal_emitted(play, "interest_changed")
-	assert_eq(play.interest_lists(), [])
+	assert_eq(play.interest_lists(), PLAY_LISTS, "il pannello di destra conta la coda su ogni scheda")
 	play.show_tab("find")
-	assert_eq(play.interest_lists(), ["queue"])
+	assert_eq(play.interest_lists(), PLAY_LISTS)
 
 
 func test_queue_info_update_refreshes_options() -> void:
@@ -507,11 +508,12 @@ func test_shell_declares_play_interest() -> void:
 	h.add_child(s)
 	await wait_process_frames(1)
 	assert_true(s.current_screen() is PlayScreen, "Gioca è la schermata vera")
-	assert_eq(lobby.owners.get("screen"), ["queue"])
-	(s.current_screen() as PlayScreen).show_tab("open")
-	assert_false(lobby.owners.has("screen"), "la scheda cambia: la Shell ridichiara l'interesse")
-	(s.current_screen() as PlayScreen).show_tab("find")
-	assert_eq(lobby.owners.get("screen"), ["queue"])
+	assert_eq(lobby.owners.get("screen"), PLAY_LISTS)
+	(s.current_screen() as PlayScreen).now_panel().show_tab("live")
+	assert_eq(lobby.owners.get("screen"), PLAY_LISTS + ["spectatable"],
+		"la scheda cambia: la Shell ridichiara l'interesse")
+	(s.current_screen() as PlayScreen).now_panel().show_tab("tables")
+	assert_eq(lobby.owners.get("screen"), PLAY_LISTS)
 	s.show_screen("decks")
 	assert_false(lobby.owners.has("screen"), "fuori da Gioca nessun elenco")
 	await wait_process_frames(1)

@@ -1246,6 +1246,41 @@ func preselect(deck_id: String) -> void:
 	_changed()
 
 
+## "Queue" di una riga di "In queue" (`iS` del sito): formati, stakes e length di quel giocatore,
+## con i termini propri per formato dalle sue `intents`. Non entra in coda. Restituisce le scelte
+## di prima per l'annullamento (`restore_selection`); {} se la ricerca è in corso.
+func set_to_theirs(row: Dictionary) -> Dictionary:
+	if _locked() or not (row.get("formats") is Array):
+		return {}
+	var prev := {"ticked": _ticked.duplicate(), "stakes": _stakes, "length": _length,
+		"overrides": _overrides.duplicate(true)}
+	_ticked = []
+	for f in row["formats"]:
+		if f is String and not (f in _ticked):
+			_ticked.append(f)
+	_stakes = str(row.get("stakes", "either"))
+	_length = str(row.get("length", "any"))
+	_overrides = {}
+	if row.get("intents") is Array:
+		for i in row["intents"]:
+			if i is Dictionary and i.get("format") is String:
+				var t := {"stakes": str(i.get("stakes", _stakes)), "length": str(i.get("length", _length))}
+				if t["stakes"] != _stakes or t["length"] != _length:
+					_overrides[i["format"]] = t
+	_changed()
+	return prev
+
+
+func restore_selection(prev: Dictionary) -> void:
+	if prev.is_empty() or _locked():
+		return
+	_ticked = (prev["ticked"] as Array).duplicate()
+	_stakes = prev["stakes"]
+	_length = prev["length"]
+	_overrides = (prev["overrides"] as Dictionary).duplicate(true)
+	_changed()
+
+
 func close_popups() -> void:
 	if _picker.visible:
 		_picker.hide()

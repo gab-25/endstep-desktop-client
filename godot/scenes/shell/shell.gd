@@ -72,6 +72,7 @@ var window_hidden: Callable = func() -> bool:
 var current_id := ""
 var current_table_id := ""
 var current_deck_id := ""
+var _table_service: WeakRef = null
 
 var _bar: ShellTopBar
 var _main: VBoxContainer
@@ -211,20 +212,38 @@ func show_screen(id: String) -> void:
 	_set_screen(id, node)
 
 
-## Tavolo `table_id` (Task 15: `screen_factories["table"]`; fino ad allora un segnaposto).
-func open_table(table_id: String) -> void:
+## Tavolo `table_id` (Task 15: `screen_factories["table"].call(table_id, service)`; fino ad allora
+## un segnaposto). `service` è il `TableService` già dentro il tavolo (creato o raggiunto da Gioca,
+## Task 14), fuori dall'albero; null se la vista deve aprirlo lei (`TableService.open`), per
+## esempio da "Return" o dalla partita trovata. Il servizio vive con la schermata del tavolo:
+## se la vista non lo adotta, la Shell lo mette sotto di lei; uscendo si libera (il tavolo resta
+## sul server, come lasciare /lobby/ sul sito).
+func open_table(table_id: String, service: Node = null) -> void:
 	if table_id == "":
 		return
 	if _game != null:
 		_close_game(false)
+	if service != null and service.get_parent() != null:
+		service.get_parent().remove_child(service)
 	var node: Control
 	if screen_factories.has("table"):
-		node = screen_factories["table"].call(table_id)
+		node = screen_factories["table"].call(table_id, service)
 	else:
 		node = _placeholder("table")
 		(node as PlaceholderScreen).action_pressed.connect(show_screen.bind("play"))
+	if service != null and service.get_parent() == null:
+		node.add_child(service)
 	_set_screen("table", node)
 	current_table_id = table_id
+	_table_service = weakref(service) if service != null else null
+
+
+## `TableService` del tavolo aperto, se l'ha passato chi l'ha aperto (null altrimenti, o fuori dal
+## tavolo).
+func table_service() -> Node:
+	if _table_service == null or current_id != "table":
+		return null
+	return _table_service.get_ref() as Node
 
 
 ## Editor del deck `deck_id` (Task 17: `screen_factories["deck"]`; fino ad allora un segnaposto).

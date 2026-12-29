@@ -83,6 +83,10 @@ func _ready() -> void:
 	_poll.timeout.connect(_on_poll)
 	add_child(_poll)
 	_attach()
+	# Create e join possono finire prima di entrare nell'albero (Gioca crea il servizio e lo passa
+	# alla Shell solo a tavolo aperto): il polling di riserva parte qui.
+	if table != null and not is_closed and _started_match == "":
+		_poll.start()
 
 
 func _exit_tree() -> void:

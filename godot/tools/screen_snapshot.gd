@@ -8,7 +8,10 @@ extends SceneTree
 ## I Task 13–18 aggiungono le loro schermate in `_prepare()` registrando `screen_factories`.
 ## Gioca (Task 13): play (due formati spuntati, uno con il deck), play_searching (ricerca in corso),
 ## play_picker (scelta del deck), play_all (elenco "All formats"), play_gap (gap personalizzato
-## ±300 e termini propri per Pauper). Copertine ritagliate dalle
+## ±300 e termini propri per Pauper). Gioca (Task 14): play-open-table (scheda "Open a table" con
+## Tables a destra, come il mockup m1), play-tables, play-queue, play-live, play-yours (le schede di
+## "What's happening now"; `play` apre Yours, come il sito con qualcosa di proprio). Copertine
+## ritagliate dalle
 ## immagini già in cache (user://cache/cards/*-normal.jpg), nessun download.
 
 const FIX := "res://tests/fixtures/lobby/"
@@ -32,6 +35,11 @@ class FakeLobby extends Node:
 	var online := 0
 	var matches_in_progress := 0
 	var queue_info: Dictionary = {}
+	var queue_entries: Array = []
+	var tables: Array[TableInfo] = []
+	var my_tables: Array[TableInfo] = []
+	var live_matches: Array[MatchListing] = []
+	var my_matches: Array[MatchListing] = []
 	func set_interest(_lists: Array, _owner: String = "screen") -> void:
 		pass
 
@@ -153,7 +161,8 @@ func _init() -> void:
 			shell.open_table("00000000-0000-4000-8000-000000000029")
 		"deck":
 			shell.open_deck("d1")
-		"play", "play_searching", "play_picker", "play_all", "play_gap":
+		"play", "play_searching", "play_picker", "play_all", "play_gap", "play-open-table", \
+				"play-tables", "play-queue", "play-live", "play-yours":
 			_after_play(shell)
 		_:
 			shell.show_screen(_screen)
@@ -170,6 +179,7 @@ func _init() -> void:
 ## Le schermate vere dei Task 13–18 si registrano qui (servizi finti, dati delle fixture).
 func _prepare(shell: Shell) -> void:
 	shell.lobby.queue_info = JSON.parse_string(FileAccess.get_file_as_string(FIX + "queue_get.json"))
+	_fill_lists(shell.lobby)
 	var decks := FakeDecks.new()
 	for d in [
 		{"id": "d1", "name": "Elves", "format": "constructed", "formatId": "Pauper", "cardCount": 60,
@@ -203,6 +213,11 @@ func _after_play(shell: Shell) -> void:
 	var f := play.find_panel()
 	f.apply_activity({"games": 1074, "ratings": {"Pauper": 1334}, "windowHours": 2})
 	match _screen:
+		"play-open-table":
+			play.show_tab("open")
+			play.now_panel().show_tab("tables")
+		"play-tables", "play-queue", "play-live", "play-yours":
+			play.now_panel().show_tab(_screen.substr(5))
 		"play_searching":
 			var mm: FakeMatchmaking = shell.matchmaking
 			mm.status = "searching"
@@ -212,3 +227,39 @@ func _after_play(shell: Shell) -> void:
 			f.format_card("Pauper").choose_button().pressed.emit()
 		"play_all":
 			f.all_formats_button().pressed.emit()
+
+
+## Elenchi di "What's happening now" dalle fixture, più qualche tavolo e partita come nel mockup.
+func _fill_lists(lobby: FakeLobby) -> void:
+	lobby.queue_entries = lobby.queue_info["rows"]
+	var now := Time.get_unix_time_from_system()
+	for r in lobby.queue_entries:
+		r["createdAt"] = (now - 30.0 - 25.0 * lobby.queue_entries.find(r)) * 1000.0
+	var open: Array = JSON.parse_string(FileAccess.get_file_as_string(FIX + "lobbies_get.json"))
+	open.append({"id": "t-pauper", "name": "masciu's Constructed table", "status": "waiting",
+		"host_user_id": "h2", "is_private": false, "visibility": "public", "gamesPerMatch": 3,
+		"stakes": "casual", "config": {"format": "constructed", "formatId": "Pauper", "podSize": 2},
+		"seats": [{"seat_number": 0, "user_id": "h2", "username": "masciu"}]})
+	open.append({"id": "t-cmd", "name": "Sansyla's Commander table", "status": "waiting",
+		"host_user_id": "h5", "is_private": false, "visibility": "public", "gamesPerMatch": 1,
+		"stakes": "casual", "config": {"format": "commander", "formatId": "Commander", "podSize": 4},
+		"seats": [{"seat_number": 0, "user_id": "h5", "username": "Sansyla"},
+			{"seat_number": 1, "user_id": "h6", "username": "shoozer"}]})
+	open.append({"id": "t-full", "name": "jolu's Constructed table", "status": "waiting",
+		"host_user_id": "h3", "is_private": false, "visibility": "public", "gamesPerMatch": 3,
+		"stakes": "casual", "config": {"format": "constructed", "formatId": "Premodern", "podSize": 2},
+		"seats": [{"seat_number": 0, "user_id": "h3", "username": "jolu"},
+			{"seat_number": 1, "user_id": "h4", "username": "kev"}]})
+	for d in open:
+		lobby.tables.append(TableInfo.from_dict(d))
+	var mine: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(FIX + "lobby_create_vsbot.json"))
+	mine["name"] = "player_a's practice table"
+	mine["host_user_id"] = "u1"
+	mine["seats"][0]["user_id"] = "u1"
+	lobby.my_tables.append(TableInfo.from_dict(mine))
+	for d in JSON.parse_string(FileAccess.get_file_as_string(FIX + "matches_active.json")):
+		lobby.my_matches.append(MatchListing.from_dict(d))
+	var live: Array = JSON.parse_string(FileAccess.get_file_as_string(FIX + "matches_live.json"))["games"]
+	live[2]["watchable"] = false
+	for d in live:
+		lobby.live_matches.append(MatchListing.from_dict(d))

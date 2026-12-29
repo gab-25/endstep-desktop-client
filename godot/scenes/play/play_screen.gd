@@ -1,15 +1,24 @@
 class_name PlayScreen
 extends Control
-## Schermata Gioca (mockup lobby-deck-b7c2): a sinistra le schede "Find a match", "Open a table"
-## (Task 14) e "Limited" (fase 4), a destra il pannello "What's happening now" (Task 14).
+## Schermata Gioca (mockup lobby-deck-b7c2 e tavoli-m1): a sinistra le schede "Find a match",
+## "Open a table" (`OpenTablePanel`) e "Limited" (fase 4), a destra il pannello "What's happening
+## now" (`NowPanel`).
 ##
-## Contratto con la Shell: `interest_lists()` dà gli elenchi di `Lobby` mostrati dalla scheda
-## aperta ("Find a match" legge `GET /api/queue`, cioè l'elenco "queue": `formatOptions`,
-## `lengthOptions`, `you`); a ogni cambio di scheda emette `interest_changed` e la Shell ridichiara
+## Contratto con la Shell: `interest_lists()` dà gli elenchi di `Lobby` mostrati. Il pannello di
+## destra conta tavoli, coda, partite e cose proprie su ogni scheda, quindi `lobbies`,
+## `lobbiesMine`, `activeMatches` e `queue` (che serve anche a "Find a match") ci sono sempre;
+## `spectatable` solo con la scheda Live aperta (il sito la legge solo mentre è aperta). A ogni
+## cambio di scheda, a sinistra o a destra, emette `interest_changed` e la Shell ridichiara
 ## l'interesse. `preselect_deck(deck_id)` ("Play with this deck" dell'editor, Task 17) spunta il
 ## formato del deck con quel deck e apre "Find a match".
+##
+## Tavoli: `table_action` crea, entra o entra con un codice con un `TableService` nuovo (fuori
+## dall'albero) e, a buon fine, lo passa a `Shell.open_table(id, service)`. Una sola azione alla
+## volta per tutta la schermata (`table_busy`): un secondo clic non manda nulla.
 
 signal interest_changed()
+## Un'azione sui tavoli è partita (true) o finita (false).
+signal table_busy_changed(busy: bool)
 
 const GOLD := Color("#e0a84a")
 const GOLD2 := Color("#ffd88a")
@@ -51,10 +60,19 @@ var practice_decks: Callable = func() -> Dictionary:
 	var list: Array = await BotMatch.playable_decks(null, guest)
 	return {"decks": list, "created": BotMatch.created_practice}
 
+## `TableService` nuovo per ogni azione sui tavoli (i test ne iniettano uno finto).
+var make_table_service: Callable = func() -> Node:
+	var s := TableService.new()
+	s.session = session
+	return s
+
 var _tab := "find"
 var _tab_buttons: Dictionary = {}
 var _pages: Dictionary = {}
 var _find: FindMatchPanel
+var _open: OpenTablePanel
+var _now: NowPanel
+var _table_busy := false
 
 
 static func cinzel(weight: int = 700, spacing: int = 1) -> FontVariation:
@@ -182,34 +200,26 @@ func _build() -> void:
 	_find.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	scroll.add_child(_find)
 	_pages["find"] = scroll
-	_pages["open"] = _later(tr("Open a table"))
-	body.add_child(_pages["open"])
+	var oscroll := ScrollContainer.new()
+	oscroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	body.add_child(oscroll)
+	_open = OpenTablePanel.new(self)
+	_open.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_open.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	oscroll.add_child(_open)
+	_pages["open"] = oscroll
 	_pages["limited"] = _later(tr("Limited"))
 	body.add_child(_pages["limited"])
 
-	# Destra: "What's happening now" (Task 14).
+	# Destra: "What's happening now".
 	var right := PanelContainer.new()
 	right.add_theme_stylebox_override("panel", panel_style())
 	right.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	right.size_flags_stretch_ratio = 1.0
 	row.add_child(right)
-	var rbox := VBoxContainer.new()
-	rbox.alignment = BoxContainer.ALIGNMENT_CENTER
-	rbox.add_theme_constant_override("separation", 10)
-	right.add_child(rbox)
-	var rt := Label.new()
-	rt.text = tr("What's happening now")
-	rt.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	rt.add_theme_font_override("font", cinzel(700, 1))
-	rt.add_theme_font_size_override("font_size", 18)
-	rt.add_theme_color_override("font_color", GOLD2)
-	rbox.add_child(rt)
-	var rs := Label.new()
-	rs.text = tr("Coming in a later update")
-	rs.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	rs.add_theme_font_size_override("font_size", 14)
-	rs.add_theme_color_override("font_color", DIM)
-	rbox.add_child(rs)
+	_now = NowPanel.new(self)
+	_now.tab_changed.connect(func(_id: String) -> void: interest_changed.emit())
+	right.add_child(_now)
 	_apply_tab()
 
 
@@ -296,13 +306,130 @@ func _apply_tab() -> void:
 		b.add_theme_color_override("font_pressed_color", GOLD2)
 
 
-## Elenchi di `Lobby` mostrati dalla scheda aperta (contratto della Shell).
+## Elenchi di `Lobby` mostrati (contratto della Shell).
 func interest_lists() -> Array:
-	return ["queue"] if _tab == "find" else []
+	var lists := ["lobbies", "lobbiesMine", "activeMatches", "queue"]
+	if _now != null and _now.current_tab() == "live":
+		lists.append("spectatable")
+	return lists
 
 
 func find_panel() -> FindMatchPanel:
 	return _find
+
+
+func open_panel() -> OpenTablePanel:
+	return _open
+
+
+func now_panel() -> NowPanel:
+	return _now
+
+
+func table_busy() -> bool:
+	return _table_busy
+
+
+## Azione sui tavoli con un `TableService` nuovo: `op` "create" (`arg` = tipo di
+## `Formats.TABLE_KINDS`), "join" (`arg` = id del tavolo pubblico) o "code" (`arg` = codice o
+## link d'invito). Riuscita: la Shell apre la lobby con il servizio. Restituisce "" oppure il
+## messaggio d'errore da mostrare; "" senza fare nulla se un'altra azione è in volo.
+func table_action(op: String, arg: String) -> String:
+	if _table_busy or arg == "":
+		return ""
+	_table_busy = true
+	table_busy_changed.emit(true)
+	var svc: Node = make_table_service.call()
+	var ok := false
+	var fallback := tr("Failed to join lobby")
+	match op:
+		"create":
+			fallback = tr("Couldn't create the table")
+			ok = await svc.create(arg, "")
+		"join":
+			ok = await svc.join(arg)
+		"code":
+			ok = await svc.join_by_code(arg)
+	_table_busy = false
+	var err := ""
+	var t: Variant = svc.get("table")
+	if ok and t is TableInfo and (t as TableInfo).id != "":
+		if shell != null:
+			shell.open_table((t as TableInfo).id, svc)
+		else:
+			svc.free()
+	else:
+		var e: Variant = svc.get("last_error")
+		err = str(e) if e is String and e != "" else fallback
+		if svc.get_parent() == null:
+			svc.free()
+	table_busy_changed.emit(false)
+	return err
+
+
+## "Queue" di una riga di "In queue": le scelte di quel giocatore in "Find a match" (non entra in
+## coda), con il toast del sito "Set to theirs: …" e "Undo".
+func queue_for(row: Dictionary, summary: String) -> void:
+	show_tab("find")
+	var prev := _find.set_to_theirs(row)
+	if prev.is_empty() or shell == null:
+		return
+	shell.show_toast(tr("Set to theirs: %s") % summary, tr("Undo"),
+		_find.restore_selection.bind(prev))
+
+
+## Bottone oro a pillola (azione principale).
+static func gold_button(text: String, font_size: int = 14, pad := Vector2(20, 7)) -> Button:
+	var b := Button.new()
+	b.text = text
+	b.focus_mode = Control.FOCUS_NONE
+	b.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	b.add_theme_font_override("font", cinzel(700, 1))
+	b.add_theme_font_size_override("font_size", font_size)
+	for c in ["font_color", "font_hover_color", "font_pressed_color", "font_focus_color"]:
+		b.add_theme_color_override(c, DARK)
+	b.add_theme_color_override("font_disabled_color", Color(GOLD2, 0.5))
+	for st in ["normal", "hover", "pressed", "focus", "disabled"]:
+		var sb := StyleBoxFlat.new()
+		sb.bg_color = GOLD.lightened(0.12) if st == "hover" else GOLD
+		sb.border_color = GOLD2
+		sb.border_width_top = 1
+		if st == "disabled":
+			sb.bg_color = Color(GOLD, 0.14)
+			sb.border_color = Color(GOLD, 0.45)
+			sb.set_border_width_all(1)
+		sb.set_corner_radius_all(999)
+		sb.content_margin_left = pad.x
+		sb.content_margin_right = pad.x
+		sb.content_margin_top = pad.y
+		sb.content_margin_bottom = pad.y
+		b.add_theme_stylebox_override(st, sb)
+	return b
+
+
+## Bottone trasparente a pillola (azione secondaria).
+static func ghost_button(text: String, font_size: int = 13, pad := Vector2(14, 5)) -> Button:
+	var b := Button.new()
+	b.text = text
+	b.focus_mode = Control.FOCUS_NONE
+	b.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	b.add_theme_font_override("font", inter(600))
+	b.add_theme_font_size_override("font_size", font_size)
+	b.add_theme_color_override("font_color", INK)
+	b.add_theme_color_override("font_hover_color", INK)
+	b.add_theme_color_override("font_disabled_color", Color(INK, 0.45))
+	for st in ["normal", "hover", "pressed", "focus", "disabled"]:
+		var sb := StyleBoxFlat.new()
+		sb.bg_color = Color(1, 1, 1, 0.11 if st == "hover" else (0.03 if st == "disabled" else 0.07))
+		sb.border_color = Color(1, 1, 1, 0.08 if st == "disabled" else 0.16)
+		sb.set_border_width_all(1)
+		sb.set_corner_radius_all(999)
+		sb.content_margin_left = pad.x
+		sb.content_margin_right = pad.x
+		sb.content_margin_top = pad.y
+		sb.content_margin_bottom = pad.y
+		b.add_theme_stylebox_override(st, sb)
+	return b
 
 
 ## "Play with this deck" (editor, Task 17): spunta il formato del deck con quel deck.
