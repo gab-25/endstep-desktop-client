@@ -1,0 +1,517 @@
+class_name Shell
+extends Control
+## Contenitore dell'interfaccia dopo l'accesso: barra superiore, schermata corrente, toast, menu
+## dell'account e GameScreen a tutto schermo. Le schermate dei Task 13–18 si registrano in
+## `screen_factories`; finché manca una scena, al suo posto c'è un `PlaceholderScreen`.
+##
+## Contratto delle schermate (facoltativo):
+## - `before_leave()`: chiamata prima di sostituirle, prima di aprire un tavolo e prima di aprire
+##   una partita (l'editor dei deck la usa per mandare i salvataggi in sospeso);
+## - `interest_lists() -> Array`: elenchi di `Lobby` mostrati (per esempio Gioca). La Shell li
+##   dichiara (proprietario "screen") quando la schermata diventa visibile, anche dopo un nuovo
+##   accesso, e li toglie quando esce o quando la copre una partita.
+##
+## Partita trovata dalla coda (`Matchmaking.match_found`): si apre il **tavolo** abbinato
+## (`open_table(found.lobby_id)`, dove si preme "Begin" prima di `readyDeadlineAt`) da qualunque
+## schermata, chiudendo i popup e chiamando `before_leave`. Formato, ranked e scadenza li legge il
+## tavolo (`GET /lobbies/{id}`), non il payload. Con un replay aperto il replay si chiude; con una
+## partita vera aperta si avvisa con un toast "Opponent found" (il sito non lascia /game/).
+## `MATCH_STATUS {status:"active", matchId}` sul socket principale apre la partita, come il sito,
+## se non c'è già una partita aperta e se l'utente non l'ha chiusa prima.
+
+const GAME_SCREEN := preload("res://scenes/game/game_screen.tscn")
+const REPORTS_PATH := "/api/me/reports"
+## U19: il sito rilegge le segnalazioni ogni 5 min, solo se ce ne sono.
+const REPORTS_POLL_SECS := 300.0
+const BG_CENTER := Color("#2e2217")
+const BG_MID := Color("#17110c")
+const BG := Color("#0a0806")
+
+## Titoli dei segnaposto (testi del sito).
+const TITLES := {
+	"play": "Play", "limited": "Limited", "decks": "Decks", "tournaments": "Tournaments",
+	"history": "History", "metagame": "Metagame", "leaderboard": "Leaderboard",
+	"social": "Social", "reports": "Reports", "profile": "Profile", "settings": "Settings",
+	"devlog": "Dev log", "report": "Report a problem", "table": "Table", "deck": "Deck",
+}
+## Voce della barra accesa per le schermate che non sono voci.
+const NAV_OF := {"table": "play", "deck": "decks"}
+
+## Iniettabili (test, strumenti); se null, gli autoload.
+var session: Node = null
+var lobby: Node = null
+var matchmaking: Node = null
+var settings: Node = null
+## Dialoghi di sistema per "Open a replay…" (false nei test).
+var native_dialogs := true
+var open_url: Callable = func(u: String) -> void: OS.shell_open(u)
+## Callable() -> Control con il segnale `closed` e `open_match`/`open_spectate`/`open_replay_file`.
+var make_game: Callable = func() -> Control: return GAME_SCREEN.instantiate()
+## id -> Callable che crea la schermata: senza argomenti per le voci della barra, con l'id per
+## "table" (tavolo) e "deck" (editor). Senza voce: segnaposto.
+var screen_factories: Dictionary = {}
+
+var current_id := ""
+var current_table_id := ""
+var current_deck_id := ""
+
+var _bar: ShellTopBar
+var _main: VBoxContainer
+var _content: Control
+var _screen: Control = null
+var _game: Control = null
+var _game_kind := ""
+var _game_arg := ""
+var _closed_matches: Dictionary = {}
+var _menu: AccountMenu
+var _about: AccountMenu.AboutDialog = null
+var _picker: FileDialog = null
+var _toasts: VBoxContainer
+var _reports: Dictionary = {} # id -> unreadCount
+var _reports_total := 0
+var _reports_timer: Timer
+var _socket: Node = null
+
+
+func _ready() -> void:
+	session = _autoload(session, "Session")
+	lobby = _autoload(lobby, "Lobby")
+	matchmaking = _autoload(matchmaking, "Matchmaking")
+	settings = _autoload(settings, "Settings")
+	_build()
+	if lobby != null and lobby.has_signal("figures_changed"):
+		lobby.figures_changed.connect(_on_figures)
+		_on_figures()
+	if matchmaking != null and matchmaking.has_signal("match_found"):
+		matchmaking.match_found.connect(_on_match_found)
+	_socket = session.get("socket") if session != null else null
+	if _socket != null and _socket.has_signal("message"):
+		_socket.message.connect(_on_socket_message)
+	_bar.set_username(_username())
+	show_screen("play")
+	_load_reports()
+
+
+func _exit_tree() -> void:
+	# La Shell esce (uscita dall'account, client da aggiornare): nessun elenco resta dichiarato.
+	if lobby != null and is_instance_valid(lobby):
+		lobby.set_interest([])
+
+
+func _autoload(v: Node, name: String) -> Node:
+	if v != null:
+		return v
+	var n := get_node_or_null("/root/" + name)
+	return n if n != self else null
+
+
+func _username() -> String:
+	if session == null:
+		return ""
+	var u: Variant = session.get("user")
+	return str((u as Dictionary).get("username", "")) if u is Dictionary else ""
+
+
+func _build() -> void:
+	set_anchors_preset(Control.PRESET_FULL_RECT)
+	var bg := TextureRect.new()
+	var grad := Gradient.new()
+	grad.offsets = PackedFloat32Array([0.0, 0.5, 1.0])
+	grad.colors = PackedColorArray([BG_CENTER, BG_MID, BG])
+	var tex := GradientTexture2D.new()
+	tex.gradient = grad
+	tex.fill = GradientTexture2D.FILL_RADIAL
+	tex.fill_from = Vector2(0.5, 0.4)
+	tex.fill_to = Vector2(1.05, 1.0)
+	tex.width = 256
+	tex.height = 144
+	bg.texture = tex
+	bg.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	bg.stretch_mode = TextureRect.STRETCH_SCALE
+	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
+	bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(bg)
+
+	_main = VBoxContainer.new()
+	_main.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_main.add_theme_constant_override("separation", 0)
+	add_child(_main)
+	_bar = ShellTopBar.new()
+	_main.add_child(_bar)
+	_content = Control.new()
+	_content.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_content.clip_contents = true
+	_main.add_child(_content)
+	_bar.navigate.connect(show_screen)
+	_bar.social_pressed.connect(show_screen.bind("social"))
+	_bar.reports_pressed.connect(show_screen.bind("reports"))
+	_bar.account_pressed.connect(_toggle_menu)
+
+	_toasts = VBoxContainer.new()
+	_toasts.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
+	_toasts.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	_toasts.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	_toasts.offset_bottom = -28
+	_toasts.add_theme_constant_override("separation", 8)
+	_toasts.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_toasts)
+
+	_menu = AccountMenu.new()
+	_menu.chosen.connect(_on_menu)
+	_menu.sound_toggled.connect(_set_sound)
+	_menu.visibility_changed.connect(func() -> void: _bar.set_account_open(_menu.visible))
+	add_child(_menu)
+
+	_reports_timer = Timer.new()
+	_reports_timer.wait_time = REPORTS_POLL_SECS
+	_reports_timer.timeout.connect(_load_reports)
+	add_child(_reports_timer)
+
+
+# --- schermate -----------------------------------------------------------------------------------
+
+## Mostra la schermata `id`: una voce della barra (`ShellTopBar.NAV_IDS`) oppure "social",
+## "reports", "profile", "settings", "devlog", "report".
+func show_screen(id: String) -> void:
+	if not TITLES.has(id) or id in ["table", "deck"]:
+		push_warning("Shell: schermata sconosciuta " + id)
+		return
+	var node: Control
+	if screen_factories.has(id):
+		node = screen_factories[id].call()
+	else:
+		node = _placeholder(id)
+	_set_screen(id, node)
+
+
+## Tavolo `table_id` (Task 15: `screen_factories["table"]`; fino ad allora un segnaposto).
+func open_table(table_id: String) -> void:
+	if table_id == "":
+		return
+	if _game != null:
+		_close_game(false)
+	var node: Control
+	if screen_factories.has("table"):
+		node = screen_factories["table"].call(table_id)
+	else:
+		node = _placeholder("table")
+		(node as PlaceholderScreen).action_pressed.connect(show_screen.bind("play"))
+	_set_screen("table", node)
+	current_table_id = table_id
+
+
+## Editor del deck `deck_id` (Task 17: `screen_factories["deck"]`; fino ad allora un segnaposto).
+func open_deck(deck_id: String) -> void:
+	if deck_id == "":
+		return
+	var node: Control
+	if screen_factories.has("deck"):
+		node = screen_factories["deck"].call(deck_id)
+	else:
+		node = _placeholder("deck")
+	_set_screen("deck", node)
+	current_deck_id = deck_id
+
+
+func current_screen() -> Control:
+	return _screen
+
+
+func top_bar() -> ShellTopBar:
+	return _bar
+
+
+func _placeholder(id: String) -> PlaceholderScreen:
+	var action := ""
+	if id == "history":
+		action = tr("Open a replay…")
+	elif id == "table":
+		action = tr("Back to tables")
+	var p := PlaceholderScreen.new(tr(TITLES[id]), tr("Coming in a later update"), action)
+	if id == "history":
+		p.action_pressed.connect(_pick_replay)
+	return p
+
+
+func _set_screen(id: String, node: Control) -> void:
+	_close_popups()
+	if _game != null:
+		_close_game(false)
+	_leave_screen()
+	_screen = node
+	current_id = id
+	current_table_id = ""
+	current_deck_id = ""
+	node.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_content.add_child(node)
+	_bar.set_active(NAV_OF.get(id, id))
+	_declare_interest()
+
+
+func _leave_screen() -> void:
+	if _screen == null:
+		return
+	var old := _screen
+	_screen = null
+	if is_instance_valid(old):
+		if old.has_method("before_leave"):
+			old.before_leave()
+		if old.get_parent() == _content:
+			_content.remove_child(old)
+		old.queue_free()
+
+
+func _call_before_leave() -> void:
+	if _screen != null and is_instance_valid(_screen) and _screen.has_method("before_leave"):
+		_screen.before_leave()
+
+
+func _declare_interest() -> void:
+	if lobby == null:
+		return
+	var lists: Array = []
+	if _game == null and _screen != null and _screen.has_method("interest_lists"):
+		lists = _screen.interest_lists()
+	lobby.set_interest(lists)
+
+
+## Chiude ogni popup aperto nella Shell (menu dell'account, About, scelta del file, popup delle
+## schermate): niente deve restare sopra un tavolo o una partita aperti all'improvviso.
+func _close_popups() -> void:
+	_bar.more_button().get_popup().hide()
+	for w in find_children("*", "Window", true, false):
+		if (w as Window).visible:
+			(w as Window).hide()
+
+
+# --- partita a tutto schermo ---------------------------------------------------------------------
+
+func open_game(match_id: String) -> void:
+	_open_game("match", match_id)
+
+
+func open_spectate(match_id: String) -> void:
+	_open_game("spectate", match_id)
+
+
+func open_replay_file(path: String) -> void:
+	_open_game("replay", path)
+
+
+func game_open() -> bool:
+	return _game != null
+
+
+func game_screen() -> Control:
+	return _game
+
+
+func _open_game(kind: String, arg: String) -> void:
+	if arg == "":
+		return
+	if _game != null:
+		if kind == _game_kind and arg == _game_arg:
+			return
+		_close_game(false)
+	_close_popups()
+	_call_before_leave()
+	var g: Control = make_game.call()
+	_game = g
+	_game_kind = kind
+	_game_arg = arg
+	g.closed.connect(_on_game_closed.bind(g))
+	g.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_main.visible = false
+	add_child(g)
+	move_child(g, _toasts.get_index())
+	_declare_interest()
+	match kind:
+		"match":
+			g.open_match(arg)
+		"spectate":
+			g.open_spectate(arg)
+		"replay":
+			if not g.open_replay_file(arg):
+				_close_game(true)
+				show_toast(tr("The replay file is damaged."))
+
+
+func _on_game_closed(g: Control) -> void:
+	if g == _game:
+		_close_game(true)
+
+
+## Toglie la GameScreen. Con `restore` si torna alla schermata di prima (Gioca se era il tavolo:
+## a partita finita il tavolo non esiste più).
+func _close_game(restore: bool) -> void:
+	var g := _game
+	if g == null:
+		return
+	if _game_kind == "match":
+		_closed_matches[_game_arg] = true
+	_game = null
+	_game_kind = ""
+	_game_arg = ""
+	if g.get_parent() == self:
+		remove_child(g)
+	g.queue_free()
+	_main.visible = true
+	if not restore:
+		return
+	if current_id == "table":
+		show_screen("play")
+	else:
+		_declare_interest()
+
+
+func _on_match_found(found: Dictionary) -> void:
+	var id := str(found.get("lobby_id", ""))
+	if id == "":
+		return
+	if _game != null and _game_kind != "replay":
+		show_toast(tr("Opponent found"), tr("Open"), open_table.bind(id), 30.0)
+		return
+	open_table(id)
+
+
+func _on_socket_message(type: String, payload: Dictionary) -> void:
+	match type:
+		"MATCH_STATUS":
+			var id := str(payload.get("matchId", ""))
+			if str(payload.get("status", "")) == "active" and id != "" and _game == null \
+					and not _closed_matches.has(id):
+				open_game(id)
+		"CASE_THREAD_MESSAGE":
+			_apply_case(payload.get("case"))
+
+
+# --- replay, menu dell'account, About ------------------------------------------------------------
+
+func _pick_replay() -> void:
+	if _picker == null:
+		_picker = FileDialog.new()
+		_picker.file_mode = FileDialog.FILE_MODE_OPEN_FILE
+		_picker.access = FileDialog.ACCESS_FILESYSTEM
+		_picker.filters = PackedStringArray(["*.esreplay ; " + tr("Endstep replay")])
+		_picker.title = tr("Open a replay")
+		_picker.ok_button_text = tr("Open")
+		_picker.cancel_button_text = tr("Cancel")
+		_picker.file_selected.connect(open_replay_file)
+		add_child(_picker)
+	_picker.use_native_dialog = native_dialogs
+	_picker.popup_centered_ratio(0.6)
+
+
+func replay_picker() -> FileDialog:
+	return _picker
+
+
+func account_menu() -> AccountMenu:
+	return _menu
+
+
+func about_dialog() -> Window:
+	return _about
+
+
+func _toggle_menu() -> void:
+	if _menu.visible:
+		_menu.hide()
+		return
+	var on := true
+	if settings != null:
+		on = bool(settings.get_value("sound", "enabled"))
+	_menu.open_below(_bar.account_button().get_global_rect(), _username(), on)
+
+
+func _on_menu(id: String) -> void:
+	match id:
+		"profile", "settings", "devlog", "report":
+			show_screen(id)
+		"replay":
+			_pick_replay()
+		"about":
+			_show_about()
+		"signout":
+			if session != null and session.has_method("logout"):
+				session.logout()
+
+
+func _show_about() -> void:
+	if _about == null:
+		_about = AccountMenu.AboutDialog.new()
+		_about.open_url_requested.connect(func(u: String) -> void: open_url.call(u))
+		add_child(_about)
+	_about.reset_size()
+	_about.popup_centered()
+
+
+## Interruttore "Sound" (tutto il suono), con i toast del sito.
+func _set_sound(on: bool) -> void:
+	if settings != null:
+		settings.set_value("sound", "enabled", on)
+	show_toast(tr("Sound on.") if on else tr("Sound off. Levels are in Settings."))
+
+
+# --- toast ---------------------------------------------------------------------------------------
+
+func show_toast(text: String, action_label: String = "", action: Callable = Callable(), secs: float = 5.0) -> void:
+	var t := ShellToast.new(text, action_label, action, secs)
+	_toasts.add_child(t)
+	var live := toasts()
+	while live.size() > 4:
+		live.pop_front().dismiss()
+
+
+## Toast visibili, dal più vecchio.
+func toasts() -> Array[ShellToast]:
+	var out: Array[ShellToast] = []
+	for c in _toasts.get_children():
+		if c is ShellToast and not c.is_dismissed():
+			out.append(c)
+	return out
+
+
+# --- contatore e segnalazioni --------------------------------------------------------------------
+
+func _on_figures() -> void:
+	_bar.set_figures(int(lobby.get("online")), int(lobby.get("matches_in_progress")))
+
+
+## U19: `GET /api/me/reports` all'apertura; poi ogni 5 min solo se ci sono segnalazioni.
+func _load_reports() -> void:
+	var a: ApiClient = session.get("api") if session != null else null
+	if a == null:
+		return
+	var r: ApiResult = await a.request(HTTPClient.METHOD_GET, REPORTS_PATH)
+	if not is_instance_valid(self) or not is_inside_tree():
+		return
+	if not r.ok or not (r.data is Dictionary):
+		Log.warn("shell: segnalazioni non lette (HTTP %d, %s)" % [r.status, r.error])
+		return
+	_reports.clear()
+	var list: Variant = r.data.get("reports")
+	if list is Array:
+		for e in list:
+			if e is Dictionary and str(e.get("id", "")) != "":
+				_reports[str(e["id"])] = Card.to_int(e.get("unreadCount"))
+	_reports_total = maxi(0, Card.to_int(r.data.get("unreadTotal")))
+	_bar.set_reports(_reports_total)
+	if _reports.is_empty():
+		_reports_timer.stop()
+	elif _reports_timer.is_stopped():
+		_reports_timer.start()
+
+
+## `CASE_THREAD_MESSAGE`: aggiorna la voce come il sito (`ba` di main); senza voce si rilegge.
+func _apply_case(c: Variant) -> void:
+	if not (c is Dictionary) or str(c.get("id", "")) == "":
+		_load_reports()
+		return
+	var id := str(c["id"])
+	var unread := Card.to_int(c.get("unreadCount"))
+	_reports_total = maxi(0, _reports_total - int(_reports.get(id, 0)) + unread)
+	_reports[id] = unread
+	_bar.set_reports(_reports_total)
+	if _reports_timer.is_stopped():
+		_reports_timer.start()
