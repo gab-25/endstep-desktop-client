@@ -620,3 +620,29 @@ func test_rename_waits_for_save_and_updates_pending_save() -> void:
 	var retry := _body(_reqs("PUT", path)[2])
 	assert_false(retry.get("name") == "edited", "il Retry non rimanda il nome vecchio")
 	assert_eq(retry.get("formatId"), "Modern", "il resto della modifica parte")
+
+
+## Task 17, review: un PUT riuscito con un altro in coda aggiorna subito la versione nota del
+## server (`put_saved`, `server_fields`); il secondo fallisce e resta "non salvato".
+func test_put_saved_updates_server_fields_before_queue_drains() -> void:
+	var path := "/api/decks/" + DECK_ID
+	server.set_route_seq(path, [
+		{"status": 200, "body": _fix("deck_put"), "headers": JSON_H},
+		{"status": 500, "body": "{\"error\":\"Server error\"}", "headers": JSON_H}])
+	server.held[path] = true
+	var d := _detail()
+	d.name = "A"
+	svc.save(d)
+	await wait_until(func(): return server.requests.size() == 1, 3.0)
+	d.name = "B"
+	svc.save(d)
+	server.release(path)
+	await wait_until(func(): return svc.has_failed(DECK_ID), 3.0)
+	assert_signal_emit_count(svc, "put_saved", 1)
+	assert_signal_not_emitted(svc, "deck_saved")
+	assert_eq(svc.server_fields(DECK_ID)["name"], "A")
+	assert_string_contains(svc.failed_message(DECK_ID), "Server error")
+	assert_true(svc.is_dirty(DECK_ID))
+	svc.retry_save(DECK_ID)
+	assert_false(svc.has_failed(DECK_ID))
+	assert_eq(svc.failed_message(DECK_ID), "")

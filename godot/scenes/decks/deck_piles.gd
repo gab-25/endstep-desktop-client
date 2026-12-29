@@ -231,8 +231,14 @@ func _update(groups: Array) -> void:
 				_columns[i].cards = groups[i]["cards"]
 				_columns[i].refresh()
 		"gallery":
-			for c in _columns:
-				c.refresh()
+			# Una tessera per carta, nello stesso ordine: dopo `replace` le carte sono oggetti nuovi.
+			var i := 0
+			for g in groups:
+				for c in g["cards"]:
+					if i < _columns.size():
+						_columns[i].cards = [c] as Array[DeckCard]
+						_columns[i].refresh()
+					i += 1
 			_refresh_heads(groups)
 		"list":
 			for g in groups:

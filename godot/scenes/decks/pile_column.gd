@@ -173,19 +173,21 @@ func _get_drag_data(at: Vector2) -> Variant:
 	var i := _index_at(at)
 	if i < 0 or draft == null:
 		return null
-	var p := TextureRect.new()
-	p.texture = _tex(cards[i].name)
-	p.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	p.stretch_mode = TextureRect.STRETCH_SCALE
-	p.size = Vector2(card_w, card_h()) * 0.8
-	p.modulate.a = 0.85
-	if p.texture == null:
+	var tex := _tex(cards[i].name)
+	if tex != null:
+		var p := TextureRect.new()
+		p.texture = tex
+		p.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		p.stretch_mode = TextureRect.STRETCH_SCALE
+		p.size = Vector2(card_w, card_h()) * 0.8
+		p.modulate.a = 0.85
+		p.material = CardView.rounded_material()
+		set_drag_preview(p)
+	else:
 		var l := Label.new()
 		l.text = cards[i].name
 		l.add_theme_font_size_override("font_size", 13)
 		set_drag_preview(l)
-	else:
-		set_drag_preview(p)
 	return drag_data(cards[i].name)
 
 
@@ -252,7 +254,7 @@ func _sync_slots() -> void:
 
 func _draw() -> void:
 	if heading:
-		draw_string(_font, Vector2(2, 16), label.to_upper(), HORIZONTAL_ALIGNMENT_LEFT, card_w - 40, 12, DIM)
+		draw_string(_font, Vector2(2, 16), tr(label).to_upper(), HORIZONTAL_ALIGNMENT_LEFT, card_w - 40, 12, DIM)
 		draw_string(_font_b, Vector2(0, 16), str(total()), HORIZONTAL_ALIGNMENT_RIGHT, card_w - 2, 13, INK)
 
 

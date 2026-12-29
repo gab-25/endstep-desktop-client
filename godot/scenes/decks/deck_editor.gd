@@ -28,6 +28,9 @@ const RED := Color("#ff6a5a")
 const LINE := Color(1, 1, 1, 0.09)
 const SAVE_DELAY := 0.5
 const NAME_MAX := 200
+## Alla chiusura della finestra il salvataggio in corso ha al massimo questo tempo (come il
+## `beforeunload` del sito, che manda il flush e lascia uscire).
+const QUIT_WAIT := 3.0
 
 ## Iniettabili (test, strumenti); se null, gli autoload. `shell` ha `show_screen`,
 ## `current_screen` e `show_toast`.
@@ -51,6 +54,16 @@ var _failed_message := ""
 ## La bozza al momento dell'errore: "Try again" la riapplica.
 var _failed_draft: Deck = null
 var _closed := false
+var _open_gen := 0
+var _shown_gen := -1
+## Ultimo "Try again" rimandato da `Decks.retry_save` (editor riaperto dopo un errore): a
+## salvataggio riuscito la vista prende la versione del server.
+var _remote_retry := false
+## Chiusura della finestra in attesa della fine del salvataggio.
+var _quitting := false
+## Iniettabili (test): uscita dal client e attesa massima del salvataggio alla chiusura.
+var quit: Callable = func() -> void: get_tree().quit()
+var quit_wait := QUIT_WAIT
 var _render_queued := false
 
 var _timer: Timer
@@ -86,7 +99,8 @@ func _ready() -> void:
 	settings = _autoload(settings, "Settings")
 	_build()
 	if decks != null:
-		for pair in [["deck_saved", _on_saved], ["save_failed", _on_save_failed], ["deck_deleted", _on_deleted]]:
+		for pair in [["deck_saved", _on_saved], ["save_failed", _on_save_failed], ["deck_deleted", _on_deleted],
+				["put_saved", _on_put_saved]]:
 			if decks.has_signal(pair[0]):
 				decks.connect(pair[0], pair[1])
 	if catalog != null:
@@ -94,6 +108,7 @@ func _ready() -> void:
 			catalog.texture_ready.connect(_on_texture_ready)
 		if catalog.has_signal("info_ready"):
 			catalog.info_ready.connect(_on_info_ready)
+	DeckToasts.of(shell, decks)
 	_render()
 
 
@@ -103,18 +118,45 @@ func _autoload(v: Node, n: String) -> Node:
 	return get_node_or_null("/root/" + n)
 
 
-## Apre il deck `id` (`Decks.fetch`). `back` è la destinazione del ritorno (Task 18).
+## Apre il deck `id` (`Decks.fetch`). `back` è la destinazione del ritorno (Task 18). Si può
+## aspettare: finisce quando il deck è mostrato (o l'errore). L'attesa della rete non vive
+## nell'editor (`_fetch_then`, statica): se l'editor si libera prima della risposta, la risposta
+## si scarta senza riprendere una funzione su un'istanza che non c'è più.
 func open(id: String, back: Dictionary = {}) -> void:
 	deck_id = id
 	return_to = back
 	if not is_node_ready():
 		await ready
+	_open_gen += 1
+	var gen := _open_gen
 	_set_message(tr("Loading…"))
-	var d: Deck = null
-	if decks != null:
-		d = await decks.fetch(id)
-	if not is_instance_valid(self) or deck_id != id:
+	if decks == null:
+		_on_fetched(null, id, gen)
 		return
+	var w := Waiter.new()
+	_fetch_then(decks, id, _on_fetched.bind(id, gen), w)
+	if _shown_gen != gen:
+		await w.done
+
+
+## Fine di `_fetch_then`: chi aspetta `open` riprende su questo oggetto, non sull'editor.
+class Waiter extends RefCounted:
+	signal done()
+
+
+## `Decks.fetch` fuori dall'istanza: `done` (un Callable sull'editor) si chiama, e `w.done` si
+## emette, solo se l'editor c'è ancora.
+static func _fetch_then(dk: Node, id: String, done: Callable, w: Waiter) -> void:
+	var d: Deck = await dk.fetch(id)
+	if done.is_valid():
+		done.call(d)
+		w.done.emit()
+
+
+func _on_fetched(d: Deck, id: String, gen: int) -> void:
+	if gen != _open_gen or deck_id != id:
+		return
+	_shown_gen = gen
 	if d == null:
 		var err: String = str(decks.get("last_error")) if decks != null else ""
 		_set_message(err if err != "" else tr("Couldn't open the deck"))
@@ -124,6 +166,13 @@ func open(id: String, back: Dictionary = {}) -> void:
 	_draft.changed.connect(_on_draft_changed)
 	_piles.draft = _draft
 	_side.draft = _draft
+	# Un salvataggio di questo deck fallito prima (per esempio dopo l'uscita dall'editor): la
+	# vista è quella del server, con "Not saved" e "Try again" (che rimanda la versione rimasta
+	# in `Decks`).
+	if decks != null and decks.has_method("has_failed") and decks.has_failed(id):
+		_failed = true
+		_failed_draft = null
+		_failed_message = str(decks.failed_message(id)) if decks.has_method("failed_message") else ""
 	if catalog != null and catalog.has_method("request"):
 		var names: Array = []
 		for c in d.main + d.sideboard:
@@ -556,10 +605,19 @@ func _commit_name(text: String) -> void:
 	if n == old:
 		return
 	_draft.set_name(n)
-	if shell != null and shell.has_method("show_toast"):
-		shell.show_toast(tr("Renamed to %s.") % n, tr("Undo"), func() -> void:
-			if _draft != null and not _closed:
-				_draft.set_name(old))
+	# L'Undo vive in `DeckToasts` (figlio della Shell): funziona anche dopo l'uscita dall'editor.
+	var notes := DeckToasts.of(shell, decks)
+	if notes != null:
+		notes.toast(tr("Renamed to %s.") % n, notes.undo_rename.bind(weakref(self), deck_id, old))
+
+
+## Undo della rinomina con l'editor ancora aperto sul deck: torna nella bozza (e si salva con il
+## resto). false se l'editor non può farlo (chiuso, altro deck).
+func undo_rename(id: String, old_name: String) -> bool:
+	if _closed or _draft == null or id != deck_id or not is_inside_tree():
+		return false
+	_draft.set_name(old_name)
+	return true
 
 
 func _flush() -> void:
@@ -570,13 +628,15 @@ func _flush() -> void:
 	_draft.dirty = false
 	_sent = _draft.to_deck()
 	_awaiting = true
+	_remote_retry = false
 	_failed = false
 	_failed_draft = null
 	decks.save(_sent)
 	_sync_status()
 
 
-## "Try again": riapplica le modifiche non salvate e le rimanda subito.
+## "Try again": riapplica le modifiche non salvate e le rimanda subito. Riaperto l'editor dopo un
+## errore (le modifiche sono solo in `Decks`), le rimanda `Decks.retry_save`.
 func retry() -> void:
 	if not _failed or _draft == null or _closed:
 		return
@@ -584,19 +644,56 @@ func retry() -> void:
 	_failed = false
 	_failed_draft = null
 	_failed_message = ""
-	if again != null:
-		_draft.replace(again)
+	if again == null:
+		if decks != null and decks.has_method("retry_save"):
+			_awaiting = true
+			_remote_retry = true
+			decks.retry_save(deck_id)
+		_render()
+		return
+	_draft.replace(again)
 	_draft.dirty = true
 	_flush()
 	_render()
+
+
+## Ultima versione nota del server: i campi del `PUT` di `Decks.server_fields` (aggiornati a ogni
+## `PUT` riuscito, anche con altri salvataggi in coda) sopra il deck aperto; null se `Decks` non
+## la conosce.
+func _server_deck() -> Deck:
+	if _server == null:
+		return null
+	var fields: Dictionary = decks.server_fields(deck_id) if decks != null and decks.has_method("server_fields") else {}
+	if fields.is_empty():
+		return null
+	var raw: Dictionary = _server.raw.duplicate(true)
+	raw.merge(fields, true)
+	raw["id"] = deck_id
+	var d := Deck.from_dict(raw)
+	return d
+
+
+func _on_put_saved(id: String) -> void:
+	if id != deck_id or _closed:
+		return
+	var d := _server_deck()
+	if d != null:
+		_server = d
 
 
 func _on_saved(id: String) -> void:
 	if id != deck_id or _closed:
 		return
 	_awaiting = false
-	if _sent != null:
+	var d := _server_deck()
+	if d != null:
+		_server = d
+	elif _sent != null:
 		_server = _sent
+	# "Try again" dopo la riapertura: la vista prende la versione salvata.
+	if _remote_retry and _draft != null and not _draft.dirty and _timer.is_stopped() and _server != null:
+		_draft.replace(_server)
+	_remote_retry = false
 	_sync_status()
 
 
@@ -604,24 +701,77 @@ func _on_save_failed(id: String, message: String) -> void:
 	if id != deck_id or _closed or _draft == null:
 		return
 	_awaiting = false
+	_remote_retry = false
 	_timer.stop()
 	_failed = true
 	_failed_message = message
 	_failed_draft = _draft.to_deck()
-	# Come il sito: la vista torna all'ultima versione del server.
+	# Come il sito: la vista torna all'ultima versione del server (con i PUT già riusciti).
+	var srv := _server_deck()
+	if srv != null:
+		_server = srv
 	if _server != null:
 		_draft.replace(_server)
 	_draft.dirty = false
 	_render()
 
 
+## Il deck è stato eliminato: niente più salvataggi. Se l'editor è la schermata davanti si torna a
+## Decks; sotto una partita (o fuori dalla Shell) si chiude solo l'editor, la partita resta.
 func _on_deleted(id: String) -> void:
 	if id != deck_id or _closed:
 		return
 	_closed = true
 	_timer.stop()
-	if shell != null and shell.has_method("show_screen"):
+	_body.visible = false
+	_play.disabled = true
+	_import.disabled = true
+	_set_message(tr("This deck has been deleted."))
+	if shell == null or not shell.has_method("show_screen"):
+		return
+	var current: Variant = shell.current_screen() if shell.has_method("current_screen") else null
+	var game: bool = shell.game_open() if shell.has_method("game_open") else false
+	if current == self and not game:
 		shell.show_screen("decks")
+
+
+func is_closed() -> bool:
+	return _closed
+
+
+# --- chiusura della finestra --------------------------------------------------------------------
+
+func _enter_tree() -> void:
+	# La chiusura passa da qui (`_notification`) finché l'editor è aperto: prima il salvataggio.
+	get_tree().auto_accept_quit = false
+
+
+func _exit_tree() -> void:
+	get_tree().auto_accept_quit = true
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_CLOSE_REQUEST:
+		_on_close_request()
+
+
+## Chiusura della finestra: flush delle modifiche e attesa della risposta del `PUT`, al massimo
+## `quit_wait` secondi; poi si esce comunque (un errore resta in `Decks`, non si ritenta).
+func _on_close_request() -> void:
+	if _quitting:
+		return
+	_quitting = true
+	before_leave()
+	var t0 := Time.get_ticks_msec()
+	while _pending_save() and (Time.get_ticks_msec() - t0) / 1000.0 < quit_wait:
+		await get_tree().process_frame
+	quit.call()
+
+
+func _pending_save() -> bool:
+	if _closed or _failed:
+		return false
+	return _awaiting or (decks != null and decks.has_method("is_saving") and decks.is_saving(deck_id))
 
 
 # --- azioni -------------------------------------------------------------------------------------

@@ -10,22 +10,24 @@ extends RefCounted
 ##
 ## Raggruppamenti come `DeckList` del sito: `cost` (o `cmc`, "Mana value": terre prima, poi 0…4 e
 ## 5+), `type`, `color` (o `colour`), `rarity`, `none`; le carte senza dati vanno in
-## "Unresolved", in fondo. Dentro un gruppo: per costo, poi per nome. Solo i gruppi non vuoti.
+## "Loading" (chiave `unresolved`), in fondo. Dentro un gruppo: per costo, poi per nome. Solo i gruppi non vuoti.
 
 signal changed()
 
 const ZONES := ["main", "sideboard"]
 const COST_KEYS := ["land", "0", "1", "2", "3", "4", "5+"]
-const COST_LABELS := {"land": "Lands"}
+## Titoli dei gruppi come `k` di `DeckList` del sito: "Lands", "N mana", "5+ mana"; per colore
+## "Multicolour", "Colourless", "Lands"; senza gruppi "All cards"; senza dati "Loading".
+const COST_LABELS := {"land": "Lands", "5+": "5+ mana"}
 ## Chiavi ed etichette dei gruppi del sito (`DeckList`, U7).
 const TYPE_GROUPS := [["creature", "Creatures"], ["planeswalker", "Planeswalkers"], ["instant", "Instants"],
 	["sorcery", "Sorceries"], ["artifact", "Artifacts"], ["enchantment", "Enchantments"],
 	["battle", "Battles"], ["land", "Lands"], ["other", "Other"]]
 const COLOR_GROUPS := [["W", "White"], ["U", "Blue"], ["B", "Black"], ["R", "Red"], ["G", "Green"],
-	["multi", "Multicolor"], ["colorless", "Colorless"], ["land", "Land"]]
+	["multi", "Multicolour"], ["colorless", "Colourless"], ["land", "Lands"]]
 const RARITY_GROUPS := [["mythic", "Mythic"], ["rare", "Rare"], ["uncommon", "Uncommon"],
 	["common", "Common"], ["other", "Other"]]
-const UNRESOLVED := ["unresolved", "Unresolved"]
+const UNRESOLVED := ["unresolved", "Loading"]
 ## Raggruppamenti accettati da `groups` (con i sinonimi).
 const GROUP_BY := ["cost", "cmc", "type", "color", "colour", "rarity", "none"]
 
@@ -221,7 +223,7 @@ func groups(by: String) -> Array:
 	match kind:
 		"cost":
 			for k in COST_KEYS:
-				order.append([k, COST_LABELS.get(k, k)])
+				order.append([k, COST_LABELS.get(k, k + " mana")])
 		"type":
 			order = TYPE_GROUPS
 		"color":
@@ -229,7 +231,7 @@ func groups(by: String) -> Array:
 		"rarity":
 			order = RARITY_GROUPS
 		_:
-			order = [["all", "All"]]
+			order = [["all", "All cards"]]
 	var buckets := {}
 	for c in _deck.main:
 		var k := "all" if kind == "none" else group_key(_info(c.name), kind)

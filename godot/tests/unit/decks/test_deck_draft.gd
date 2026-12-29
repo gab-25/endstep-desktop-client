@@ -75,7 +75,8 @@ func test_groups_by_cost_lands_first_and_5_plus() -> void:
 	var g := d.groups("cost")
 	assert_eq(g.map(func(x: Dictionary) -> String: return x["key"]), ["land", "1", "2", "3", "5+"],
 			"come il mockup: niente pila vuota")
-	assert_eq(g[0]["label"], "Lands")
+	assert_eq(g.map(func(x: Dictionary) -> String: return x["label"]),
+			["Lands", "1 mana", "2 mana", "3 mana", "5+ mana"], "titoli di `k` di DeckList")
 	assert_eq(g.map(func(x: Dictionary) -> int: return DeckDraft.total(x["cards"])), [10, 16, 16, 8, 10])
 	assert_eq(_names(g[1]["cards"]), ["Elvish Mystic", "Fyndhorn Elves", "Llanowar Elves", "Nyxborn Hydra",
 		"Quirion Ranger"])
@@ -83,16 +84,27 @@ func test_groups_by_cost_lands_first_and_5_plus() -> void:
 	assert_eq(d.groups("cmc").size(), 5, "cmc è lo stesso raggruppamento")
 	var t := d.groups("type")
 	assert_eq(t.map(func(x: Dictionary) -> String: return x["label"]), ["Creatures", "Sorceries", "Lands"])
-	assert_eq(d.groups("color").map(func(x: Dictionary) -> String: return x["label"]), ["Green", "Land"])
+	assert_eq(d.groups("color").map(func(x: Dictionary) -> String: return x["label"]), ["Green", "Lands"])
 	assert_eq(d.groups("rarity").map(func(x: Dictionary) -> String: return x["label"]), ["Common"])
 	var none := d.groups("none")
 	assert_eq(none.size(), 1)
+	assert_eq(none[0]["label"], "All cards")
 	assert_eq(DeckDraft.total(none[0]["cards"]), 60)
 	# Senza i dati della carta: "Unresolved", in fondo.
 	d.add("Mystery Card")
 	var u := d.groups("cost")
 	assert_eq(u[-1]["key"], "unresolved")
+	assert_eq(u[-1]["label"], "Loading")
 	assert_eq(_names(u[-1]["cards"]), ["Mystery Card"])
+	d.move("Rooftop Percher", "sideboard", "main")
+	d.info = func(n: String) -> Dictionary:
+		var i: Dictionary = fix["info"].get(n, {})
+		if n == "Masked Vandal":
+			i = i.duplicate()
+			i["colors"] = ["G", "W"]
+		return i
+	assert_eq(d.groups("colour").map(func(x: Dictionary) -> String: return x["label"]),
+			["Green", "Multicolour", "Colourless", "Lands", "Loading"])
 
 
 func test_curve_and_type_counts() -> void:

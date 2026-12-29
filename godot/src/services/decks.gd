@@ -12,6 +12,9 @@ extends Node
 signal list_changed()
 signal deck_saved(id: String)
 signal save_failed(id: String, message: String)
+## Un `PUT` è riuscito: `server_fields(id)` ha la nuova versione nota del server (anche con altri
+## salvataggi ancora in coda, quando `deck_saved` non è ancora arrivato).
+signal put_saved(id: String)
 signal delete_pending(id: String)
 signal deck_deleted(id: String)
 ## Il `DELETE` partito alla fine della finestra è fallito: il deck torna nell'elenco.
@@ -43,7 +46,7 @@ var _base: Dictionary = {} # id -> campi del PUT dell'ultima versione nota del s
 var _want: Dictionary = {} # id -> campi del PUT da mandare (il più recente)
 var _saving: Dictionary = {} # id -> true con un PUT in volo
 var _dirty: Dictionary = {} # id -> true finché l'ultima versione non è sul server
-var _failed: Dictionary = {} # id -> true dopo un errore, fino a retry_save o a un nuovo save
+var _failed: Dictionary = {} # id -> messaggio dopo un errore, fino a retry_save o a un nuovo save
 var _deleting: Dictionary = {} # id -> {at: istante del DELETE, deck: Deck, index: int}
 ## Deck con il `DELETE` partito (in volo o riuscito): niente più `PUT`, esiti ignorati, fuori
 ## dall'elenco anche dopo un `load_list`.
@@ -243,6 +246,23 @@ func is_dirty(id: String) -> bool:
 	return _dirty.has(id)
 
 
+## true dopo un salvataggio fallito, finché `retry_save` o un nuovo `save` non lo rimandano.
+func has_failed(id: String) -> bool:
+	return _failed.has(id)
+
+
+## Messaggio dell'ultimo salvataggio fallito del deck ("" se non è fallito).
+func failed_message(id: String) -> String:
+	return str(_failed.get(id, "")) if _failed.has(id) else ""
+
+
+## Campi del `PUT` (`name`, `format`, `formatId`, `cards`, `sideboard`, `commanders`, `companion`)
+## dell'ultima versione nota del server: quella letta da `fetch`, aggiornata a ogni `PUT` riuscito.
+## Vuoto se il deck non è mai stato letto né salvato.
+func server_fields(id: String) -> Dictionary:
+	return (_base.get(id, {}) as Dictionary).duplicate(true)
+
+
 func is_saving(id: String) -> bool:
 	return _saving.has(id)
 
@@ -274,6 +294,7 @@ func _pump(id: String) -> void:
 		_base[id] = base
 		if r.data is Dictionary and Card.to_str(r.data.get("id")) == id:
 			_replace_entry(Deck.from_dict(r.data))
+		put_saved.emit(id)
 	if _failed.has(id) or _gone.has(id):
 		return
 	if _dirty.has(id) and not _want.has(id):
@@ -285,7 +306,7 @@ func _fail_save(id: String, want: Dictionary, message: String) -> void:
 	# La modifica arrivata durante il PUT, se c'è, è più recente e la contiene.
 	if not _want.has(id):
 		_want[id] = want
-	_failed[id] = true
+	_failed[id] = message
 	last_error = message
 	save_failed.emit(id, message)
 
@@ -634,6 +655,7 @@ func _put_entry(id: String, fields: Dictionary, what: String) -> bool:
 		return false
 	if _base.has(id):
 		(_base[id] as Dictionary).merge(fields, true)
+		put_saved.emit(id)
 	# Un salvataggio in attesa (o da ritentare) porta già il nuovo nome o formato: "Retry" non
 	# rimanda quello vecchio.
 	if _want.has(id):

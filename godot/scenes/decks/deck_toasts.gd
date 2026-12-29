@@ -37,7 +37,8 @@ func _ready() -> void:
 		return
 	decks.list_changed.connect(_on_list_changed)
 	for pair in [["deck_deleted", _on_deck_deleted], ["delete_failed", _on_delete_failed],
-			["folder_deleted", _on_folder_deleted], ["folder_delete_failed", _on_folder_delete_failed]]:
+			["folder_deleted", _on_folder_deleted], ["folder_delete_failed", _on_folder_delete_failed],
+			["save_failed", _on_save_failed]]:
 		if decks.has_signal(pair[0]):
 			decks.connect(pair[0], pair[1])
 
@@ -70,6 +71,42 @@ func _run_undo(action: Callable, fail: String) -> void:
 	var ok: Variant = await action.call()
 	if ok != true:
 		error(fail)
+
+
+## Undo di "Renamed to X." dell'editor: con l'editor ancora aperto sul deck il nome torna nella
+## bozza (`DeckEditor.undo_rename`), altrimenti `Decks.rename` lo rimette sul server.
+func undo_rename(editor: WeakRef, id: String, old_name: String) -> void:
+	var e: Variant = editor.get_ref() if editor != null else null
+	if e != null and e.has_method("undo_rename") and e.undo_rename(id, old_name):
+		return
+	if decks == null or not decks.has_method("rename"):
+		return
+	var ok: Variant = await decks.rename(id, old_name)
+	if ok != true:
+		error(tr("The name could not be put back."))
+
+
+## Salvataggio fallito di un deck il cui editor non si vede (lasciato con il flush in volo, o
+## coperto da una partita): il toast del sito "Not saved", con "Open" per riaprire l'editor, dove
+## c'è "Try again". Senza scadenza: le modifiche restano solo nel client.
+func _on_save_failed(id: String, _message: String) -> void:
+	if id == "" or shell == null:
+		return
+	var visible_editor: bool = shell.get("current_deck_id") == id and not (shell.has_method("game_open") and shell.game_open())
+	if visible_editor:
+		return
+	var n := ""
+	var list: Variant = decks.get("decks")
+	if list is Array:
+		for d in list:
+			if d is Deck and d.id == id:
+				n = d.name
+	var text := "%s · %s" % [tr("Not saved"), n] if n != "" else tr("Not saved")
+	var open: Callable = shell.open_deck.bind(id) if shell.has_method("open_deck") else Callable()
+	if open.is_valid():
+		shell.show_toast(text, tr("Open"), open, 0.0)
+	else:
+		toast(text)
 
 
 func deck_deleted(id: String, deck_name: String) -> ShellToast:
