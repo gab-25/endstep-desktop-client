@@ -21,11 +21,21 @@ extends Node
 ##     dell'avversario, prima del tuo;
 ##   - pass_until_action (R) "action": finché l'avversario non mette qualcosa in pila, o fino alla
 ##     sottofase finale;
-## - cessioni locali (il formato di SET_AUTO_YIELDS non è noto, quindi niente invio al server):
+##   I tre modi del sito (E, B, R) hanno anche i bottoni del riquadro Auto-pass del tavolo
+##   (AutoPassPanel): stesso giro, un clic sul modo attivo lo spegne. Tasti e bottoni valgono per il
+##   giocatore dal vivo anche senza una richiesta in corso (si armano per le prossime priorità);
+## - cessioni locali (niente invio al server):
 ##   - yield_to_stack (F3): passa finché la pila non è vuota e in cima non c'è un tuo oggetto;
 ##     vale per una sola pila, si spegne quando la pila si svuota;
 ##   - yield_turn (F4): passa ogni priorità fino alla fine del turno in corso;
-##   - yield_always (F6): come F3 ma resta attivo finché non lo si spegne.
+##   - yield_always (F6): come F3 ma resta attivo finché non lo si spegne;
+## - HOLD (Ctrl+Shift, o il bottone del riquadro), come "Hold priority" del sito: le carte giocate
+##   mandano `autoPassAfter: false` (si tiene la priorità dopo aver lanciato; anche tenendo Ctrl
+##   durante il clic, come il sito), le cessioni sulla pila (F3, F6) sono in pausa e al server va
+##   SET_AUTO_YIELDS nel formato del sito (`autoYieldsDisabled`, `alwaysOrderGraveyard`). Lo stato
+##   resta in Settings (`gameplay.hold_priority`, il sito lo tiene nel browser);
+## - tasti 1…9: premono l'opzione con quel numero (sì/no, scelte, modi, mulligan), non mentre si
+##   scrive (chat o nome di carta); dopo l'invio i bottoni sono spenti, quindi niente doppioni.
 ##
 ## Stop di fase: dal vivo invia MatchService.set_phase_stops con `gameplay.stops_my_turn` e
 ## `gameplay.stops_opp_turn` di Settings al primo stato e a ogni GAME_STARTED di una gara nuova
@@ -35,8 +45,8 @@ extends Node
 ## Spettatori e replay: scala in sola lettura, senza puntini.
 ##
 ## Priorità: il bottone principale è NEXT, con sotto dove porta il passaggio (`next_hint`, dalla
-## fase successiva del turno, non dagli stop). Niente ▶▶ (il sito non lo ha): `pass_turn()` accende la cessione locale
-## del turno (come F4): ogni PRIORITY fino alla fine del turno riceve un solo PASS_PRIORITY.
+## fase successiva del turno, non dagli stop). Niente ▶▶ (il sito non lo ha): la cessione del
+## turno resta su F4, citato nel suggerimento di NEXT.
 
 const DECISION_BAR := preload("res://scenes/game/decision_bar.tscn")
 const BOARD_TYPES := ["PRIORITY", "PAY_MANA", "DECLARE_ATTACKERS", "DECLARE_BLOCKERS", "CHOOSE_TARGETS"]
@@ -69,6 +79,8 @@ var auto_pass_until := ""
 var yield_stack := false
 var yield_turn := false
 var yield_always := false
+## HOLD acceso (priorità tenuta dopo il lancio, cessioni sulla pila in pausa).
+var hold := false
 
 var _bar: DecisionBar
 var _menu: AbilityMenu
@@ -108,7 +120,9 @@ func bind(f: GameFeed, t: Table) -> void:
 				(pair[0] as Signal).disconnect(pair[1])
 	if table != null and table != t:
 		for pair in [[table.card_clicked, _on_card_clicked], [table.card_drag_started, _on_drag_started],
-				[table.player_clicked, _on_player_clicked], [table.phase_stops_set, _on_stops_set]]:
+				[table.player_clicked, _on_player_clicked], [table.phase_stops_set, _on_stops_set],
+				[table.auto_pass_panel().mode_pressed, toggle_auto_pass],
+				[table.auto_pass_panel().hold_pressed, toggle_hold]]:
 			if (pair[0] as Signal).is_connected(pair[1]):
 				(pair[0] as Signal).disconnect(pair[1])
 		_free_ui()
@@ -120,6 +134,8 @@ func bind(f: GameFeed, t: Table) -> void:
 		table.card_drag_started.connect(_on_drag_started)
 		table.player_clicked.connect(_on_player_clicked)
 		table.phase_stops_set.connect(_on_stops_set)
+		table.auto_pass_panel().mode_pressed.connect(toggle_auto_pass)
+		table.auto_pass_panel().hold_pressed.connect(toggle_hold)
 		_bar = DECISION_BAR.instantiate()
 		_bar.send = _send
 		table.decision_anchor().add_child(_bar)
@@ -141,6 +157,7 @@ func bind(f: GameFeed, t: Table) -> void:
 	feed.game_over.connect(_on_game_over)
 	feed.connection_changed.connect(_on_connection)
 	feed.event_received.connect(_on_feed_event)
+	hold = _setting("gameplay", "hold_priority", false) == true
 	_show_stops()
 	if feed.state != null:
 		_on_state(feed.state)
@@ -208,6 +225,38 @@ func family(p: PendingAction) -> String:
 
 func _active() -> bool:
 	return feed != null and _prompt != null and feed.local_seat >= 0 and not feed.is_replay
+
+
+## Giocatore dal vivo (non spettatore né replay), con o senza una richiesta in corso.
+func _live_player() -> bool:
+	return feed != null and feed.local_seat >= 0 and not feed.is_replay \
+		and not (feed.get("spectating") == true)
+
+
+## Il client aspetta una decisione del giocatore locale (richiesta mostrata, risposta non inviata).
+func awaiting_decision() -> bool:
+	return _active() and not _sent and feed.can_act
+
+
+func _process(_delta: float) -> void:
+	_sync_controls()
+
+
+## Riquadro Auto-pass (visibile solo dal vivo, modo e HOLD correnti) e "YOUR MOVE" del tavolo.
+func _sync_controls() -> void:
+	if table == null or not is_instance_valid(table):
+		return
+	var ap := table.auto_pass_panel()
+	var live := _live_player() and table.phase_ladder().visible
+	if ap.visible != live:
+		ap.visible = live
+	if live:
+		var keys := {}
+		for m in AutoPassPanel.MODES:
+			keys[m[2]] = _key_spec(m[2])
+		ap.set_keys(keys)
+		ap.set_state(auto_pass_until, hold)
+	table.set_your_move(awaiting_decision())
 
 
 func _on_state(st: GameState) -> void:
@@ -738,13 +787,18 @@ func _play(id: int) -> void:
 		_menu.set_meta("card_id", id)
 		_menu.open(Card.to_str(o.get("name")), abilities, r)
 		return
-	_send(GameActions.play_card(id))
+	_send(GameActions.play_card(id, -1, _auto_pass_after()))
+
+
+## `autoPassAfter` di PLAY_CARD come il sito: false con HOLD acceso o con Ctrl tenuto premuto.
+func _auto_pass_after() -> bool:
+	return not hold and not Input.is_key_pressed(KEY_CTRL) and not Input.is_key_pressed(KEY_META)
 
 
 func _on_ability_chosen(index: int) -> void:
 	var id: int = _menu.get_meta("card_id", -1)
 	if id >= 0 and _active() and _prompt.type == "PRIORITY":
-		_send(GameActions.play_card(id, index))
+		_send(GameActions.play_card(id, index, _auto_pass_after()))
 
 
 # --- attaccanti ---------------------------------------------------------------------------------
@@ -996,12 +1050,27 @@ func handle_key(ev: InputEventKey) -> bool:
 			_send(GameActions.undo())
 			return true
 		return false
+	if is_hold_key(ev):
+		if not _live_player() or _typing():
+			return false
+		toggle_hold()
+		return true
+	if _live_player():
+		for k in AUTO_KEYS:
+			if _matches(ev, _key_spec(k)):
+				_set_auto_pass(AUTO_KEYS[k])
+				return true
 	if not _active():
 		return false
-	for k in AUTO_KEYS:
-		if _matches(ev, _key_spec(k)):
-			_set_auto_pass(AUTO_KEYS[k])
-			return true
+	var digit := digit_of(ev)
+	if digit > 0:
+		if _typing():
+			return false
+		if _overlay_shown():
+			return overlays.press_key(digit)
+		if _family == "bar" and _bar != null:
+			return _bar.press_key(digit)
+		return false
 	if _matches(ev, _key_spec("yield_to_stack")):
 		yield_stack = not yield_stack
 		_yield_stack_seen = false
@@ -1032,6 +1101,34 @@ func _key_spec(name: String) -> String:
 	return str(_setting("keys", name, ""))
 
 
+## Si sta scrivendo (chat, nome di carta): i tasti numerici e HOLD restano al campo di testo.
+func _typing() -> bool:
+	var vp := get_viewport()
+	var focus := vp.gui_get_focus_owner() if vp != null else null
+	return focus is LineEdit or focus is TextEdit
+
+
+## 1…9 senza modificatori (riga dei numeri o tastierino), 0 se non è un tasto numerico.
+static func digit_of(ev: InputEventKey) -> int:
+	if ev.ctrl_pressed or ev.alt_pressed or ev.shift_pressed or ev.meta_pressed:
+		return 0
+	var kc := ev.keycode if ev.keycode != KEY_NONE else ev.physical_keycode
+	if kc >= KEY_1 and kc <= KEY_9:
+		return kc - KEY_0
+	if kc >= KEY_KP_1 and kc <= KEY_KP_9:
+		return kc - KEY_KP_0
+	return 0
+
+
+## Ctrl+Shift come sul sito: si preme Shift con Ctrl tenuto, o Ctrl con Shift tenuto.
+static func is_hold_key(ev: InputEventKey) -> bool:
+	if not ev.pressed or ev.echo or ev.alt_pressed:
+		return false
+	var kc := ev.keycode if ev.keycode != KEY_NONE else ev.physical_keycode
+	return (kc == KEY_SHIFT and (ev.ctrl_pressed or ev.meta_pressed)) \
+		or ((kc == KEY_CTRL or kc == KEY_META) and ev.shift_pressed)
+
+
 ## `spec` come "Space", "C", "Ctrl+Z", "Shift+F3". I modificatori devono coincidere.
 static func _matches(ev: InputEventKey, spec: String) -> bool:
 	if spec == "":
@@ -1050,10 +1147,39 @@ static func _matches(ev: InputEventKey, spec: String) -> bool:
 
 # --- passaggi automatici ------------------------------------------------------------------------
 
+## Bottone del riquadro Auto-pass: come il tasto del modo (un altro clic lo spegne).
+func toggle_auto_pass(mode: String) -> void:
+	if _live_player() and AUTO_LABELS.has(mode):
+		_set_auto_pass(mode)
+
+
+## HOLD acceso o spento: si salva e si manda una volta SET_AUTO_YIELDS come il sito.
+func toggle_hold() -> void:
+	if not _live_player():
+		return
+	hold = not hold
+	if settings != null and is_instance_valid(settings) and settings.has_method("set_value"):
+		settings.set_value("gameplay", "hold_priority", hold)
+	_send_auto_yields()
+	_sync_controls()
+
+
+## SET_AUTO_YIELDS nel formato del sito (`_O` in GameView): niente chiavi di cessione (il client
+## non ne ha), `autoYieldsDisabled` = HOLD, `alwaysOrderGraveyard` solo con HOLD acceso.
+func _send_auto_yields() -> void:
+	if feed != null and _stops_live() and feed.has_method("set_auto_yields"):
+		feed.set_auto_yields(hold, hold)
+
+
 func _set_auto_pass(mode: String) -> void:
 	if auto_pass_until == mode:
 		auto_pass_until = ""
-		_show_auto_status()
+		if _bar != null and _active() and _sent and _prompt.type == "PRIORITY" and not yield_turn \
+				and not yield_stack and not yield_always:
+			_bar.set_buttons([])
+			_bar.show_message(tr("Auto-pass stopped"), "")
+		else:
+			_show_auto_status()
 		return
 	auto_pass_until = mode
 	var st := feed.state if feed != null else null
@@ -1066,16 +1192,6 @@ func _set_auto_pass(mode: String) -> void:
 	if _active() and _prompt.type == "PRIORITY" and feed.can_act and not _sent:
 		_send_auto(GameActions.pass_priority())
 	_show_auto_status()
-
-
-## Cessione locale fino alla fine del turno in corso (come F4, ma solo accesa).
-## Passa subito la priorità in corso; le richieste che non sono PRIORITY si mostrano lo stesso.
-func pass_turn() -> void:
-	if not _active() or yield_turn:
-		return
-	yield_turn = true
-	_yield_turn_number = feed.state.turn_number if feed.state != null else -1
-	_retry_auto_pass()
 
 
 ## Dove porta NEXT: la fase successiva del turno (non gli stop, che possono saltarla).
@@ -1169,7 +1285,8 @@ func _should_auto_pass() -> bool:
 	var stack_empty := not (st.raw.get("stack") is Array and not (st.raw["stack"] as Array).is_empty())
 	var opp_top := _top_of_stack_is_opponent(st)
 	var do_pass := false
-	if yield_stack:
+	# HOLD mette in pausa le cessioni sulla pila (le "auto-yields" del sito).
+	if yield_stack and not hold:
 		if stack_empty:
 			if _yield_stack_seen:
 				yield_stack = false
@@ -1177,7 +1294,7 @@ func _should_auto_pass() -> bool:
 			_yield_stack_seen = true
 			if opp_top:
 				do_pass = true
-	if yield_always and opp_top:
+	if yield_always and opp_top and not hold:
 		do_pass = true
 	if yield_turn:
 		if st.turn_number != _yield_turn_number:
@@ -1233,6 +1350,10 @@ func _stops_live() -> bool:
 func _do_send_stops() -> void:
 	var lists := _stop_lists()
 	feed.set_phase_stops(lists[0], lists[1])
+	# Con HOLD acceso il server lo deve sapere anche in una gara nuova (il sito lo rimanda a ogni
+	# aggancio); spento vale il default del server, quindi niente invio.
+	if hold:
+		_send_auto_yields()
 
 
 ## [stop del tuo turno, stop dei turni avversari] da Settings (o, senza Settings scrivibile, dalle

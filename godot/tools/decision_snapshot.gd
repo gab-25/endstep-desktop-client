@@ -1,5 +1,5 @@
 extends SceneTree
-## Uso: bash scripts/godot.sh -s tools/decision_snapshot.gd -- [--kind=blockers|attackers|targets|priority|yesno|number|ability|type|mode|name|mulligan|library|scry|damage|sideboard|generic|commander4p|commander4p_focus|commander3p] [--wait=ms] [--ladder]
+## Uso: bash scripts/godot.sh -s tools/decision_snapshot.gd -- [--kind=blockers|attackers|targets|priority|yesno|number|ability|type|mode|name|mulligan|library|scry|damage|sideboard|generic|commander4p|commander4p_focus|commander3p] [--wait=ms] [--ladder] [--hold] [--auto=end_turn|before_my_turn|action]
 ## commander4p/commander3p: tavolo a più giocatori dalla fixture reale `game_state_4p.json`
 ## (con qualche creatura in più, sintetica) e una dichiarazione di attacco con più difensori.
 ## Tavolo con uno stato sintetico e una decisione sul tavolo (come il mockup "Sul tavolo:
@@ -200,9 +200,15 @@ func _init() -> void:
 	var kind := "blockers"
 	var wait_ms := 4000
 	var ladder := false
+	var hold := false
+	var auto := ""
 	for a in OS.get_cmdline_user_args():
 		if a == "--ladder":
 			ladder = true
+		if a == "--hold":
+			hold = true
+		if a.begins_with("--auto="):
+			auto = a.substr(7)
 		if a.begins_with("--kind="):
 			kind = a.substr(7)
 		elif a.begins_with("--wait="):
@@ -257,12 +263,19 @@ func _init() -> void:
 			ctl.decision_bar()._show_suggestions(["Lightning Bolt", "Lightning Helix", "Lightning Greaves"])
 	if ladder:
 		table.phase_ladder().pinned = true
+	if hold:
+		ctl.hold = true # senza salvare nelle impostazioni
+	if auto != "":
+		ctl.auto_pass_until = auto # solo l'evidenziazione, senza passare
+	var suffix := ("_ladder" if ladder else "") + ("_hold" if hold else "") + ("_" + auto if auto != "" else "")
+	if DisplayServer.window_get_size().y < 900:
+		suffix += "_%d" % DisplayServer.window_get_size().y
 	var deadline := Time.get_ticks_msec() + wait_ms
 	while Time.get_ticks_msec() < deadline:
 		await process_frame
 	var img := root.get_texture().get_image()
 	DirAccess.make_dir_recursive_absolute("user://screenshots")
-	var path := "user://screenshots/decision_%s%s.png" % [kind, "_ladder" if ladder else ""]
+	var path := "user://screenshots/decision_%s%s.png" % [kind, suffix]
 	var err := img.save_png(path)
 	print("screenshot: ", ProjectSettings.globalize_path(path), " (", err, ")")
 	quit(0 if err == OK else 1)

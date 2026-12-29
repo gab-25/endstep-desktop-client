@@ -48,6 +48,8 @@ var _areas: Dictionary = {} # "top"/"bottom" -> PlayerArea
 var _hands: Dictionary = {} # "top"/"bottom" -> HandFan
 var _huds: Dictionary = {} # "top"/"bottom" -> {name, clock, life, library, graveyard, exile}
 var _ladder: PhaseLadder
+var _auto: AutoPassPanel
+var _your_move := false
 var _stops_my: Array = []
 var _stops_opp: Array = []
 var _stops_editable := false
@@ -99,6 +101,8 @@ const PREVIEW_EDGE := 0.02
 const ARROW_GAP := 8.0
 ## Distanza minima tra il ventaglio della mano e la barra delle decisioni.
 const HAND_BAR_GAP := 16.0
+## Spazio tra il riquadro Auto-pass e la scala delle fasi o i bottoni.
+const AUTO_GAP := 10.0
 const SLOTS_BY_COUNT := {3: ["top_left", "top_right"], 4: ["left", "top", "right"]}
 
 
@@ -337,6 +341,26 @@ func phase_ladder() -> PhaseLadder:
 	return _ladder
 
 
+## Riquadro "Auto-pass" con HOLD (lo collega e lo mostra il DecisionController, solo dal vivo).
+func auto_pass_panel() -> AutoPassPanel:
+	return _auto
+
+
+## Etichetta "YOUR MOVE" sul ritratto del giocatore locale (in basso) mentre il client aspetta una
+## sua decisione. Solo se il ritratto in basso è davvero il suo (mai per gli spettatori).
+func set_your_move(on: bool) -> void:
+	_your_move = on
+	var badge: Control = _huds["bottom"]["your_move"]
+	var show := on and feed != null and feed.local_seat >= 0 and feed.local_seat == _bottom \
+		and not feed.is_replay
+	if badge.visible != show:
+		badge.visible = show
+
+
+func your_move_badge() -> Control:
+	return _huds["bottom"]["your_move"]
+
+
 ## Stop di fase da mostrare (puntini) e se i clic sono attivi (giocatore dal vivo).
 func set_phase_stops(my_turn: Array, opp_turn: Array, editable: bool) -> void:
 	_stops_my = my_turn.duplicate()
@@ -383,6 +407,31 @@ func _place_ladder() -> void:
 		_ladder.position = p
 	if not _ladder.size.is_equal_approx(sz):
 		_ladder.size = sz
+	_place_auto(bar)
+
+
+## Il riquadro Auto-pass sta a sinistra della scala chiusa e dei bottoni della barra, con il fondo
+## allineato al fondo dei bottoni (sottotitolo compreso): così resta nel gruppo in basso a destra
+## senza alzarlo e senza coprire messaggio, pila e registro. La mano si stringe alla sua sinistra.
+func _place_auto(bar: DecisionBar) -> void:
+	if _auto == null or not _auto.visible:
+		return
+	_auto.unit_scale = _ladder.unit_scale
+	var sz := _auto.get_combined_minimum_size()
+	var origin := get_global_rect().position
+	var c := _ladder.collapsed_size()
+	var left := _ladder.position.x + _ladder.size.x - c.x
+	var bottom := _decision.position.y + _decision.size.y
+	if bar != null and bar.is_visible_in_tree():
+		var foot := bar.footer_rect()
+		if foot.has_area():
+			left = minf(left, foot.position.x - origin.x)
+			bottom = foot.end.y - origin.y
+	var p := Vector2(left - AUTO_GAP * _ladder.unit_scale - sz.x, bottom - sz.y).round()
+	if not _auto.position.is_equal_approx(p):
+		_auto.position = p
+	if not _auto.size.is_equal_approx(sz):
+		_auto.size = sz
 
 
 func game_log() -> GameLog:
@@ -454,7 +503,7 @@ func hud_root(pos: String) -> Control:
 ## Rettangoli (globali) che l'anteprima non deve coprire: ritratti, barra delle decisioni, chat.
 func _preview_blockers() -> Array[Rect2]:
 	var out: Array[Rect2] = []
-	var cs: Array = [_huds["top"]["root"], _huds["bottom"]["root"], _ladder]
+	var cs: Array = [_huds["top"]["root"], _huds["bottom"]["root"], _ladder, _auto]
 	cs.append_array(_decision.get_children())
 	cs.append_array(preview_obstacles)
 	for c in cs:
@@ -700,6 +749,10 @@ func _build() -> void:
 		phase_stops_set.emit(keys, my, opp))
 	_ladder.minimum_size_changed.connect(_place_ladder)
 	add_child(_ladder)
+	_auto = AutoPassPanel.new()
+	_auto.z_index = 6
+	_auto.visible = false
+	add_child(_auto)
 
 	_overlay = CanvasLayer.new()
 	_overlay.name = "Overlay"
@@ -807,6 +860,27 @@ func _make_hud(pos: String) -> Dictionary:
 	clock.add_theme_color_override("font_color", GOLD_LIGHT)
 	clock.visible = false
 	row.add_child(clock)
+	# "YOUR MOVE" (sito: etichetta sulla targa del giocatore che deve decidere), pillola oro.
+	var move := Label.new()
+	move.name = "YourMove"
+	move.text = tr("Your move").to_upper()
+	move.visible = false
+	move.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	move.add_theme_font_size_override("font_size", 10)
+	move.add_theme_color_override("font_color", Color("#1a1006"))
+	var msb := StyleBoxFlat.new()
+	msb.bg_color = GOLD
+	msb.border_color = GOLD_LIGHT
+	msb.border_width_top = 1
+	msb.set_corner_radius_all(9)
+	msb.content_margin_left = 8
+	msb.content_margin_right = 8
+	msb.content_margin_top = 1
+	msb.content_margin_bottom = 1
+	msb.shadow_color = Color(GOLD, 0.45)
+	msb.shadow_size = 6
+	move.add_theme_stylebox_override("normal", msb)
+	row.add_child(move)
 	var life := Label.new()
 	life.text = "—"
 	life.add_theme_font_override("font", CINZEL)
@@ -819,7 +893,8 @@ func _make_hud(pos: String) -> Dictionary:
 	var zones := HBoxContainer.new()
 	zones.add_theme_constant_override("separation", 6)
 	col.add_child(zones)
-	var hud := {"root": box, "avatar": avatar, "avatar_sb": asb, "initial": initial, "name": name_l, "clock": clock, "life": life}
+	var hud := {"root": box, "avatar": avatar, "avatar_sb": asb, "initial": initial, "name": name_l,
+		"clock": clock, "life": life, "your_move": move}
 	for z in [["library", tr("Library")], ["graveyard", tr("Graveyard")], ["exile", tr("Exile")]]:
 		var b := _zone_button()
 		b.set_meta("label", z[1])
@@ -960,6 +1035,7 @@ func _apply_state(st: GameState) -> void:
 	_ladder.turn_text = _turn_text(st)
 	_ladder.visible = true
 	_update_ladder()
+	set_your_move(_your_move)
 	_stack.set_stack(st.raw.get("stack") if st.raw.get("stack") is Array else [], _player_names(st))
 	_prefetch(st)
 
@@ -1347,6 +1423,8 @@ func _fit_hand() -> void:
 		rects.append_array(c.content_rects() if c.has_method("content_rects") else [(c as Control).get_global_rect()])
 	if _ladder.is_visible_in_tree():
 		rects.append(_ladder.collapsed_global_rect())
+	if _auto.is_visible_in_tree():
+		rects.append(_auto.get_global_rect())
 	for r: Rect2 in rects:
 		if r.has_area() and r.end.y > hr.position.y and r.position.y < hr.end.y \
 				and r.position.x - HAND_BAR_GAP < hr.end.x:

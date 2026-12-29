@@ -266,6 +266,21 @@ func set_phase_stops(my_turn: Array, opp_turn: Array, auto_pass_until: Dictionar
 		"phaseStopsOppTurn": opp_turn, "autoPassUntil": auto_pass_until}, false)
 
 
+## SET_AUTO_YIELDS come il sito (`_O` in GameView-*.js): il client non ha cessioni per abilità né
+## risposte fisse ai trigger, quindi le tre liste sono vuote; `alwaysOrderGraveyard` c'è solo se
+## vero. Senza promptVersion (EXEMPT), un invio per chiamata, mai ripetuto.
+func set_auto_yields(disabled: bool, always_order_graveyard: bool) -> void:
+	_dispatch(auto_yields_payload(disabled, always_order_graveyard), false)
+
+
+static func auto_yields_payload(disabled: bool, always_order_graveyard: bool) -> Dictionary:
+	var d := {"type": "SET_AUTO_YIELDS", "autoYieldAbilityKeys": [], "triggerAccept": [],
+		"triggerDecline": [], "autoYieldsDisabled": disabled}
+	if always_order_graveyard:
+		d["alwaysOrderGraveyard"] = true
+	return d
+
+
 func send_action(action: Dictionary) -> bool:
 	if spectating:
 		return false

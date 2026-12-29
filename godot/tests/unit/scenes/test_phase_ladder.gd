@@ -1,8 +1,8 @@
 extends GutTest
-## Scala delle fasi condivisa (mockup-partita-fasi-arena-h9, combattimento sempre esploso): 9
+## Scala delle fasi condivisa (mockup-partita-fasi-arena-h9, combattimento sempre esploso): 10
 ## icone sopra il bottone principale, stop arancioni/blu con il giro dei clic, gruppi inizio e
-## fine, scala aperta sui 12 passaggi (mouse o tasto L), NEXT con la destinazione (F4 nel suggerimento) per passare
-## il turno, sola lettura per spettatori e replay, nessuna sovrapposizione con barra, mano e pila.
+## fine, scala aperta sui 13 passaggi (con 1st Strike come il sito; mouse o tasto L), NEXT con la
+## destinazione (F4 nel suggerimento) per passare il turno, sola lettura per spettatori e replay, nessuna sovrapposizione con barra, mano e pila.
 
 const SettingsScript := preload("res://src/services/settings.gd")
 const FIXTURE := "res://tests/fixtures/replay_pauper_1.esreplay"
@@ -149,22 +149,21 @@ func _key_l() -> InputEventKey:
 # --- mappa ------------------------------------------------------------------------------------
 
 func test_group_mapping() -> void:
-	assert_eq(PhaseLadder.KEYS.size(), 12)
-	assert_eq(PhaseLadder.MINI.size(), 9, "combattimento sempre esploso: 9 icone")
+	assert_eq(PhaseLadder.KEYS.size(), 13)
+	assert_eq(PhaseLadder.MINI.size(), 10, "combattimento sempre esploso: 10 icone")
 	assert_eq(PhaseLadder.MINI_LABELS, ["Beginning", "Main 1", "Begin Combat", "Attackers",
-		"Blockers", "Damage", "End Combat", "Main 2", "End"])
+		"Blockers", "1st Strike", "Damage", "End Combat", "Main 2", "End"])
 	assert_eq(PhaseLadder.group_keys(0), ["UPKEEP", "DRAW"], "inizio: Untap non si ferma")
 	assert_eq(PhaseLadder.group_keys(1), ["MAIN1"])
 	assert_eq(PhaseLadder.group_keys(3), ["DECLARE_ATTACKERS"])
-	assert_eq(PhaseLadder.group_keys(6), ["END_COMBAT"])
-	assert_eq(PhaseLadder.group_keys(8), ["END_STEP", "CLEANUP"])
+	assert_eq(PhaseLadder.group_keys(7), ["END_COMBAT"])
+	assert_eq(PhaseLadder.group_keys(9), ["END_STEP", "CLEANUP"])
 	assert_eq(PhaseLadder.mini_of(0), 0)
 	assert_eq(PhaseLadder.mini_of(2), 0)
 	assert_eq(PhaseLadder.mini_of(5), 3)
-	assert_eq(PhaseLadder.mini_of(11), 8)
+	assert_eq(PhaseLadder.mini_of(12), 9)
 	assert_eq(PhaseLadder.group_of(7), 2, "fase del turno: combattimento")
 	assert_false(PhaseLadder.stoppable(0))
-	assert_eq(PhaseLadder.step_index("COMBAT_FIRST_STRIKE_DAMAGE", "COMBAT_FIRST_STRIKE_DAMAGE"), 7)
 	for s in 4:
 		assert_eq(PhaseLadder.next_state(s), (s + 1) % 4)
 
@@ -239,7 +238,7 @@ func test_combat_icon_sets_its_single_step() -> void:
 	l.click(3) # entrambi → nessuno, solo DECLARE_ATTACKERS
 	assert_eq(feed.stops[-1][0], ["MAIN1", "DECLARE_BLOCKERS", "MAIN2", "END_STEP"])
 	assert_eq(feed.stops[-1][1], ["DECLARE_BLOCKERS", "END_STEP"])
-	l.click(5) # danno: nessuno → tuo
+	l.click(6) # danno: nessuno → tuo
 	assert_eq(feed.stops[-1][0], ["MAIN1", "DECLARE_BLOCKERS", "COMBAT_DAMAGE", "MAIN2", "END_STEP"])
 	assert_eq(feed.stops.size(), 3)
 
@@ -259,11 +258,11 @@ func test_group_click_sets_all_its_steps() -> void:
 	assert_eq(feed.stops[1][1], OPP0)
 	assert_eq(settings.writes.size(), 1, "si salva solo la lista cambiata")
 	# Fine: mostra l'unione (END_STEP in tutti e due) → nessuno su end step e cleanup.
-	assert_eq(l.group_state(8), PhaseLadder.BOTH)
-	l.click(8)
+	assert_eq(l.group_state(9), PhaseLadder.BOTH)
+	l.click(9)
 	assert_false(feed.stops[2][0].has("END_STEP"))
 	assert_false(feed.stops[2][1].has("END_STEP"))
-	l.click(8) # → tuo: end step e cleanup
+	l.click(9) # → tuo: end step e cleanup
 	assert_eq(feed.stops[3][0].slice(-2), ["END_STEP", "CLEANUP"])
 	assert_eq(feed.stops.size(), 4)
 
@@ -276,10 +275,10 @@ func test_expanded_ladder_per_step() -> void:
 	await wait_process_frames(2)
 	var l := t.phase_ladder()
 	var closed := l.get_combined_minimum_size().x
-	assert_eq(l.cell_rects().size(), 9)
+	assert_eq(l.cell_rects().size(), 10)
 	l.set_hovered(true)
 	assert_true(l.expanded(), "si apre con il mouse sopra")
-	assert_eq(l.cell_rects().size(), 12)
+	assert_eq(l.cell_rects().size(), 13)
 	assert_gt(l.get_combined_minimum_size().x, closed)
 	# Nome al passaggio del mouse.
 	var mv := InputEventMouseMotion.new()
@@ -292,7 +291,7 @@ func test_expanded_ladder_per_step() -> void:
 	_click_at(l, 2)
 	assert_eq(feed.stops[-1][0], ["DRAW", "MAIN1", "DECLARE_ATTACKERS", "DECLARE_BLOCKERS", "MAIN2", "END_STEP"])
 	# Cleanup: nessuno → tuo, senza toccare end step.
-	l.click(11)
+	l.click(12)
 	assert_eq(feed.stops[-1][0].slice(-2), ["END_STEP", "CLEANUP"])
 	assert_eq(feed.stops[-1][1], OPP0)
 	# Untap: nessun invio.
@@ -335,16 +334,17 @@ func test_l_key_toggles_but_not_while_typing() -> void:
 	assert_true(l.handle_key(_key_l()))
 
 
-# --- NEXT e ▶▶ --------------------------------------------------------------------------------
+# --- NEXT e F4 --------------------------------------------------------------------------------
 
 func test_next_subtitle() -> void:
 	assert_eq(DecisionController.next_hint(1, true, false, false), "To Main 1")
 	assert_eq(DecisionController.next_hint(3, true, false, false), "To Combat")
 	assert_eq(DecisionController.next_hint(5, true, false, false), "To Main 2")
-	assert_eq(DecisionController.next_hint(9, true, false, false), "To End Step")
-	assert_eq(DecisionController.next_hint(10, true, false, false), "To Opponent's Turn")
-	assert_eq(DecisionController.next_hint(10, false, false, true), "To Your Turn")
-	assert_eq(DecisionController.next_hint(11, false, false, false), "To Next Turn")
+	assert_eq(DecisionController.next_hint(7, true, false, false), "To Main 2", "anche da 1st Strike")
+	assert_eq(DecisionController.next_hint(10, true, false, false), "To End Step")
+	assert_eq(DecisionController.next_hint(11, true, false, false), "To Opponent's Turn")
+	assert_eq(DecisionController.next_hint(11, false, false, true), "To Your Turn")
+	assert_eq(DecisionController.next_hint(12, false, false, false), "To Next Turn")
 	assert_eq(DecisionController.next_hint(3, true, true, false), "Resolve", "con la pila si risolve")
 	var feed := _live(1)
 	var t := _table(feed)
@@ -364,37 +364,37 @@ func test_next_subtitle() -> void:
 		"message": "Declare attackers", "cardOptions": [], "promptVersion": 13}))
 	assert_eq(bar.primary_button().text, "ATTACK")
 	assert_eq(bar.primary_hint(), "")
-	assert_null(_pass_turn_button(bar))
 
 
-func _pass_turn_button(bar: DecisionBar) -> Button:
-	for b in bar.find_children("*", "Button", true, false):
-		if b.has_meta("pass_turn") and b.is_visible_in_tree() and not b.is_queued_for_deletion():
-			return b
-	return null
-
-
-func test_no_pass_turn_button_and_f4_hint() -> void:
+func test_f4_hint_on_next() -> void:
 	var feed := _live(1)
 	var t := _table(feed)
 	var ctl := _controller(feed, t, _settings())
 	feed.push(_state(2, "1", "MAIN1", 0, _priority(20)))
 	var bar := ctl.decision_bar()
-	assert_null(_pass_turn_button(bar), "niente ▶▶: il sito non ce l'ha")
+	assert_eq(bar.find_children("*", "Button", true, false).filter(func(b: Button) -> bool:
+		return b.text == "" and b.is_visible_in_tree()), [], "niente ▶▶: il sito non ce l'ha")
 	assert_string_contains(bar.primary_button().tooltip_text, "F4")
 
 
-func test_pass_turn_yields_the_turn() -> void:
+func _f4() -> InputEventKey:
+	var ev := InputEventKey.new()
+	ev.keycode = KEY_F4
+	ev.pressed = true
+	return ev
+
+
+func test_f4_yields_the_turn() -> void:
 	var feed := _live(1)
 	var t := _table(feed)
 	var ctl := _controller(feed, t, _settings())
 	feed.push(_state(2, "1", "MAIN1", 0, _priority(20)))
 	var bar := ctl.decision_bar()
-	ctl.pass_turn()
+	ctl.handle_key(_f4())
 	assert_eq(feed.sent, [GameActions.pass_priority()], "un solo passaggio")
 	assert_true(ctl.yield_turn)
 	assert_eq(bar.message_text(), "Auto-passing")
-	ctl.pass_turn()
+	ctl._retry_auto_pass()
 	assert_eq(feed.sent.size(), 1, "mai due invii per la stessa richiesta")
 	# Priorità successiva nello stesso turno: passa da sola, una volta.
 	feed.push(_state(2, "1", "COMBAT_BEGIN", 0, _priority(21)))

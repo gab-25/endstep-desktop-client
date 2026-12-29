@@ -12,6 +12,8 @@ const DEFAULTS := {
 		# Stop di fase inviati con SET_PHASE_STOPS all'inizio di ogni gara (valori del sito).
 		"stops_my_turn": ["MAIN1", "DECLARE_ATTACKERS", "DECLARE_BLOCKERS", "MAIN2", "END_STEP"],
 		"stops_opp_turn": ["DECLARE_ATTACKERS", "DECLARE_BLOCKERS", "END_STEP"],
+		# HOLD (tieni la priorità), come `wr-hold-priority` del sito.
+		"hold_priority": false,
 	},
 	"keys": {
 		"pass": "Space", "pass_until_combat": "C", "pass_until_end_turn": "E",

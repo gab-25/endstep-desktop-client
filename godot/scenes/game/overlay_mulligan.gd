@@ -79,12 +79,14 @@ static func keep_label(v: String) -> String:
 	return v
 
 
+## Tasti come sul sito: tenere [1], mulligan [2] (il mulligan speciale non ha tasto).
 func buttons() -> Array:
 	var out: Array = []
 	if _special != "":
 		var s := _special
-		out.append({"label": s, "action": func() -> void: host.submit(self, GameActions.mulligan_special(s))})
-	out.append({"label": _mull, "action": func() -> void: host.submit(self, GameActions.mulligan())})
-	out.append({"label": keep_label(_keep), "primary": true,
+		out.append({"label": s,
+			"action": func() -> void: host.submit(self, GameActions.mulligan_special(s))})
+	out.append({"label": _mull, "key": "2", "action": func() -> void: host.submit(self, GameActions.mulligan())})
+	out.append({"label": keep_label(_keep), "primary": true, "key": "1",
 		"action": func() -> void: host.submit(self, GameActions.keep_hand())})
 	return out

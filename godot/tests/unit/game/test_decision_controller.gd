@@ -626,11 +626,16 @@ func test_rejection_clears_all_auto_modes() -> void:
 	assert_eq(ctl.auto_pass_until, "")
 
 
-func test_auto_keys_ignored_when_inactive() -> void:
-	assert_false(ctl.handle_key(_key(KEY_E)))
+## Senza richiesta i modi del riquadro Auto-pass (E, B, R…) si armano per le prossime priorità,
+## come i loro bottoni; le cessioni (F3, F4, F6) restano legate a una richiesta. Nessun invio.
+func test_auto_keys_without_prompt() -> void:
+	assert_true(ctl.handle_key(_key(KEY_E)))
+	assert_eq(ctl.auto_pass_until, "end_turn")
+	assert_eq(feed.sent, [])
 	assert_false(ctl.handle_key(_key(KEY_F3)))
-	assert_eq(ctl.auto_pass_until, "")
 	assert_false(ctl.yield_stack)
+	assert_true(ctl.handle_key(_key(KEY_E)))
+	assert_eq(ctl.auto_pass_until, "", "lo stesso tasto lo spegne")
 
 
 func test_space_without_attackers_is_no_attack() -> void:

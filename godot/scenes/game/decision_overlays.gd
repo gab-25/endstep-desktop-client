@@ -319,6 +319,21 @@ func press_primary() -> bool:
 	return true
 
 
+## Tasto numerico `n` (1…9): preme il bottone del piede con quel tasto (`key` nelle specifiche
+## dei contenuti, es. "Keep 7" [1] e "Mulligan" [2]). Non a finestra ridotta né dopo un invio.
+func press_key(n: int) -> bool:
+	if _body == null or _minimized or not _enabled or not is_visible_in_tree():
+		return false
+	for i in _specs.size():
+		if str(_specs[i].get("key", "")) == str(n) and i < _btns.size():
+			var b := _btns[i]
+			if b.disabled:
+				return false
+			b.pressed.emit()
+			return true
+	return false
+
+
 # --- per i contenuti ----------------------------------------------------------------------------
 
 ## Invio dal contenuto `from`: solo se è quello della richiesta corrente.
@@ -346,14 +361,18 @@ func refresh() -> void:
 	if same:
 		for i in specs.size():
 			if str(specs[i].get("label", "")) != str(_specs[i].get("label", "")) \
-					or specs[i].get("primary", false) != _specs[i].get("primary", false):
+					or specs[i].get("primary", false) != _specs[i].get("primary", false) \
+				or str(specs[i].get("key", "")) != str(_specs[i].get("key", "")):
 				same = false
 				break
 	_specs = specs
 	if not same:
 		_free_buttons()
 		for i in _specs.size():
-			var btn := DecisionBar._make_button(str(_specs[i].get("label", "")), _specs[i].get("primary", false))
+			var primary: bool = _specs[i].get("primary", false)
+			var btn := DecisionBar._make_button(str(_specs[i].get("label", "")), primary)
+			if str(_specs[i].get("key", "")) != "":
+				KeyBadge.attach(btn, str(_specs[i]["key"]), primary)
 			btn.pressed.connect(_on_pressed.bind(_gen, i))
 			_row.add_child(btn)
 			_btns.append(btn)

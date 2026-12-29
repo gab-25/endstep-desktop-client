@@ -2,12 +2,13 @@ class_name PhaseLadder
 extends Control
 ## Scala delle fasi condivisa (`mockup-partita-fasi-arena-h9.html`), come in MTG Arena: una sola
 ## per tutto il tavolo, in basso a destra sopra il bottone principale. Sopra la scala la riga del
-## turno ("YOUR TURN · 7"). Chiusa ha 9 icone con il combattimento sempre esploso (scelta
+## turno ("YOUR TURN · 7"). Chiusa ha 10 icone con il combattimento sempre esploso (scelta
 ## dell'utente dopo il mockup): inizio (◆, upkeep e draw) | principale 1, inizio combattimento,
-## attaccanti, bloccanti, danno, fine combattimento, principale 2 | fine (◆, end step e cleanup),
-## in tre blocchi separati. L'icona corrente brilla di bianco caldo e oro e ha sotto il nome del
-## passaggio in maiuscolo, sempre visibile. Con il mouse sopra, o con il tasto L (fissa), si apre
-## sui 12 passaggi per gli stop precisi su upkeep, draw, end step e cleanup.
+## attaccanti, bloccanti, danno da attacco improvviso (1st Strike, come il sito), danno, fine
+## combattimento, principale 2 | fine (◆, end step e cleanup), in tre blocchi separati. L'icona
+## corrente brilla di bianco caldo e oro e ha sotto il nome del passaggio in maiuscolo, sempre
+## visibile. Con il mouse sopra, o con il tasto L (fissa), si apre sui 13 passaggi per gli stop
+## precisi su upkeep, draw, end step e cleanup.
 ##
 ## Stop di fase: ogni passaggio ha due stop, phaseStopsMyTurn e phaseStopsOppTurn. Un puntino
 ## arancione è lo stop nel tuo turno, uno blu quello nel turno dell'avversario, entrambi i puntini
@@ -17,28 +18,32 @@ extends Control
 ## passaggi e il clic applica lo stato successivo a tutti i passaggi fermabili del gruppo; le
 ## icone del combattimento e delle fasi principali sono un passaggio solo. Untap non si ferma
 ## (modello del sito).
-## Le icone sono disegnate qui (vettoriali): i font inclusi non hanno quei simboli.
+## Le icone sono disegnate qui (vettoriali, con antialiasing: i poligoni pieni hanno un bordo
+## sfumato, l'alone è una texture radiale): i font inclusi non hanno quei simboli.
 
 ## `keys`: chiavi KEYS da impostare; `my_turn`/`opp_turn`: nuovo stato dello stop per ognuna.
 signal stops_set(keys: Array, my_turn: bool, opp_turn: bool)
 
 ## Nomi dei passaggi come sul sito (modello delle fasi del bundle di endstep.cc).
 const LABELS := ["Untap", "Upkeep", "Draw", "Main 1", "Begin Combat", "Attackers", "Blockers",
-		"Damage", "End Combat", "Main 2", "End Step", "Cleanup"]
-## Chiavi degli stop di SET_PHASE_STOPS, nello stesso ordine (UNTAP non si può fermare).
+		"1st Strike", "Damage", "End Combat", "Main 2", "End Step", "Cleanup"]
+## Chiavi degli stop di SET_PHASE_STOPS, nello stesso ordine (UNTAP non si può fermare). Come il
+## modello delle fasi del bundle del sito (`model-*.js`): FIRST_STRIKE_DAMAGE tra i bloccanti e il
+## danno.
 const KEYS := ["UNTAP", "UPKEEP", "DRAW", "MAIN1", "BEGIN_COMBAT", "DECLARE_ATTACKERS",
-		"DECLARE_BLOCKERS", "COMBAT_DAMAGE", "END_COMBAT", "MAIN2", "END_STEP", "CLEANUP"]
+		"DECLARE_BLOCKERS", "FIRST_STRIKE_DAMAGE", "COMBAT_DAMAGE", "END_COMBAT", "MAIN2", "END_STEP",
+		"CLEANUP"]
 ## Fasi del turno (indici in KEYS): inizio, principale 1, combattimento, principale 2, fine.
-const GROUPS := [[0, 1, 2], [3], [4, 5, 6, 7, 8], [9], [10, 11]]
+const GROUPS := [[0, 1, 2], [3], [4, 5, 6, 7, 8, 9], [10], [11, 12]]
 const GROUP_LABELS := ["Beginning", "Main 1", "Combat", "Main 2", "End"]
 ## Icone della scala chiusa (indici in KEYS): combattimento sempre esploso.
-const MINI := [[0, 1, 2], [3], [4], [5], [6], [7], [8], [9], [10, 11]]
-const MINI_LABELS := ["Beginning", "Main 1", "Begin Combat", "Attackers", "Blockers", "Damage",
-		"End Combat", "Main 2", "End"]
+const MINI := [[0, 1, 2], [3], [4], [5], [6], [7], [8], [9], [10], [11, 12]]
+const MINI_LABELS := ["Beginning", "Main 1", "Begin Combat", "Attackers", "Blockers", "1st Strike",
+		"Damage", "End Combat", "Main 2", "End"]
 ## Un separatore dopo queste icone della scala chiusa: inizio | principale e combattimento | fine.
-const MINI_ENDS := [0, 7]
+const MINI_ENDS := [0, 8]
 ## Un separatore dopo questi passaggi nella scala aperta (fine di ogni gruppo).
-const GROUP_ENDS := [2, 3, 8, 9]
+const GROUP_ENDS := [2, 3, 9, 10]
 ## Stati di uno stop: bit 1 = tuo turno, bit 2 = turno avversario.
 const NONE := 0
 const MINE := 1
@@ -58,7 +63,7 @@ const FONT := preload("res://assets/fonts/Inter.ttf")
 ## Icone più grandi del mockup (richiesta dell'utente): 29 px a 1600×900.
 const MINI_W := 29.0
 const MINI_H := 30.0
-const MINI_GAP := 6.0
+const MINI_GAP := 5.0
 const MINI_SEP := 13.0
 const STEP_W := 27.0
 const STEP_GAP := 4.0
@@ -137,21 +142,24 @@ static func _match(s: String) -> int:
 	if s.contains("MAIN1") or s.contains("PRECOMBAT"):
 		return 3
 	if s.contains("MAIN2") or s.contains("POSTCOMBAT"):
-		return 9
+		return 10
 	if s.contains("COMBAT_END") or s.contains("END_COMBAT"):
-		return 8
+		return 9
 	if s.contains("ATTACK"):
 		return 5
 	if s.contains("BLOCK"):
 		return 6
-	if s.contains("DAMAGE"):
+	# Il server manda COMBAT_FIRST_STRIKE_DAMAGE (replay), il sito FIRST_STRIKE_DAMAGE.
+	if s.contains("FIRST_STRIKE"):
 		return 7
+	if s.contains("DAMAGE"):
+		return 8
 	if s.contains("COMBAT"):
 		return 4
 	if s.contains("CLEANUP"):
-		return 11
+		return 12
 	if s.contains("END"):
-		return 10
+		return 11
 	return -1
 
 
@@ -214,7 +222,7 @@ func _changed() -> void:
 	queue_redraw()
 
 
-## Scala aperta sui 12 passaggi (mouse sopra o tasto L).
+## Scala aperta sui 13 passaggi (mouse sopra o tasto L).
 func expanded() -> bool:
 	return pinned or _inside
 
@@ -295,7 +303,7 @@ func collapsed_global_rect() -> Rect2:
 	return Rect2(r.end.x - c.x, r.position.y, c.x, c.y)
 
 
-## Rettangoli (locali) delle icone: 9 da chiusa, 12 passaggi da aperta.
+## Rettangoli (locali) delle icone: 10 da chiusa, 13 passaggi da aperta.
 func cell_rects() -> Array[Rect2]:
 	var s := unit_scale
 	var out: Array[Rect2] = []
@@ -432,6 +440,28 @@ func handle_key(ev: InputEvent) -> bool:
 
 
 # --- disegno ----------------------------------------------------------------------------------
+# Tutto con antialiasing: i poligoni pieni (draw_colored_polygon non ne ha) prendono un bordo AA
+# largo 1 px dello stesso colore, linee, archi e cerchi hanno `antialiased`, i centri delle icone
+# stanno su pixel interi e i separatori sono rettangoli da 1 px su x intera.
+
+## Alone dietro l'icona corrente: texture radiale morbida (al posto dei cerchi concentrici).
+static var _glow: GradientTexture2D = null
+
+
+static func _glow_texture() -> GradientTexture2D:
+	if _glow == null:
+		var g := Gradient.new()
+		g.offsets = PackedFloat32Array([0.0, 0.35, 0.7, 1.0])
+		g.colors = PackedColorArray([Color(GOLD, 0.42), Color(GOLD, 0.26), Color(GOLD, 0.08), Color(GOLD, 0.0)])
+		_glow = GradientTexture2D.new()
+		_glow.gradient = g
+		_glow.fill = GradientTexture2D.FILL_RADIAL
+		_glow.fill_from = Vector2(0.5, 0.5)
+		_glow.fill_to = Vector2(1.0, 0.5)
+		_glow.width = 128
+		_glow.height = 128
+	return _glow
+
 
 func _draw() -> void:
 	var s := unit_scale
@@ -440,8 +470,8 @@ func _draw() -> void:
 	var t := label_text()
 	if t != "":
 		var tw := FONT.get_string_size(t, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
-		var base := (LABEL_H * s + FONT.get_ascent(fs) - FONT.get_descent(fs)) / 2.0
-		draw_string(FONT, Vector2(size.x - tw, base), t, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, GOLD_LIGHT)
+		var base := roundf((LABEL_H * s + FONT.get_ascent(fs) - FONT.get_descent(fs)) / 2.0)
+		draw_string(FONT, Vector2(roundf(size.x - tw), base), t, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, GOLD_LIGHT)
 	var cells := cell_rects()
 	if cells.is_empty():
 		return
@@ -450,44 +480,49 @@ func _draw() -> void:
 		var top := cells[0].position.y - 3.0 * s
 		var r := Rect2(x0, top, size.x - x0, cells[0].size.y + 6.0 * s + DOT_SPACE * s * 0.6)
 		_bg.set_corner_radius_all(int(r.size.y / 2.0))
+		_bg.corner_detail = 16
+		_bg.anti_aliasing = true
 		_bg.shadow_size = int(round(10.0 * s))
 		_bg.shadow_offset = Vector2(0, 4.0 * s)
 		draw_style_box(_bg, r)
 		for i in GROUP_ENDS.size():
 			var after: Rect2 = cells[GROUP_ENDS[i]]
-			var sx := after.end.x + (STEP_GAP + SEP_W) * s / 2.0
-			draw_rect(Rect2(sx, after.get_center().y - 7.0 * s, 1.0, 14.0 * s), Color(GOLD, 0.22))
+			_separator(after.end.x + (STEP_GAP + SEP_W) * s / 2.0, after.get_center().y, 14.0 * s, Color(GOLD, 0.22))
 	else:
 		for m: int in MINI_ENDS:
 			var after: Rect2 = cells[m]
-			var sx := after.end.x + (MINI_GAP + MINI_SEP) * s / 2.0
-			draw_rect(Rect2(sx, after.get_center().y - 9.0 * s, 1.0, 18.0 * s), Color(GOLD, 0.3))
+			_separator(after.end.x + (MINI_GAP + MINI_SEP) * s / 2.0, after.get_center().y, 18.0 * s, Color(GOLD, 0.3))
 	var cur := current if open else mini_of(current)
 	for i in cells.size():
 		var c: Rect2 = cells[i]
-		var ctr := c.get_center()
+		var ctr := c.get_center().round()
 		var h := (9.5 if open else 11.0) * s
 		var col := ICON
 		if i == cur:
-			for k in 4:
-				draw_circle(ctr, h * (2.1 - k * 0.32), Color(GOLD, 0.07 + k * 0.05))
+			var gr := h * 2.2
+			draw_texture_rect(_glow_texture(), Rect2(ctr - Vector2(gr, gr), Vector2(gr, gr) * 2.0), false)
 			col = CURRENT
 		elif i == _hover:
-			draw_circle(ctr, c.size.x / 2.0 + 1.0 * s, HOVER)
+			draw_circle(ctr, c.size.x / 2.0 + 1.0 * s, HOVER, true, -1.0, true)
 			col = ICON_HOVER
 		if open:
 			_draw_step_icon(i, ctr, h * 0.9, col)
 		else:
 			_draw_group_icon(i, ctr, h, col)
 		if editable:
-			_draw_dots(step_state(i) if open else group_state(i), Vector2(ctr.x, c.end.y + 3.5 * s))
+			_draw_dots(step_state(i) if open else group_state(i), Vector2(ctr.x, roundf(c.end.y + 3.5 * s)))
 	# Nome del passaggio corrente sotto la sua icona, sempre visibile.
 	var nm := current_name()
 	if cur >= 0 and cur < cells.size() and nm != "":
 		var nw := FONT.get_string_size(nm, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
-		var nx := clampf(cells[cur].get_center().x - nw / 2.0, 0.0, size.x - nw)
-		var ny := cells[cur].end.y + DOT_SPACE * s + (NAME_H * s + FONT.get_ascent(fs) - FONT.get_descent(fs)) / 2.0
+		var nx := roundf(clampf(cells[cur].get_center().x - nw / 2.0, 0.0, size.x - nw))
+		var ny := roundf(cells[cur].end.y + DOT_SPACE * s + (NAME_H * s + FONT.get_ascent(fs) - FONT.get_descent(fs)) / 2.0)
 		draw_string(FONT, Vector2(nx, ny), nm, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, CURRENT)
+
+
+## Separatore verticale nitido: 1 px su una colonna di pixel intera.
+func _separator(x: float, cy: float, h: float, col: Color) -> void:
+	draw_rect(Rect2(floorf(x), roundf(cy - h / 2.0), 1.0, roundf(h)), col)
 
 
 func _draw_dots(st: int, at: Vector2) -> void:
@@ -499,15 +534,36 @@ func _draw_dots(st: int, at: Vector2) -> void:
 		cols.append(BLUE)
 	for k in cols.size():
 		var p := at + Vector2((k - (cols.size() - 1) / 2.0) * DOT_R * 3.3 * s, 0)
-		draw_circle(p, DOT_R * 1.9 * s, Color(cols[k], 0.25))
-		draw_circle(p, DOT_R * s, cols[k])
+		draw_circle(p, DOT_R * 1.9 * s, Color(cols[k], 0.25), true, -1.0, true)
+		draw_circle(p, DOT_R * s, cols[k], true, -1.0, true)
+
+
+## Poligono pieno con il bordo sfumato (draw_colored_polygon da solo non ha antialiasing).
+func _fill(pts: PackedVector2Array, col: Color) -> void:
+	draw_colored_polygon(pts, col)
+	var ring := pts.duplicate()
+	ring.append(pts[0])
+	draw_polyline(ring, col, 1.0, true)
+
+
+## Rettangolo pieno con antialiasing.
+func _fill_rect(r: Rect2, col: Color) -> void:
+	_fill(PackedVector2Array([r.position, Vector2(r.end.x, r.position.y), r.end,
+		Vector2(r.position.x, r.end.y)]), col)
+
+
+## Contorno chiuso con antialiasing.
+func _outline(pts: PackedVector2Array, col: Color, w: float) -> void:
+	var ring := pts.duplicate()
+	ring.append(pts[0])
+	draw_polyline(ring, col, w, true)
 
 
 ## Icona `m` della scala chiusa: rombo per inizio e fine, l'icona del passaggio per le altre.
 func _draw_group_icon(m: int, c: Vector2, h: float, col: Color) -> void:
 	var steps: Array = MINI[m]
 	if steps.size() > 1:
-		draw_colored_polygon(PackedVector2Array([c + Vector2(0, -h * 0.8), c + Vector2(h * 0.62, 0),
+		_fill(PackedVector2Array([c + Vector2(0, -h * 0.8), c + Vector2(h * 0.62, 0),
 			c + Vector2(0, h * 0.8), c + Vector2(-h * 0.62, 0)]), col)
 	else:
 		_draw_step_icon(steps[0], c, h * 0.9, col)
@@ -518,30 +574,31 @@ func _draw_step_icon(i: int, c: Vector2, h: float, col: Color) -> void:
 	var w := maxf(1.2, h * 0.22)
 	match i:
 		0: # stappa: freccia circolare
-			draw_arc(c, h * 0.8, deg_to_rad(-60), deg_to_rad(230), 20, col, w, true)
+			draw_arc(c, h * 0.8, deg_to_rad(-60), deg_to_rad(230), 24, col, w, true)
 			var p := c + Vector2.from_angle(deg_to_rad(-60)) * h * 0.8
-			draw_colored_polygon(PackedVector2Array([p + Vector2(-h * 0.45, -h * 0.05),
+			_fill(PackedVector2Array([p + Vector2(-h * 0.45, -h * 0.05),
 				p + Vector2(h * 0.35, -h * 0.25), p + Vector2(h * 0.05, h * 0.5)]), col)
 		1: # mantenimento: sole
-			draw_circle(c, h * 0.38, col)
+			draw_circle(c, h * 0.38, col, true, -1.0, true)
 			for k in 8:
 				var d := Vector2.from_angle(k * PI / 4.0)
 				draw_line(c + d * h * 0.62, c + d * h * 0.95, col, w, true)
 		2: # pescata: carta con righe
 			var r := Rect2(c - Vector2(h * 0.62, h * 0.85), Vector2(h * 1.24, h * 1.7))
-			draw_rect(r, col, false, w)
+			_outline(PackedVector2Array([r.position, Vector2(r.end.x, r.position.y), r.end,
+				Vector2(r.position.x, r.end.y)]), col, w)
 			for k in 3:
 				var y := r.position.y + h * (0.5 + 0.35 * k)
-				draw_line(Vector2(r.position.x + h * 0.3, y), Vector2(r.end.x - h * 0.3, y), col, w * 0.8)
-		3, 9: # fasi principali: carta piena, come nella scala chiusa
-			draw_rect(Rect2(c - Vector2(h * 0.5, h * 0.85), Vector2(h * 1.0, h * 1.7)), col)
-		4, 8: # inizio e fine del combattimento: bandiera piena / vuota
+				draw_line(Vector2(r.position.x + h * 0.3, y), Vector2(r.end.x - h * 0.3, y), col, w * 0.8, true)
+		3, 10: # fasi principali: carta piena, come nella scala chiusa
+			_fill_rect(Rect2(c - Vector2(h * 0.5, h * 0.85), Vector2(h * 1.0, h * 1.7)), col)
+		4, 9: # inizio e fine del combattimento: bandiera piena / vuota
 			var top := c + Vector2(-h * 0.55, -h * 0.85)
 			draw_line(top, c + Vector2(-h * 0.55, h * 0.9), col, w, true)
 			var flag := PackedVector2Array([top, c + Vector2(h * 0.75, -h * 0.5),
 				c + Vector2(-h * 0.55, -h * 0.1)])
 			if i == 4:
-				draw_colored_polygon(flag, col)
+				_fill(flag, col)
 			else:
 				flag.append(top)
 				draw_polyline(flag, col, w, true)
@@ -555,19 +612,22 @@ func _draw_step_icon(i: int, c: Vector2, h: float, col: Color) -> void:
 				draw_line(g, c + Vector2(sx * h * 0.9, h * 0.9), col, w * 1.8, true)
 		6: # bloccanti: scudo
 			var sh := PackedVector2Array([c + Vector2(-h * 0.75, -h * 0.8), c + Vector2(h * 0.75, -h * 0.8),
-				c + Vector2(h * 0.75, -h * 0.05), c + Vector2(0, h * 0.9), c + Vector2(-h * 0.75, -h * 0.05),
-				c + Vector2(-h * 0.75, -h * 0.8)])
-			draw_polyline(sh, col, w, true)
+				c + Vector2(h * 0.75, -h * 0.05), c + Vector2(0, h * 0.9), c + Vector2(-h * 0.75, -h * 0.05)])
+			_outline(sh, col, w)
 			draw_line(c + Vector2(0, -h * 0.8), c + Vector2(0, h * 0.85), col, w * 0.8, true)
-		7: # danno: stella a sei punte
+		7: # danno da attacco improvviso: fulmine (disegno nostro)
+			_fill(PackedVector2Array([c + Vector2(h * 0.2, -h * 1.0), c + Vector2(-h * 0.62, h * 0.12),
+				c + Vector2(-h * 0.05, h * 0.12), c + Vector2(-h * 0.25, h * 1.0), c + Vector2(h * 0.62, -h * 0.18),
+				c + Vector2(h * 0.05, -h * 0.18)]), col)
+		8: # danno: stella a sei punte
 			var pts := PackedVector2Array()
 			for k in 12:
 				var rad := h * (0.95 if k % 2 == 0 else 0.42)
 				pts.append(c + Vector2.from_angle(-PI / 2.0 + k * PI / 6.0) * rad)
-			draw_colored_polygon(pts, col)
-		10: # sottofase finale: rombo, come il gruppo della fine
-			draw_colored_polygon(PackedVector2Array([c + Vector2(0, -h * 0.85), c + Vector2(h * 0.66, 0),
+			_fill(pts, col)
+		11: # sottofase finale: rombo, come il gruppo della fine
+			_fill(PackedVector2Array([c + Vector2(0, -h * 0.85), c + Vector2(h * 0.66, 0),
 				c + Vector2(0, h * 0.85), c + Vector2(-h * 0.66, 0)]), col)
-		11: # pulizia: croce
+		12: # pulizia: croce
 			draw_line(c + Vector2(-h * 0.65, -h * 0.65), c + Vector2(h * 0.65, h * 0.65), col, w, true)
 			draw_line(c + Vector2(h * 0.65, -h * 0.65), c + Vector2(-h * 0.65, h * 0.65), col, w, true)

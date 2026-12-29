@@ -9,6 +9,8 @@ extends Control
 ## `mockup-partita-fasi-arena-h9.html`): il tavolo ne fissa la misura con set_ladder_size e ci
 ## mette sopra la scala. I bottoni hanno sotto una riga di altezza fissa con il sottotitolo del
 ## bottone principale ("To Combat"), così la scala non si sposta da una decisione all'altra.
+## Come il sito, le opzioni delle richieste della barra (sì/no, scelte, modi, abilità, mucchi)
+## hanno un tasto numerico ("1", "2"…) disegnato a destra; `press_key` le preme da tastiera.
 
 const CINZEL := preload("res://assets/fonts/Cinzel.ttf")
 const GOLD := Color("#e0a84a")
@@ -30,7 +32,8 @@ const ROW_HEIGHT := 42.0
 const HINT_HEIGHT := 16.0
 const FOOTER_GAP := 2.0
 const FOOTER_HEIGHT := ROW_HEIGHT + FOOTER_GAP + HINT_HEIGHT
-const PASS_TURN_BG := Color("#ff9a3c")
+## Tipi senza tasti numerici: i colori sul sito usano le lettere (W U B R G).
+const NO_DIGIT_TYPES := ["CHOOSE_COLOR"]
 
 ## Come si invia un'azione: `func(action: Dictionary) -> bool` (il DecisionController passa il suo
 ## `_send`, che applica la guardia di invio singolo).
@@ -72,6 +75,7 @@ var _scroll: ScrollContainer
 var _repeat := false
 var _multi_type := "CHOOSE_MODE"
 var _ac_gen := 0
+var _digits := 0 # tasti numerici già dati alle opzioni della richiesta corrente
 
 
 func _init() -> void:
@@ -165,6 +169,13 @@ func ladder_slot_rect() -> Rect2:
 	return _slot.get_global_rect() if is_visible_in_tree() else Rect2()
 
 
+## Rettangolo globale dei bottoni e del sottotitolo (vuoto se non ci sono bottoni).
+func footer_rect() -> Rect2:
+	if not is_visible_in_tree() or not _footer.visible:
+		return Rect2()
+	return _footer.get_global_rect()
+
+
 ## Rettangoli (globali) delle parti visibili della barra: il riquadro del messaggio e i
 ## pulsanti. La barra occupa tutto l'ancoraggio, ma si vede solo a destra.
 func content_rects() -> Array[Rect2]:
@@ -204,9 +215,9 @@ func show_note(text: String) -> void:
 
 
 ## `buttons`: [{label, primary: bool, action: Callable, disabled?: bool, hint?: String,
-## tooltip?: String, icon?: "pass_turn"}]. I principali vanno in fondo. `hint` è il sottotitolo
-## sotto il principale; `icon` "pass_turn" disegna ▶▶ su fondo arancione (passa il turno). Se
-## etichette e tipi non cambiano, i bottoni esistenti si aggiornano senza ricrearli.
+## tooltip?: String, key?: String}]. I principali vanno in fondo. `hint` è il sottotitolo sotto il
+## principale; `key` è il tasto numerico mostrato nel bottone (vedi press_key). Se etichette, tipi
+## e tasti non cambiano, i bottoni esistenti si aggiornano senza ricrearli.
 func set_buttons(buttons: Array) -> void:
 	if not _building:
 		_reset_content() # fuori da show_prompt i widget di una richiesta della barra non restano
@@ -226,7 +237,7 @@ func _apply_buttons(buttons: Array) -> void:
 		for i in specs.size():
 			if str(specs[i].get("label", "")) != str(_specs[i].get("label", "")) \
 					or specs[i].get("primary", false) != _specs[i].get("primary", false) \
-					or str(specs[i].get("icon", "")) != str(_specs[i].get("icon", "")):
+					or str(specs[i].get("key", "")) != str(_specs[i].get("key", "")):
 				same = false
 				break
 	_specs = specs
@@ -237,11 +248,11 @@ func _apply_buttons(buttons: Array) -> void:
 			b.queue_free()
 		_btns.clear()
 		for i in _specs.size():
-			var btn: Button
-			if str(_specs[i].get("icon", "")) == "pass_turn":
-				btn = _pass_turn_button()
-			else:
-				btn = _make_button(str(_specs[i].get("label", "")), _specs[i].get("primary", false))
+			var primary: bool = _specs[i].get("primary", false)
+			var btn := _make_button(str(_specs[i].get("label", "")), primary)
+			var key := str(_specs[i].get("key", ""))
+			if key != "":
+				KeyBadge.attach(btn, key, primary)
 			btn.pressed.connect(_on_pressed.bind(i))
 			_row.add_child(btn)
 			_btns.append(btn)
@@ -330,18 +341,19 @@ static func label_for(value: String) -> String:
 	return value
 
 
+## Come il sito: la prima risposta (Yes, o la prima opzione) ha il tasto 1, la seconda il 2.
 func _build_yes_no(p: PendingAction) -> void:
 	var g := _gen
 	var specs: Array = []
 	if p.string_options.is_empty():
 		specs = [
-			{"label": tr("No"), "primary": false, "action": func() -> void: _do(g, GameActions.no())},
-			{"label": tr("Yes"), "primary": true, "action": func() -> void: _do(g, GameActions.yes())},
+			{"label": tr("No"), "primary": false, "key": "2", "action": func() -> void: _do(g, GameActions.no())},
+			{"label": tr("Yes"), "primary": true, "key": "1", "action": func() -> void: _do(g, GameActions.yes())},
 		]
 	else:
 		for i in p.string_options.size():
 			var v := str(p.string_options[i])
-			specs.append({"label": label_for(v), "primary": i == 0,
+			specs.append({"label": label_for(v), "primary": i == 0, "key": str(i + 1) if i < 9 else "",
 				"action": func() -> void: _do(g, GameActions.yes(v))})
 	_apply_buttons(specs)
 
@@ -360,6 +372,8 @@ func _build_choices(type: String, options: Array) -> void:
 		b.pressed.connect(func() -> void: _do(g, GameActions.string_choice(type, v)))
 		flow.add_child(b)
 		_opt_btns.append(b)
+		if not NO_DIGIT_TYPES.has(type):
+			_add_digit(b)
 	_apply_buttons([])
 
 
@@ -385,6 +399,7 @@ func _build_pile(p: PendingAction) -> void:
 		b.pressed.connect(func() -> void: _do(g, GameActions.string_choice("CHOOSE_PILE", id)))
 		flow.add_child(b)
 		_opt_btns.append(b)
+		_add_digit(b)
 	_apply_buttons([])
 
 
@@ -399,6 +414,7 @@ func _build_ability(p: PendingAction) -> void:
 		b.pressed.connect(func() -> void: _do(g, GameActions.number("CHOOSE_ABILITY", idx)))
 		_content.add_child(b)
 		_opt_btns.append(b)
+		_add_digit(b)
 	_apply_buttons([])
 
 
@@ -465,6 +481,7 @@ func _build_mode(p: PendingAction, type: String = "CHOOSE_MODE") -> void:
 			b.toggled.connect(_on_mode_toggled.bind(idx, b))
 		_content.add_child(b)
 		_opt_btns.append(b)
+		_add_digit(b)
 	_refresh_mode_buttons()
 
 
@@ -688,6 +705,7 @@ func _reset_content() -> void:
 		_timer.queue_free()
 		_timer = null
 	_opt_btns.clear()
+	_digits = 0
 	_name_edit = null
 	_sugg_box = null
 	_sugg = []
@@ -704,6 +722,38 @@ func accepts(prompt: PendingAction) -> bool:
 	if prompt == null or not BAR_TYPES.has(prompt.type):
 		return false
 	return not (prompt.type == "CHOOSE_NUMBER" and prompt.raw.get("max") == null)
+
+
+## Tasto numerico al prossimo bottone di opzione (1…9, nell'ordine in cui compaiono).
+func _add_digit(b: Button) -> void:
+	_digits += 1
+	if _digits <= 9:
+		KeyBadge.attach(b, str(_digits))
+
+
+## Tasto numerico `n` (1…9): preme l'opzione o il bottone con quel tasto, se è attivo e visibile.
+## Dopo un invio i bottoni sono disattivati, quindi un secondo tasto non invia di nuovo.
+func press_key(n: int) -> bool:
+	if not is_visible_in_tree() or not _enabled or n < 1 or n > 9:
+		return false
+	var key := str(n)
+	for i in _specs.size():
+		if str(_specs[i].get("key", "")) == key and i < _btns.size():
+			return _click(_btns[i])
+	for b in _opt_btns:
+		if is_instance_valid(b) and KeyBadge.key_of(b) == key:
+			return _click(b)
+	return false
+
+
+static func _click(b: Button) -> bool:
+	if b.disabled or not b.is_visible_in_tree():
+		return false
+	if b.toggle_mode:
+		b.button_pressed = not b.button_pressed
+	else:
+		b.pressed.emit()
+	return true
 
 
 func clear() -> void:
@@ -857,34 +907,6 @@ static func _option_button(text: String, toggle: bool, chip: bool) -> Button:
 			sb.draw_center = false
 			sb.set_border_width_all(0)
 		b.add_theme_stylebox_override(st, sb)
-	return b
-
-
-## ▶▶ (passa il turno): due triangoli scuri disegnati su fondo arancione (mockup `.ff`).
-static func _pass_turn_button() -> Button:
-	var b := Button.new()
-	b.name = "PassTurn"
-	b.set_meta("pass_turn", true) # il nome può cambiare se il bottone vecchio è ancora nell'albero
-	b.focus_mode = Control.FOCUS_NONE
-	b.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
-	b.custom_minimum_size = Vector2(46, 30)
-	b.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	for st in ["normal", "hover", "pressed", "disabled", "focus"]:
-		var sb := StyleBoxFlat.new()
-		sb.bg_color = PASS_TURN_BG.lightened(0.15) if st == "hover" else PASS_TURN_BG
-		if st == "disabled":
-			sb.bg_color = Color(PASS_TURN_BG, 0.35)
-		sb.set_corner_radius_all(15)
-		if st == "focus":
-			sb.draw_center = false
-		b.add_theme_stylebox_override(st, sb)
-	b.draw.connect(func() -> void:
-		var c := b.size / 2.0
-		var col := Color("#1b140c", 0.5 if b.disabled else 1.0)
-		for dx: float in [-5.5, 4.5]:
-			var o := c + Vector2(dx, 0)
-			b.draw_colored_polygon(PackedVector2Array([o + Vector2(-4.5, -6), o + Vector2(5.5, 0),
-				o + Vector2(-4.5, 6)]), col))
 	return b
 
 

@@ -241,8 +241,7 @@ func _click_target(id: int) -> void:
 		table.card_clicked.emit(id, MOUSE_BUTTON_LEFT)
 
 
-## Bottoni attivi e visibili della barra e delle finestre (non "Hide", la pillola né ▶▶, che
-## accende una cessione per il resto del turno).
+## Bottoni attivi e visibili della barra e delle finestre (non "Hide" né la pillola).
 func _buttons() -> Array:
 	var out: Array = []
 	_find_buttons(ctl.decision_bar(), out)
@@ -256,6 +255,6 @@ func _find_buttons(n: Node, out: Array) -> void:
 		return
 	for c in n.get_children():
 		if c is Button and c.is_visible_in_tree() and not c.disabled and not c.is_queued_for_deletion() \
-				and c.name != "Reduce" and c.name != "Pill" and not c.has_meta("pass_turn"):
+				and c.name != "Reduce" and c.name != "Pill":
 			out.append(c)
 		_find_buttons(c, out)
