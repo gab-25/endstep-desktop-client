@@ -1,7 +1,8 @@
 class_name ShellToast
 extends PanelContainer
 ## Avviso breve in basso al centro: testo, un'azione facoltativa (per esempio "Undo") e scadenza.
-## L'azione esegue il Callable e chiude il toast; alla scadenza il toast si chiude da solo.
+## L'azione esegue il Callable e chiude il toast; alla scadenza il toast si chiude da solo. Con
+## `secs <= 0` non scade: resta con "Close" finché l'utente non lo apre o lo chiude.
 
 signal dismissed()
 
@@ -11,6 +12,7 @@ const INK := Color("#f3e9d6")
 
 var _label: Label
 var _action: Button = null
+var _close: Button = null
 var _timer: Timer
 var _done := false
 
@@ -24,7 +26,7 @@ func _init(text: String = "", action_label: String = "", action: Callable = Call
 	sb.shadow_color = Color(0, 0, 0, 0.6)
 	sb.shadow_size = 12
 	sb.content_margin_left = 18
-	sb.content_margin_right = 12 if action_label != "" else 18
+	sb.content_margin_right = 12 if action_label != "" or secs <= 0.0 else 18
 	sb.content_margin_top = 10
 	sb.content_margin_bottom = 10
 	add_theme_stylebox_override("panel", sb)
@@ -48,10 +50,16 @@ func _init(text: String = "", action_label: String = "", action: Callable = Call
 				action.call()
 			dismiss())
 		row.add_child(_action)
+	if secs <= 0.0:
+		_close = Button.new()
+		_close.text = tr("Close")
+		_close.focus_mode = Control.FOCUS_NONE
+		_close.pressed.connect(dismiss)
+		row.add_child(_close)
 	_timer = Timer.new()
 	_timer.one_shot = true
 	_timer.wait_time = maxf(0.05, secs)
-	_timer.autostart = true
+	_timer.autostart = secs > 0.0
 	_timer.timeout.connect(dismiss)
 	add_child(_timer)
 
@@ -63,6 +71,16 @@ func text() -> String:
 ## Il bottone dell'azione, o null.
 func action_button() -> Button:
 	return _action
+
+
+## Il bottone "Close" dei toast senza scadenza, o null.
+func close_button() -> Button:
+	return _close
+
+
+## true se non scade da solo.
+func is_persistent() -> bool:
+	return _close != null
 
 
 func is_dismissed() -> bool:

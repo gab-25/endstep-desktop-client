@@ -57,9 +57,10 @@ class FakeScreen extends Control:
 	var leaves := 0
 	var lists: Array = []
 	var log: Array = [] # condiviso col test: sopravvive alla liberazione della schermata
+	var watch: Window = null # popup di cui registrare lo stato al momento di before_leave
 	func before_leave() -> void:
 		leaves += 1
-		log.append("before_leave")
+		log.append("before_leave" + (":popup_open" if watch != null and watch.visible else ""))
 	func interest_lists() -> Array:
 		return lists
 
@@ -86,11 +87,13 @@ var mm: FakeMatchmaking
 var settings: FakeSettings
 var games: Array = []
 var urls: Array = []
+var minimized := false
 
 
 func before_each() -> void:
 	games = []
 	urls = []
+	minimized = false
 	sock = FakeSocket.new()
 	add_child_autofree(sock)
 	session = FakeSession.new()
@@ -112,6 +115,7 @@ func _make() -> Shell:
 	s.matchmaking = mm
 	s.settings = settings
 	s.native_dialogs = false
+	s.window_hidden = func() -> bool: return minimized
 	s.open_url = func(u: String) -> void: urls.append(u)
 	s.make_game = func() -> Control:
 		var g := FakeGame.new()
@@ -167,6 +171,14 @@ func test_nav_more_menu_when_narrow() -> void:
 	assert_eq(bar.more_button().text, "More")
 	shell.show_screen("leaderboard")
 	assert_true(bar.is_active(bar.more_button()), "la voce attiva in More illumina More")
+	host.size = Vector2(1360, 765)
+	await wait_process_frames(2)
+	assert_true(bar.more_button().visible, "a 1360 px compresi, come il sito")
+	host.size = Vector2(1361, 765)
+	await wait_process_frames(2)
+	assert_false(bar.more_button().visible)
+	host.size = Vector2(1280, 720)
+	await wait_process_frames(2)
 	assert_lte(bar.get_combined_minimum_size().x, 1280.0, "la barra sta in 1280 px")
 	host.size = Vector2(1600, 900)
 	await wait_process_frames(2)
@@ -316,6 +328,7 @@ func test_match_found_opens_table_from_any_screen() -> void:
 	popup.add_child(Label.new())
 	fake.add_child(popup)
 	popup.popup(Rect2i(100, 100, 200, 100))
+	fake.watch = popup
 	shell.top_bar().account_button().pressed.emit()
 	assert_true(popup.visible)
 	assert_true(shell.account_menu().visible)
@@ -326,7 +339,8 @@ func test_match_found_opens_table_from_any_screen() -> void:
 	assert_lt(Time.get_ticks_msec() - t0, 1000, "entro 1 s")
 	assert_eq(shell.current_id, "table")
 	assert_eq(shell.current_table_id, LOBBY_ID)
-	assert_eq(log, ["before_leave"], "before_leave prima di lasciare l'editor")
+	assert_eq(log, ["before_leave:popup_open"],
+		"before_leave prima di lasciare l'editor, e prima di chiudere i popup")
 	assert_false(is_instance_valid(popup) and popup.visible, "nessun popup sopra il tavolo")
 	assert_false(shell.account_menu().visible)
 	assert_eq(shell.top_bar().active_id(), "play", "il tavolo sta sotto Gioca")
@@ -345,6 +359,11 @@ func test_match_found_over_game() -> void:
 	assert_true(shell.game_open(), "la partita vera resta")
 	var toast: ShellToast = shell.toasts().back()
 	assert_eq(toast.text(), "Opponent found")
+	assert_true(toast.is_persistent(), "non scade: il tavolo non si annuncia di nuovo")
+	assert_not_null(toast.close_button())
+	for i in 6:
+		shell.show_toast("Other %d" % i, "", Callable(), 5.0)
+	assert_true(toast in shell.toasts(), "altri toast non lo tolgono")
 	toast.action_button().pressed.emit()
 	assert_false(shell.game_open())
 	assert_eq(shell.current_table_id, "t2")
@@ -394,16 +413,91 @@ func test_game_closed_returns_to_previous_screen() -> void:
 
 
 ## `MATCH_STATUS active` sul socket principale apre la partita da qualunque schermata, una volta.
-func test_match_status_opens_game() -> void:
+## `MATCH_STATUS` non apre la partita da solo: avviso "Your game is starting" come il sito (`lk`),
+## con "Open" solo per freeplay, constructed, commander o formato assente.
+func test_match_status_shows_game_starting_toast() -> void:
 	shell.show_screen("history")
 	sock.message.emit("MATCH_STATUS", {"format": "constructed", "matchId": "m7", "status": "active"})
+	assert_false(shell.game_open(), "nessuna apertura automatica")
+	var t: ShellToast = shell.toasts().back()
+	assert_eq(t.text(), "Your game is starting")
+	assert_eq(t.action_button().text, "Open")
+	sock.message.emit("MATCH_STATUS", {"format": "constructed", "matchId": "m7", "status": "active"})
+	assert_eq(shell.toasts().size(), 1, "una volta per partita")
+	t.action_button().pressed.emit()
 	assert_true(shell.game_open())
 	assert_eq(games[0].opened, [["match", "m7"]])
 	games[0].closed.emit()
-	sock.message.emit("MATCH_STATUS", {"matchId": "m7", "status": "active"})
-	assert_false(shell.game_open(), "una partita chiusa dall'utente non si riapre da sola")
-	sock.message.emit("MATCH_STATUS", {"matchId": "m8", "status": "finished"})
-	assert_false(shell.game_open())
+	sock.message.emit("MATCH_STATUS", {"matchId": "m8", "status": "active"})
+	assert_not_null(shell.toasts().back().action_button(), "formato assente: con Open")
+	sock.message.emit("MATCH_STATUS", {"format": "draft", "matchId": "m9", "status": "active"})
+	assert_eq(shell.toasts().back().text(), "Your game is starting")
+	assert_null(shell.toasts().back().action_button(), "draft: senza link, come il sito")
+	var n := shell.toasts().size()
+	sock.message.emit("MATCH_STATUS", {"format": "constructed", "matchId": "m10", "status": "deck_submit"})
+	assert_eq(shell.toasts().size(), n, "deck_submit non avvisa")
+	shell.open_game("m11")
+	sock.message.emit("MATCH_STATUS", {"format": "constructed", "matchId": "m11", "status": "active"})
+	assert_eq(shell.toasts().size(), n, "non per la partita già aperta")
+
+
+## Il dialogo nativo può restare aperto dopo `hide()`: un file scelto dopo una partita trovata non
+## copre il tavolo. Un replay aperto dal tavolo, chiuso, riporta al tavolo.
+func test_replay_picked_after_match_found_is_ignored() -> void:
+	shell.show_screen("history")
+	(shell.current_screen() as PlaceholderScreen).action_button().pressed.emit()
+	var dlg := shell.replay_picker()
+	assert_true(dlg.visible)
+	mm.match_found.emit({"lobby_id": "t1", "source": "notification"})
+	assert_eq(shell.current_table_id, "t1")
+	dlg.file_selected.emit(REPLAY)
+	assert_false(shell.game_open(), "il replay non copre il tavolo")
+	assert_eq(shell.current_id, "table")
+	# Dal tavolo l'utente apre un replay di proposito: alla chiusura si torna al tavolo.
+	shell.account_menu().chosen.emit("replay")
+	shell.replay_picker().file_selected.emit(REPLAY)
+	assert_true(shell.game_open())
+	games[0].closed.emit()
+	assert_eq(shell.current_id, "table", "dopo un replay il tavolo resta")
+	assert_eq(shell.current_table_id, "t1")
+	shell.open_spectate("m4")
+	games[1].closed.emit()
+	assert_eq(shell.current_id, "table", "anche dopo uno spettatore")
+
+
+## U19: niente polling delle segnalazioni a finestra minimizzata; si rilegge al ritorno.
+func test_reports_polling_paused_when_hidden() -> void:
+	var http := FakeHttpServer.new()
+	add_child_autofree(http)
+	http.start()
+	http.set_route("/api/me/reports", 200, JSON.stringify({"reports": [{"id": "r1", "unreadCount": 1}],
+		"unreadTotal": 1}), JSON_H)
+	session.api = ApiClient.new()
+	session.api.base_url = http.url()
+	session.add_child(session.api)
+	var s: Shell = load("res://scenes/shell/shell.tscn").instantiate()
+	s.session = session
+	s.lobby = lobby
+	s.matchmaking = mm
+	s.settings = settings
+	s.window_hidden = func() -> bool: return minimized
+	s.reports_poll_secs = 0.2
+	add_child_autofree(s)
+	await wait_until(func() -> bool: return _count(http, "/api/me/reports") == 1, 3.0)
+	minimized = true
+	await wait_seconds(0.7)
+	assert_eq(_count(http, "/api/me/reports"), 1, "minimizzata: nessuna rilettura")
+	minimized = false
+	await wait_until(func() -> bool: return _count(http, "/api/me/reports") >= 2, 3.0)
+	assert_eq(_count(http, "/api/me/reports"), 2, "una rilettura al ritorno")
+
+
+func _count(http: FakeHttpServer, path: String) -> int:
+	var n := 0
+	for r in http.requests:
+		if str(r.get("path", "")).begins_with(path):
+			n += 1
+	return n
 
 
 func test_toast_action_and_expiry() -> void:

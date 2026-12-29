@@ -15,14 +15,20 @@ extends Control
 ## (`open_table(found.lobby_id)`, dove si preme "Begin" prima di `readyDeadlineAt`) da qualunque
 ## schermata, chiudendo i popup e chiamando `before_leave`. Formato, ranked e scadenza li legge il
 ## tavolo (`GET /lobbies/{id}`), non il payload. Con un replay aperto il replay si chiude; con una
-## partita vera aperta si avvisa con un toast "Opponent found" (il sito non lascia /game/).
-## `MATCH_STATUS {status:"active", matchId}` sul socket principale apre la partita, come il sito,
-## se non c'è già una partita aperta e se l'utente non l'ha chiusa prima.
+## partita vera aperta si avvisa con un toast "Opponent found" che resta finché l'utente non lo
+## apre o lo chiude (il sito non lascia /game/; Matchmaking annuncia ogni tavolo una volta sola).
+## Un file scelto in "Open a replay…" dopo una partita trovata si ignora: il replay coprirebbe il
+## tavolo durante il ready check.
+## `MATCH_STATUS` sul socket principale non apre la partita da solo: come il sito (`lk` di main)
+## diventa l'avviso "Your game is starting", con "Open" solo per freeplay, constructed, commander o
+## formato assente. L'apertura automatica la fa la vista del tavolo (Task 15).
 
 const GAME_SCREEN := preload("res://scenes/game/game_screen.tscn")
 const REPORTS_PATH := "/api/me/reports"
 ## U19: il sito rilegge le segnalazioni ogni 5 min, solo se ce ne sono.
 const REPORTS_POLL_SECS := 300.0
+## Formati per cui "Your game is starting" porta alla partita (`lk` del sito; null compreso).
+const GAME_LINK_FORMATS := ["freeplay", "constructed", "commander"]
 const BG_CENTER := Color("#2e2217")
 const BG_MID := Color("#17110c")
 const BG := Color("#0a0806")
@@ -50,6 +56,11 @@ var make_game: Callable = func() -> Control: return GAME_SCREEN.instantiate()
 ## id -> Callable che crea la schermata: senza argomenti per le voci della barra, con l'id per
 ## "table" (tavolo) e "deck" (editor). Senza voce: segnaposto.
 var screen_factories: Dictionary = {}
+## Intervallo del polling delle segnalazioni (test).
+var reports_poll_secs := REPORTS_POLL_SECS
+## true se la finestra non si vede (stesso criterio di `Lobby`): niente polling delle segnalazioni.
+var window_hidden: Callable = func() -> bool:
+	return DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_MINIMIZED
 
 var current_id := ""
 var current_table_id := ""
@@ -62,7 +73,6 @@ var _screen: Control = null
 var _game: Control = null
 var _game_kind := ""
 var _game_arg := ""
-var _closed_matches: Dictionary = {}
 var _menu: AccountMenu
 var _about: AccountMenu.AboutDialog = null
 var _picker: FileDialog = null
@@ -71,9 +81,13 @@ var _reports: Dictionary = {} # id -> unreadCount
 var _reports_total := 0
 var _reports_timer: Timer
 var _socket: Node = null
+var _reports_pending := false # un polling saltato a finestra nascosta, da fare al ritorno
+var _picker_stale := false # una partita trovata è arrivata con la scelta del file aperta
+var _game_notices: Dictionary = {} # matchId -> true, "Your game is starting" già mostrato
 
 
 func _ready() -> void:
+	set_process(false)
 	session = _autoload(session, "Session")
 	lobby = _autoload(lobby, "Lobby")
 	matchmaking = _autoload(matchmaking, "Matchmaking")
@@ -163,8 +177,8 @@ func _build() -> void:
 	add_child(_menu)
 
 	_reports_timer = Timer.new()
-	_reports_timer.wait_time = REPORTS_POLL_SECS
-	_reports_timer.timeout.connect(_load_reports)
+	_reports_timer.wait_time = reports_poll_secs
+	_reports_timer.timeout.connect(_on_reports_timer)
 	add_child(_reports_timer)
 
 
@@ -234,6 +248,8 @@ func _placeholder(id: String) -> PlaceholderScreen:
 
 
 func _set_screen(id: String, node: Control) -> void:
+	# Prima il salvataggio (l'editor può leggere lo stato dei suoi popup), poi i popup.
+	_call_before_leave()
 	_close_popups()
 	if _game != null:
 		_close_game(false)
@@ -254,8 +270,6 @@ func _leave_screen() -> void:
 	var old := _screen
 	_screen = null
 	if is_instance_valid(old):
-		if old.has_method("before_leave"):
-			old.before_leave()
 		if old.get_parent() == _content:
 			_content.remove_child(old)
 		old.queue_free()
@@ -341,14 +355,14 @@ func _on_game_closed(g: Control) -> void:
 		_close_game(true)
 
 
-## Toglie la GameScreen. Con `restore` si torna alla schermata di prima (Gioca se era il tavolo:
-## a partita finita il tavolo non esiste più).
+## Toglie la GameScreen. Con `restore` si torna alla schermata di prima; solo dopo la partita del
+## tavolo (`match` sopra "table") si va a Gioca, perché a partita finita il tavolo non esiste più.
+## Dopo un replay o uno spettatore il tavolo resta.
 func _close_game(restore: bool) -> void:
 	var g := _game
 	if g == null:
 		return
-	if _game_kind == "match":
-		_closed_matches[_game_arg] = true
+	var kind := _game_kind
 	_game = null
 	_game_kind = ""
 	_game_arg = ""
@@ -358,7 +372,7 @@ func _close_game(restore: bool) -> void:
 	_main.visible = true
 	if not restore:
 		return
-	if current_id == "table":
+	if current_id == "table" and kind == "match":
 		show_screen("play")
 	else:
 		_declare_interest()
@@ -368,8 +382,10 @@ func _on_match_found(found: Dictionary) -> void:
 	var id := str(found.get("lobby_id", ""))
 	if id == "":
 		return
+	_picker_stale = true
 	if _game != null and _game_kind != "replay":
-		show_toast(tr("Opponent found"), tr("Open"), open_table.bind(id), 30.0)
+		# Senza scadenza: Matchmaking non lo annuncia di nuovo.
+		show_toast(tr("Opponent found"), tr("Open"), open_table.bind(id), 0.0)
 		return
 	open_table(id)
 
@@ -377,12 +393,25 @@ func _on_match_found(found: Dictionary) -> void:
 func _on_socket_message(type: String, payload: Dictionary) -> void:
 	match type:
 		"MATCH_STATUS":
-			var id := str(payload.get("matchId", ""))
-			if str(payload.get("status", "")) == "active" and id != "" and _game == null \
-					and not _closed_matches.has(id):
-				open_game(id)
+			_on_match_status(payload)
 		"CASE_THREAD_MESSAGE":
 			_apply_case(payload.get("case"))
+
+
+## "Your game is starting" (`lk` del sito): ogni `matchId` una volta, mai con `deck_submit`, non
+## per la partita già aperta. "Open" solo per i formati con il link del sito.
+func _on_match_status(p: Dictionary) -> void:
+	var id := str(p.get("matchId", ""))
+	if id == "" or str(p.get("status", "")) == "deck_submit" or _game_notices.has(id):
+		return
+	if _game != null and _game_kind == "match" and _game_arg == id:
+		return
+	_game_notices[id] = true
+	var fmt: Variant = p.get("format")
+	if fmt == null or str(fmt) in GAME_LINK_FORMATS:
+		show_toast(tr("Your game is starting"), tr("Open"), open_game.bind(id), 15.0)
+	else:
+		show_toast(tr("Your game is starting"), "", Callable(), 15.0)
 
 
 # --- replay, menu dell'account, About ------------------------------------------------------------
@@ -396,10 +425,20 @@ func _pick_replay() -> void:
 		_picker.title = tr("Open a replay")
 		_picker.ok_button_text = tr("Open")
 		_picker.cancel_button_text = tr("Cancel")
-		_picker.file_selected.connect(open_replay_file)
+		_picker.file_selected.connect(_on_replay_picked)
 		add_child(_picker)
+	_picker_stale = false
 	_picker.use_native_dialog = native_dialogs
 	_picker.popup_centered_ratio(0.6)
+
+
+## Il dialogo nativo può restare aperto dopo `hide()`: un file scelto dopo una partita trovata
+## non apre il replay sopra il tavolo.
+func _on_replay_picked(path: String) -> void:
+	if _picker_stale:
+		Log.info("shell: replay scelto dopo una partita trovata, ignorato")
+		return
+	open_replay_file(path)
 
 
 func replay_picker() -> FileDialog:
@@ -458,9 +497,12 @@ func _set_sound(on: bool) -> void:
 func show_toast(text: String, action_label: String = "", action: Callable = Callable(), secs: float = 5.0) -> void:
 	var t := ShellToast.new(text, action_label, action, secs)
 	_toasts.add_child(t)
-	var live := toasts()
-	while live.size() > 4:
+	# Oltre 4 si toglie il più vecchio che scade da solo; quelli senza scadenza restano.
+	var live := toasts().filter(func(x: ShellToast) -> bool: return not x.is_persistent())
+	var extra := toasts().size() - 4
+	while extra > 0 and not live.is_empty():
 		live.pop_front().dismiss()
+		extra -= 1
 
 
 ## Toast visibili, dal più vecchio.
@@ -478,7 +520,26 @@ func _on_figures() -> void:
 	_bar.set_figures(int(lobby.get("online")), int(lobby.get("matches_in_progress")))
 
 
-## U19: `GET /api/me/reports` all'apertura; poi ogni 5 min solo se ci sono segnalazioni.
+func _on_reports_timer() -> void:
+	if window_hidden.call():
+		_reports_pending = true # il sito non rilegge in background: si rilegge al ritorno
+		set_process(true)
+		return
+	_load_reports()
+
+
+func _process(_dt: float) -> void:
+	if not _reports_pending:
+		set_process(false)
+		return
+	if not window_hidden.call():
+		_reports_pending = false
+		set_process(false)
+		_load_reports()
+
+
+## U19: `GET /api/me/reports` all'apertura; poi ogni 5 min solo se ci sono segnalazioni, mai a
+## finestra nascosta (il polling saltato si fa al ritorno).
 func _load_reports() -> void:
 	var a: ApiClient = session.get("api") if session != null else null
 	if a == null:

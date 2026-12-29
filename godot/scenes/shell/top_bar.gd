@@ -3,7 +3,7 @@ extends PanelContainer
 ## Barra superiore della Shell (mockup lobby-deck-b7c2 e menu-account-m4): logo, voci di
 ## navigazione a pillola (la attiva in oro), contatore "N online · M games" (U11), icona delle
 ## segnalazioni con i non letti (U19), Social e bottone dell'account. Solo vista: emette segnali,
-## la Shell decide. Sotto `COMPACT_WIDTH` px Metagame e Leaderboard passano nel menu "More", come
+## la Shell decide. Fino a `COMPACT_WIDTH` px compresi Metagame e Leaderboard passano nel menu "More", come
 ## il sito (U17).
 
 signal navigate(id: String)
@@ -16,7 +16,7 @@ const NAV_LABELS := {
 	"play": "Play", "limited": "Limited", "decks": "Decks", "tournaments": "Tournaments",
 	"history": "History", "metagame": "Metagame", "leaderboard": "Leaderboard",
 }
-## Voci che il sito sposta in "More" sotto 1360 px.
+## Voci che il sito sposta in "More" fino a 1360 px compresi.
 const MORE_IDS := ["metagame", "leaderboard"]
 const COMPACT_WIDTH := 1360.0
 
@@ -282,7 +282,7 @@ func _set_account_style(open: bool) -> void:
 
 
 func _update_compact() -> void:
-	var c := size.x < COMPACT_WIDTH
+	var c := size.x <= COMPACT_WIDTH
 	if c == _compact and _more.visible == c:
 		return
 	_compact = c

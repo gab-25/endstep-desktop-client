@@ -96,6 +96,7 @@ func _init() -> void:
 			shell.account_menu().chosen.emit("about")
 		"toast":
 			shell.show_toast("Deck deleted.", "Undo", Callable(), 60.0)
+			shell.show_toast("Opponent found", "Open", Callable(), 0.0)
 		"table":
 			shell.open_table("00000000-0000-4000-8000-000000000029")
 		"deck":
