@@ -1,11 +1,12 @@
 extends SceneTree
-## Uso: bash scripts/godot.sh -s tools/decision_snapshot.gd -- [--kind=blockers|attackers|targets|priority|yesno|number|ability|type|mode|name|mulligan|library|scry|damage|sideboard|generic|commander4p|commander4p_focus|commander3p] [--wait=ms]
+## Uso: bash scripts/godot.sh -s tools/decision_snapshot.gd -- [--kind=blockers|attackers|targets|priority|yesno|number|ability|type|mode|name|mulligan|library|scry|damage|sideboard|generic|commander4p|commander4p_focus|commander3p] [--wait=ms] [--ladder]
 ## commander4p/commander3p: tavolo a più giocatori dalla fixture reale `game_state_4p.json`
 ## (con qualche creatura in più, sintetica) e una dichiarazione di attacco con più difensori.
 ## Tavolo con uno stato sintetico e una decisione sul tavolo (come il mockup "Sul tavolo:
 ## bloccanti" di `mockup-decisioni-9c34.html`), guidata dal DecisionController; mulligan,
 ## library, scry, damage, sideboard e generic sono le finestre sopra il tavolo. Salva
-## user://screenshots/decision_<kind>.png. Serve un display, non --headless.
+## user://screenshots/decision_<kind>.png (con --ladder la scala delle fasi è aperta, come con il
+## tasto L: decision_<kind>_ladder.png). Serve un display, non --headless.
 
 
 class SnapFeed:
@@ -18,7 +19,7 @@ class SnapFeed:
 		prompt_changed.emit(prompt)
 	func send_action(_a: Dictionary) -> bool:
 		return false
-	## Come MatchService: con questo metodo le file delle fasi mostrano gli stop e accettano clic.
+	## Come MatchService: con questo metodo la scala delle fasi mostra gli stop e accetta clic.
 	func set_phase_stops(_my: Array, _opp: Array, _apu: Dictionary = {}) -> void:
 		pass
 
@@ -198,7 +199,10 @@ static func _multiplayer_state(kind: String) -> Dictionary:
 func _init() -> void:
 	var kind := "blockers"
 	var wait_ms := 4000
+	var ladder := false
 	for a in OS.get_cmdline_user_args():
+		if a == "--ladder":
+			ladder = true
 		if a.begins_with("--kind="):
 			kind = a.substr(7)
 		elif a.begins_with("--wait="):
@@ -251,12 +255,14 @@ func _init() -> void:
 		"name":
 			ctl.decision_bar().type_name("Lightning B")
 			ctl.decision_bar()._show_suggestions(["Lightning Bolt", "Lightning Helix", "Lightning Greaves"])
+	if ladder:
+		table.phase_ladder().pinned = true
 	var deadline := Time.get_ticks_msec() + wait_ms
 	while Time.get_ticks_msec() < deadline:
 		await process_frame
 	var img := root.get_texture().get_image()
 	DirAccess.make_dir_recursive_absolute("user://screenshots")
-	var path := "user://screenshots/decision_%s.png" % kind
+	var path := "user://screenshots/decision_%s%s.png" % [kind, "_ladder" if ladder else ""]
 	var err := img.save_png(path)
 	print("screenshot: ", ProjectSettings.globalize_path(path), " (", err, ")")
 	quit(0 if err == OK else 1)

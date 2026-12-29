@@ -228,7 +228,7 @@ func test_priority_multi_ability_menu() -> void:
 
 func test_pass_with_space() -> void:
 	feed.push(_priority_state())
-	var pass_btn := _bar().button("PASS")
+	var pass_btn := _bar().button("NEXT")
 	assert_not_null(pass_btn)
 	assert_true(ctl.handle_key(_key(KEY_SPACE)))
 	assert_eq(feed.sent, [GameActions.pass_priority()])
@@ -611,7 +611,7 @@ func test_send_failure_shows_note() -> void:
 	ctl.handle_key(_key(KEY_SPACE))
 	assert_eq(feed.sent, [])
 	assert_eq(_bar().note_text(), "Connecting, try again")
-	assert_false(_bar().button("PASS").disabled, "si può riprovare a mano")
+	assert_false(_bar().button("NEXT").disabled, "si può riprovare a mano")
 
 
 func test_rejection_clears_all_auto_modes() -> void:
@@ -716,7 +716,7 @@ func test_auto_pass_rejected_retry_on_main_keeps_auto_modes() -> void:
 	assert_eq(_bar().note_text(), "")
 	assert_eq(feed.sent.size(), 1, "nessun reinvio")
 	# Clic dell'utente respinto: messaggio e automatismi spenti.
-	_bar().button("PASS").pressed.emit()
+	_bar().button("NEXT").pressed.emit()
 	assert_eq(feed.sent.size(), 2)
 	feed.reject(MatchService.MSG_RETRY_ON_MAIN)
 	assert_eq(_bar().note_text(), MatchService.MSG_RETRY_ON_MAIN)

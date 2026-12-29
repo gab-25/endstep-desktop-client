@@ -30,9 +30,13 @@ extends Node
 ## Stop di fase: dal vivo invia MatchService.set_phase_stops con `gameplay.stops_my_turn` e
 ## `gameplay.stops_opp_turn` di Settings al primo stato e a ogni GAME_STARTED di una gara nuova
 ## (PhaseStopsPolicy: il gameId resta lo stesso in tutte le gare di un Bo3). Un clic su un'icona
-## delle file delle fasi (Table.phase_stop_toggled) aggiunge o toglie lo stop, lo salva in
-## Settings e invia una volta SET_PHASE_STOPS con le due liste (senza promptVersion). Spettatori e
-## replay: file in sola lettura, senza puntini.
+## della scala delle fasi (Table.phase_stops_set: chiavi e nuovo stato tuo/avversario) aggiorna le
+## due liste, le salva in Settings e invia una volta SET_PHASE_STOPS (senza promptVersion).
+## Spettatori e replay: scala in sola lettura, senza puntini.
+##
+## Priorità: il bottone principale è NEXT, con sotto dove porta il passaggio (`next_hint`, dalla
+## fase successiva del turno, non dagli stop). Accanto ▶▶ "Pass turn" accende la cessione locale
+## del turno (come F4): ogni PRIORITY fino alla fine del turno riceve un solo PASS_PRIORITY.
 
 const DECISION_BAR := preload("res://scenes/game/decision_bar.tscn")
 const BOARD_TYPES := ["PRIORITY", "PAY_MANA", "DECLARE_ATTACKERS", "DECLARE_BLOCKERS", "CHOOSE_TARGETS"]
@@ -104,7 +108,7 @@ func bind(f: GameFeed, t: Table) -> void:
 				(pair[0] as Signal).disconnect(pair[1])
 	if table != null and table != t:
 		for pair in [[table.card_clicked, _on_card_clicked], [table.card_drag_started, _on_drag_started],
-				[table.player_clicked, _on_player_clicked], [table.phase_stop_toggled, _on_stop_toggled]]:
+				[table.player_clicked, _on_player_clicked], [table.phase_stops_set, _on_stops_set]]:
 			if (pair[0] as Signal).is_connected(pair[1]):
 				(pair[0] as Signal).disconnect(pair[1])
 		_free_ui()
@@ -115,7 +119,7 @@ func bind(f: GameFeed, t: Table) -> void:
 		table.card_clicked.connect(_on_card_clicked)
 		table.card_drag_started.connect(_on_drag_started)
 		table.player_clicked.connect(_on_player_clicked)
-		table.phase_stop_toggled.connect(_on_stop_toggled)
+		table.phase_stops_set.connect(_on_stops_set)
 		_bar = DECISION_BAR.instantiate()
 		_bar.send = _send
 		table.decision_anchor().add_child(_bar)
@@ -603,7 +607,9 @@ func _render() -> void:
 					buttons.append({"label": tr("Play %s%s") % [Card.to_str(o.get("name")),
 							" (%s)" % _zone_name(zone) if zone != "" else ""],
 						"action": func() -> void: _play(id)})
-			buttons.append({"label": tr("PASS"), "primary": true,
+			buttons.append({"label": "", "icon": "pass_turn", "tooltip": tr("Pass turn"),
+				"action": pass_turn})
+			buttons.append({"label": tr("NEXT"), "primary": true, "hint": _next_hint(has_stack),
 				"action": func() -> void: _send(GameActions.pass_priority())})
 		"PAY_MANA":
 			for id in _option_ids():
@@ -1062,6 +1068,53 @@ func _set_auto_pass(mode: String) -> void:
 	_show_auto_status()
 
 
+## ▶▶ "Pass turn": cessione locale fino alla fine del turno in corso (come F4, ma solo accesa).
+## Passa subito la priorità in corso; le richieste che non sono PRIORITY si mostrano lo stesso.
+func pass_turn() -> void:
+	if not _active() or yield_turn:
+		return
+	yield_turn = true
+	_yield_turn_number = feed.state.turn_number if feed.state != null else -1
+	_retry_auto_pass()
+
+
+## Dove porta NEXT: la fase successiva del turno (non gli stop, che possono saltarla).
+func _next_hint(has_stack: bool) -> String:
+	var st := feed.state if feed != null else null
+	if st == null:
+		return ""
+	var mine := st.active_player_id != "" and st.active_player_id == _local_player_id()
+	var active := -1
+	for i in st.players.size():
+		if st.players[i].id == st.active_player_id:
+			active = i
+	var n := st.players.size()
+	var next_mine := n == 2 or (active >= 0 and n > 0 and (active + 1) % n == feed.local_seat)
+	return next_hint(PhaseLadder.step_index(st.phase, st.step), mine, has_stack, next_mine)
+
+
+## Sottotitolo di NEXT per il passaggio `step` (indice di PhaseLadder): la pila non vuota si
+## risolve; altrimenti si va alla fase successiva, e dalla fine al turno dopo.
+static func next_hint(step: int, my_turn: bool, has_stack: bool, next_is_mine: bool) -> String:
+	if has_stack:
+		return TranslationServer.translate("Resolve")
+	match PhaseLadder.group_of(step):
+		0:
+			return TranslationServer.translate("To Main 1")
+		1:
+			return TranslationServer.translate("To Combat")
+		2:
+			return TranslationServer.translate("To Main 2")
+		3:
+			return TranslationServer.translate("To End Step")
+		4:
+			if my_turn:
+				return TranslationServer.translate("To Opponent's Turn")
+			return TranslationServer.translate("To Your Turn") if next_is_mine \
+				else TranslationServer.translate("To Next Turn")
+	return ""
+
+
 func _retry_auto_pass() -> void:
 	if _active() and _prompt.type == "PRIORITY" and feed.can_act and not _sent and _should_auto_pass():
 		_send_auto(GameActions.pass_priority())
@@ -1202,27 +1255,31 @@ func _show_stops() -> void:
 		table.set_phase_stops([], [], false)
 
 
-## Clic su un'icona: aggiunge o toglie lo stop `key` (in ordine di turno), lo salva e lo invia.
-func _on_stop_toggled(my_turn: bool, key: String) -> void:
-	var i := PhaseRow.KEYS.find(key)
-	if not _stops_live() or not PhaseRow.stoppable(i):
+## Clic sulla scala: le chiavi `keys` entrano o escono dalla lista del tuo turno (`my_turn`) e da
+## quella dei turni avversari (`opp_turn`), in ordine di turno. Le liste cambiate si salvano;
+## un solo SET_PHASE_STOPS con tutte e due.
+func _on_stops_set(keys: Array, my_turn: bool, opp_turn: bool) -> void:
+	var valid: Array = []
+	for k in keys:
+		if PhaseLadder.stoppable(PhaseLadder.KEYS.find(k)):
+			valid.append(k)
+	if not _stops_live() or valid.is_empty():
 		return
 	var lists := _stop_lists()
-	var list: Array = lists[0 if my_turn else 1]
-	if list.has(key):
-		list.erase(key)
-	else:
-		list.append(key)
-	var ordered: Array = []
-	for k in PhaseRow.KEYS:
-		if list.has(k):
-			ordered.append(k)
-	lists[0 if my_turn else 1] = ordered
-	var setting_key := "stops_my_turn" if my_turn else "stops_opp_turn"
-	if settings != null and is_instance_valid(settings) and settings.has_method("set_value"):
-		settings.set_value("gameplay", setting_key, ordered.duplicate())
-	else:
-		_local_stops[setting_key] = ordered.duplicate()
+	var names := ["stops_my_turn", "stops_opp_turn"]
+	var on := [my_turn, opp_turn]
+	for j in 2:
+		var ordered: Array = []
+		for k in PhaseLadder.KEYS:
+			if (on[j] and valid.has(k)) or (not valid.has(k) and (lists[j] as Array).has(k)):
+				ordered.append(k)
+		if ordered == lists[j]:
+			continue
+		lists[j] = ordered
+		if settings != null and is_instance_valid(settings) and settings.has_method("set_value"):
+			settings.set_value("gameplay", names[j], ordered.duplicate())
+		else:
+			_local_stops[names[j]] = ordered.duplicate()
 	feed.set_phase_stops(lists[0].duplicate(), lists[1].duplicate())
 	table.set_phase_stops(lists[0], lists[1], true)
 

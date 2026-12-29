@@ -138,6 +138,7 @@ func test_replays_decisions_roundtrip() -> void:
 					pa.get("promptVersion"), kind, got])
 	gut.p("richieste verificate: %d (saltate %d), tipi: %s" % [checked, skipped, kinds.keys()])
 	assert_gt(checked, 0)
+
 	assert_eq(failures, [], "richieste senza un'azione dello stesso tipo")
 
 
@@ -240,7 +241,8 @@ func _click_target(id: int) -> void:
 		table.card_clicked.emit(id, MOUSE_BUTTON_LEFT)
 
 
-## Bottoni attivi e visibili della barra e delle finestre (non "Hide" né la pillola).
+## Bottoni attivi e visibili della barra e delle finestre (non "Hide", la pillola né ▶▶, che
+## accende una cessione per il resto del turno).
 func _buttons() -> Array:
 	var out: Array = []
 	_find_buttons(ctl.decision_bar(), out)
@@ -254,6 +256,6 @@ func _find_buttons(n: Node, out: Array) -> void:
 		return
 	for c in n.get_children():
 		if c is Button and c.is_visible_in_tree() and not c.disabled and not c.is_queued_for_deletion() \
-				and c.name != "Reduce" and c.name != "Pill":
+				and c.name != "Reduce" and c.name != "Pill" and not c.has_meta("pass_turn"):
 			out.append(c)
 		_find_buttons(c, out)

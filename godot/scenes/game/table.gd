@@ -2,8 +2,9 @@ class_name Table
 extends Control
 ## Tavolo di gioco guidato solo da un GameFeed. Con 2 giocatori disposizione come il mockup
 ## `mockup-partita-a1f3.html`: avversario in alto, tu in basso, pila e registro a destra, anteprima a
-## sinistra, mano a ventaglio in basso. Le fasi sono due file di icone accanto ai ritratti
-## (`mockup-partita-fasi-f7.html`, PhaseRow): sopra il tuo, sotto quello dell'avversario. Con 3 o 4 giocatori come `mockup-multigiocatore-7b21.html`:
+## sinistra, mano a ventaglio in basso. Le fasi sono una sola scala condivisa in basso a destra,
+## sopra il bottone principale (`mockup-partita-fasi-arena-h9.html`, PhaseLadder), come in MTG
+## Arena. Con 3 o 4 giocatori come `mockup-multigiocatore-7b21.html`:
 ## tu in basso con il campo completo, gli avversari in riquadri compatti (OpponentPanel) attorno,
 ## l'ordine dei turni al centro; un clic su un riquadro lo ingrandisce al centro. Le carte sono CardView riusate per id tra uno stato e il
 ## successivo: si ricollegano ai dati nuovi, si creano solo le nuove e si liberano le sparite.
@@ -13,9 +14,10 @@ signal card_clicked(card_id: int, button: int)
 signal card_drag_started(card_id: int)
 ## Clic sul ritratto di un giocatore (bersagli giocatore).
 signal player_clicked(seat: int, button: int)
-## Clic su un'icona di una fila delle fasi: `my_turn` true per la tua fila (phaseStopsMyTurn),
-## false per quelle degli avversari (phaseStopsOppTurn, una lista per tutti).
-signal phase_stop_toggled(my_turn: bool, key: String)
+## Clic su un'icona della scala delle fasi: le chiavi `keys` (KEYS di PhaseLadder) vanno con lo
+## stop del tuo turno (phaseStopsMyTurn) se `my_turn` e con quello dei turni avversari
+## (phaseStopsOppTurn, una lista per tutti) se `opp_turn`.
+signal phase_stops_set(keys: Array, my_turn: bool, opp_turn: bool)
 
 const CARD_VIEW := preload("res://scenes/game/card_view.tscn")
 const CARD_PREVIEW := preload("res://scenes/game/card_preview.tscn")
@@ -45,7 +47,7 @@ var _board: Control
 var _areas: Dictionary = {} # "top"/"bottom" -> PlayerArea
 var _hands: Dictionary = {} # "top"/"bottom" -> HandFan
 var _huds: Dictionary = {} # "top"/"bottom" -> {name, clock, life, library, graveyard, exile}
-var _rows: Dictionary = {} # "top"/"bottom" -> PhaseRow (le file dei riquadri sono dei riquadri)
+var _ladder: PhaseLadder
 var _stops_my: Array = []
 var _stops_opp: Array = []
 var _stops_editable := false
@@ -82,7 +84,7 @@ var preview_obstacles: Array = []
 const PANEL_RECTS := {
 	"left": [0.01, 0.2, 0.205, 0.63],
 	"top": [0.25, 0.015, 0.75, 0.33],
-	"right": [0.795, 0.2, 0.99, 0.63],
+	"right": [0.795, 0.2, 0.99, 0.55],
 	"top_left": [0.13, 0.015, 0.495, 0.33],
 	"top_right": [0.505, 0.015, 0.87, 0.33],
 	"focus": [0.2, 0.05, 0.8, 0.66],
@@ -97,8 +99,6 @@ const PREVIEW_EDGE := 0.02
 const ARROW_GAP := 8.0
 ## Distanza minima tra il ventaglio della mano e la barra delle decisioni.
 const HAND_BAR_GAP := 16.0
-## Distanza tra una fila delle fasi e il suo ritratto.
-const ROW_GAP := 8.0
 const SLOTS_BY_COUNT := {3: ["top_left", "top_right"], 4: ["left", "top", "right"]}
 
 
@@ -141,17 +141,18 @@ func layout_for(player_count: int) -> void:
 	(_hands["top"] as Control).visible = not mp
 	_opp_count.visible = not mp
 	(_huds["top"]["root"] as Control).visible = not mp
-	(_rows["top"] as Control).visible = not mp
 	_turn_order.visible = mp
 	if mp:
 		# Il tuo campo occupa tutta l'area tra i riquadri di sinistra e di destra.
 		_set_rect(_board, 0.215, 0.375, 0.715, 0.78)
 		_set_rect(bottom_area, 0, 0, 1, 1)
-		_set_rect(_right, 0.805, 0.645, 0.99, 0.8)
+		# Sotto il riquadro di destra (più basso del sinistro per questo) e sopra la barra delle
+		# decisioni con la scala delle fasi.
+		_set_rect(_right, 0.805, 0.565, 0.99, 0.71)
 	else:
 		_set_rect(_board, 0.17, 0.075, 0.745, 0.79)
 		_set_rect(bottom_area, 0, 0.5, 1, 1)
-		_set_rect(_right, 0.85, 0.14, 0.98, 0.77)
+		_set_rect(_right, 0.85, 0.14, 0.98, 0.71)
 	_place_panels()
 	for k in _areas:
 		(_areas[k] as PlayerArea).queue_layout()
@@ -331,16 +332,9 @@ func stack_panel() -> StackPanel:
 	return _stack
 
 
-## Fila delle fasi del posto `seat`: la tua in basso, quella dell'avversario in alto (1 contro 1)
-## o quella del suo riquadro (3–4 giocatori). null se il posto non è al tavolo.
-func phase_row(seat: int) -> PhaseRow:
-	if _panels.has(seat):
-		return (_panels[seat] as OpponentPanel).phase_row
-	if seat == _bottom:
-		return _rows["bottom"]
-	if seat == _top:
-		return _rows["top"]
-	return null
+## La scala delle fasi condivisa (una per tutto il tavolo).
+func phase_ladder() -> PhaseLadder:
+	return _ladder
 
 
 ## Stop di fase da mostrare (puntini) e se i clic sono attivi (giocatore dal vivo).
@@ -348,48 +342,47 @@ func set_phase_stops(my_turn: Array, opp_turn: Array, editable: bool) -> void:
 	_stops_my = my_turn.duplicate()
 	_stops_opp = opp_turn.duplicate()
 	_stops_editable = editable
-	_update_rows()
+	_update_ladder()
 
 
-## Fase corrente e stop sulle file: accesa quella del giocatore di turno.
-func _update_rows() -> void:
-	var rows := {_bottom: _rows["bottom"]}
-	if _panels.is_empty():
-		if _top != _bottom:
-			rows[_top] = _rows["top"]
-	else:
-		for seat in _panels:
-			rows[seat] = (_panels[seat] as OpponentPanel).phase_row
-	for seat in rows:
-		var row: PhaseRow = rows[seat]
-		var mine: bool = seat == _bottom
-		row.lit = seat == _active_seat
-		row.current = _step if row.lit else -1
-		row.editable = _stops_editable
-		row.note = "" if mine or _panels.is_empty() else tr("Stops apply to all opponents' turns")
-		row.stops = (_stops_my if mine else _stops_opp) if _stops_editable else []
-	if _top == _bottom:
-		(_rows["top"] as PhaseRow).lit = false
-		(_rows["top"] as PhaseRow).current = -1
+func _update_ladder() -> void:
+	_ladder.current = _step
+	_ladder.editable = _stops_editable
+	_ladder.stops_my = _stops_my if _stops_editable else []
+	_ladder.stops_opp = _stops_opp if _stops_editable else []
 
 
-## Le file stanno accanto ai ritratti: la tua sopra, quella dell'avversario sotto. Nelle finestre
-## basse le misure si riducono (fino al 75% a 675 px di altezza) per lasciare spazio alla mano.
-func _place_rows() -> void:
-	var u := clampf(size.y / 900.0, 0.75, 1.0)
-	for pos in ["bottom", "top"]:
-		var row: PhaseRow = _rows[pos]
-		row.unit_scale = u
-		var hud: Control = _huds[pos]["root"]
-		var p := Vector2(hud.position.x, 0.0)
-		if pos == "bottom":
-			p.y = hud.position.y - ROW_GAP - row.get_combined_minimum_size().y
-		else:
-			p.y = hud.position.y + hud.size.y + ROW_GAP * 0.5
-		if not row.position.is_equal_approx(p):
-			row.position = p
-		if not row.size.is_equal_approx(row.get_combined_minimum_size()):
-			row.size = row.get_combined_minimum_size()
+## Barra delle decisioni nel suo ancoraggio (la crea il DecisionController), null se manca.
+func _decision_bar() -> DecisionBar:
+	for c in _decision.get_children():
+		if c is DecisionBar:
+			return c
+	return null
+
+
+## La scala sta sopra i bottoni della barra delle decisioni, allineata a destra: nel posto che la
+## barra le riserva tra messaggio e bottoni o, a barra nascosta, nello stesso punto. Nelle finestre
+## basse le misure si riducono (fino al 75% a 675 px di altezza).
+func _place_ladder() -> void:
+	if _ladder == null:
+		return
+	_ladder.unit_scale = clampf(size.y / 900.0, 0.75, 1.0)
+	var sz := _ladder.get_combined_minimum_size()
+	var right := _decision.position.x + _decision.size.x
+	var bottom := _decision.position.y + _decision.size.y - DecisionBar.FOOTER_HEIGHT - DecisionBar.SEPARATION
+	var bar := _decision_bar()
+	if bar != null:
+		bar.set_ladder_size(_ladder.collapsed_size() if _ladder.visible else Vector2.ZERO)
+		var slot := bar.ladder_slot_rect()
+		if slot.has_area():
+			var origin := get_global_rect().position
+			bottom = slot.end.y - origin.y
+			right = slot.end.x - origin.x
+	var p := Vector2(right - sz.x, bottom - sz.y)
+	if not _ladder.position.is_equal_approx(p):
+		_ladder.position = p
+	if not _ladder.size.is_equal_approx(sz):
+		_ladder.size = sz
 
 
 func game_log() -> GameLog:
@@ -461,7 +454,7 @@ func hud_root(pos: String) -> Control:
 ## Rettangoli (globali) che l'anteprima non deve coprire: ritratti, barra delle decisioni, chat.
 func _preview_blockers() -> Array[Rect2]:
 	var out: Array[Rect2] = []
-	var cs: Array = [_huds["top"]["root"], _huds["bottom"]["root"], _rows["top"], _rows["bottom"]]
+	var cs: Array = [_huds["top"]["root"], _huds["bottom"]["root"], _ladder]
 	cs.append_array(_decision.get_children())
 	cs.append_array(preview_obstacles)
 	for c in cs:
@@ -643,15 +636,6 @@ func _build() -> void:
 	_huds["top"] = _make_hud("top")
 	_huds["bottom"] = _make_hud("bottom")
 
-	for pos in ["top", "bottom"]:
-		var row := PhaseRow.new()
-		row.name = "PhaseRow" + pos.capitalize()
-		row.z_index = 5
-		var mine: bool = pos == "bottom"
-		row.stop_toggled.connect(func(key: String) -> void: phase_stop_toggled.emit(mine, key))
-		add_child(row)
-		_rows[pos] = row
-
 	# Colonna destra: la pila (alta quanto il contenuto, al massimo metà colonna) e, subito
 	# sotto, il registro.
 	var right := VBoxContainer.new()
@@ -659,7 +643,8 @@ func _build() -> void:
 	right.name = "RightColumn"
 	right.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	right.add_theme_constant_override("separation", 8)
-	_set_rect(right, 0.85, 0.14, 0.98, 0.77)
+	# Finisce sopra la barra delle decisioni e la scala delle fasi (anche a 1280×720).
+	_set_rect(right, 0.85, 0.14, 0.98, 0.71)
 	add_child(right)
 	_stack_scroll = ScrollContainer.new()
 	_stack_scroll.name = "StackScroll"
@@ -703,8 +688,18 @@ func _build() -> void:
 	_decision = Control.new()
 	_decision.name = "DecisionAnchor"
 	_decision.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_set_rect(_decision, 0.70, 0.64, 0.98, 0.96)
+	_set_rect(_decision, 0.70, 0.64, 0.98, 0.98)
 	add_child(_decision)
+
+	# Dopo l'ancoraggio della barra: la scala riceve il mouse prima della mano e della barra.
+	_ladder = PhaseLadder.new()
+	_ladder.name = "PhaseLadder"
+	_ladder.z_index = 6
+	_ladder.visible = false
+	_ladder.stops_set.connect(func(keys: Array, my: bool, opp: bool) -> void:
+		phase_stops_set.emit(keys, my, opp))
+	_ladder.minimum_size_changed.connect(_place_ladder)
+	add_child(_ladder)
 
 	_overlay = CanvasLayer.new()
 	_overlay.name = "Overlay"
@@ -961,8 +956,10 @@ func _apply_state(st: GameState) -> void:
 	_update_turn_order(st)
 	if not _player_hl.is_empty():
 		set_player_highlights(_player_hl)
-	_step = PhaseRow.step_index(st.phase, st.step)
-	_update_rows()
+	_step = PhaseLadder.step_index(st.phase, st.step)
+	_ladder.turn_text = _turn_text(st)
+	_ladder.visible = true
+	_update_ladder()
 	_stack.set_stack(st.raw.get("stack") if st.raw.get("stack") is Array else [], _player_names(st))
 	_prefetch(st)
 
@@ -1022,7 +1019,6 @@ func _sync_panels(n: int) -> bool:
 			panel.focus_toggled.connect(toggle_focus)
 			panel.avatar_clicked.connect(func(s: int, button: int) -> void: player_clicked.emit(s, button))
 			panel.zone_requested.connect(open_zone)
-			panel.phase_row.stop_toggled.connect(func(key: String) -> void: phase_stop_toggled.emit(false, key))
 			add_child(panel)
 			move_child(panel, _board.get_index() + 1)
 			_panels[seat] = panel
@@ -1190,6 +1186,16 @@ func _highlight_for(v: CardView, in_my_hand: bool, playable: Dictionary) -> Stri
 	return ""
 
 
+## Riga sopra la scala: "YOUR TURN · 7" se è il turno del giocatore in basso (dal vivo o nel
+## replay), altrimenti "<NOME>'S TURN · 7".
+func _turn_text(st: GameState) -> String:
+	if _active_seat < 0 or _active_seat >= st.players.size():
+		return ""
+	if _active_seat == _bottom and feed != null and feed.local_seat >= 0:
+		return tr("YOUR TURN · %d") % st.turn_number
+	return tr("%s'S TURN · %d") % [st.players[_active_seat].name.to_upper(), st.turn_number]
+
+
 func _player_names(st: GameState) -> Dictionary:
 	var out := {}
 	for i in st.players.size():
@@ -1322,32 +1328,29 @@ static func _set_zone(b: Button, n: int) -> void:
 func _process(_delta: float) -> void:
 	if _clock_running >= 0 and feed != null and not feed.is_replay:
 		_refresh_clocks()
-	_place_rows()
+	_place_ladder()
 	_fit_hand()
 
 
-## Il ventaglio della mano resta sempre a sinistra della barra delle decisioni e a destra della
-## tua fila delle fasi: se la barra o la fila entrano nello spazio della mano, il ventaglio si
-## stringe (meno apertura e più sovrapposizione).
+## Il ventaglio della mano resta sempre a sinistra della barra delle decisioni e della scala delle
+## fasi (chiusa): se entrano nello spazio della mano, il ventaglio si stringe (meno apertura e più
+## sovrapposizione). La scala aperta passa sopra la mano senza spostarla.
 func _fit_hand() -> void:
 	var fan: HandFan = _hands["bottom"]
 	var hr := fan.get_global_rect()
 	var cx := hr.get_center().x
 	var half := INF
+	var rects: Array = []
 	for c in _decision.get_children():
 		if not (c is Control) or not (c as Control).is_visible_in_tree():
 			continue
-		var rects: Array = c.content_rects() if c.has_method("content_rects") else [(c as Control).get_global_rect()]
-		for r: Rect2 in rects:
-			if r.has_area() and r.end.y > hr.position.y and r.position.y < hr.end.y \
-					and r.position.x - HAND_BAR_GAP < hr.end.x:
-				half = minf(half, maxf(r.position.x - HAND_BAR_GAP - cx, 0.0))
-	var row: PhaseRow = _rows["bottom"]
-	if row.is_visible_in_tree():
-		var r := row.global_row_rect()
+		rects.append_array(c.content_rects() if c.has_method("content_rects") else [(c as Control).get_global_rect()])
+	if _ladder.is_visible_in_tree():
+		rects.append(_ladder.collapsed_global_rect())
+	for r: Rect2 in rects:
 		if r.has_area() and r.end.y > hr.position.y and r.position.y < hr.end.y \
-				and r.end.x + HAND_BAR_GAP > hr.position.x:
-			half = minf(half, maxf(cx - r.end.x - HAND_BAR_GAP, 0.0))
+				and r.position.x - HAND_BAR_GAP < hr.end.x:
+			half = minf(half, maxf(r.position.x - HAND_BAR_GAP - cx, 0.0))
 	if half < INF:
 		half /= maxf(fan.get_global_transform().get_scale().x, 0.001)
 	if absf(half - fan.max_half) > 1.0 or (half == INF) != (fan.max_half == INF):

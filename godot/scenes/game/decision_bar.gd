@@ -5,6 +5,10 @@ extends Control
 ## bottone principale (oro) è sempre l'ultimo, quindi resta nello stesso punto.
 ## Il DecisionController la usa con show_message/set_buttons per le decisioni sul tavolo; le
 ## decisioni proprie della barra (Task 13) passano da show_prompt.
+## Tra il messaggio e i bottoni c'è il posto della scala delle fasi del tavolo (PhaseLadder,
+## `mockup-partita-fasi-arena-h9.html`): il tavolo ne fissa la misura con set_ladder_size e ci
+## mette sopra la scala. I bottoni hanno sotto una riga di altezza fissa con il sottotitolo del
+## bottone principale ("To Combat"), così la scala non si sposta da una decisione all'altra.
 
 const CINZEL := preload("res://assets/fonts/Cinzel.ttf")
 const GOLD := Color("#e0a84a")
@@ -19,6 +23,14 @@ const BAR_TYPES: Array[String] = ["YES_NO", "CHOOSE_NUMBER", "CHOOSE_ABILITY", "
 const DEBOUNCE_SECS := 0.25
 const MAX_SUGGESTIONS := 6
 const AUTOCOMPLETE_PATH := "/api/cards/autocomplete?q="
+## Spazio verticale tra le parti della barra.
+const SEPARATION := 8.0
+## Altezza fissa della riga dei bottoni e del sottotitolo sotto il principale.
+const ROW_HEIGHT := 42.0
+const HINT_HEIGHT := 16.0
+const FOOTER_GAP := 2.0
+const FOOTER_HEIGHT := ROW_HEIGHT + FOOTER_GAP + HINT_HEIGHT
+const PASS_TURN_BG := Color("#ff9a3c")
 
 ## Come si invia un'azione: `func(action: Dictionary) -> bool` (il DecisionController passa il suo
 ## `_send`, che applica la guardia di invio singolo).
@@ -32,6 +44,9 @@ var _msg: Label
 var _sub: Label
 var _note: Label
 var _row: HBoxContainer
+var _slot: Control
+var _footer: VBoxContainer
+var _hint: Label
 var _specs: Array = [] # [{label, primary, action, disabled}]
 var _btns: Array[Button] = [] # stesso ordine di _specs
 var _enabled := true
@@ -66,7 +81,7 @@ func _init() -> void:
 	_box.name = "Box"
 	_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_box.alignment = BoxContainer.ALIGNMENT_END
-	_box.add_theme_constant_override("separation", 8)
+	_box.add_theme_constant_override("separation", int(SEPARATION))
 	_box.set_anchors_preset(Control.PRESET_FULL_RECT)
 	add_child(_box)
 
@@ -109,14 +124,45 @@ func _init() -> void:
 	_scroll.add_child(_content)
 	col.add_child(_scroll)
 
+	_slot = Control.new()
+	_slot.name = "LadderSlot"
+	_slot.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_slot.size_flags_horizontal = Control.SIZE_SHRINK_END
+	_box.add_child(_slot)
+
+	_footer = VBoxContainer.new()
+	_footer.name = "Footer"
+	_footer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_footer.size_flags_horizontal = Control.SIZE_SHRINK_END
+	_footer.add_theme_constant_override("separation", int(FOOTER_GAP))
+	_box.add_child(_footer)
 	_row = HBoxContainer.new()
 	_row.name = "Buttons"
 	_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_row.alignment = BoxContainer.ALIGNMENT_END
 	_row.add_theme_constant_override("separation", 8)
 	_row.size_flags_horizontal = Control.SIZE_SHRINK_END
-	_box.add_child(_row)
+	_row.custom_minimum_size.y = ROW_HEIGHT
+	_footer.add_child(_row)
+	_hint = _label(12, Color("#d9ccb4"))
+	_hint.name = "PrimaryHint"
+	_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_hint.vertical_alignment = VERTICAL_ALIGNMENT_TOP
+	_hint.custom_minimum_size.y = HINT_HEIGHT
+	_hint.size_flags_horizontal = Control.SIZE_SHRINK_END
+	_footer.add_child(_hint)
 	visible = false
+
+
+## Posto della scala delle fasi tra il messaggio e i bottoni (ZERO = nessuno).
+func set_ladder_size(v: Vector2) -> void:
+	if not _slot.custom_minimum_size.is_equal_approx(v):
+		_slot.custom_minimum_size = v
+
+
+## Rettangolo globale del posto della scala (vuoto se la barra è nascosta).
+func ladder_slot_rect() -> Rect2:
+	return _slot.get_global_rect() if is_visible_in_tree() else Rect2()
 
 
 ## Rettangoli (globali) delle parti visibili della barra: il riquadro del messaggio e i
@@ -157,8 +203,10 @@ func show_note(text: String) -> void:
 	_set_text(_note, text, 12)
 
 
-## `buttons`: [{label, primary: bool, action: Callable, disabled?: bool}]. I principali vanno in
-## fondo. Se etichette e tipi non cambiano, i bottoni esistenti si aggiornano senza ricrearli.
+## `buttons`: [{label, primary: bool, action: Callable, disabled?: bool, hint?: String,
+## tooltip?: String, icon?: "pass_turn"}]. I principali vanno in fondo. `hint` è il sottotitolo
+## sotto il principale; `icon` "pass_turn" disegna ▶▶ su fondo arancione (passa il turno). Se
+## etichette e tipi non cambiano, i bottoni esistenti si aggiornano senza ricrearli.
 func set_buttons(buttons: Array) -> void:
 	if not _building:
 		_reset_content() # fuori da show_prompt i widget di una richiesta della barra non restano
@@ -177,7 +225,8 @@ func _apply_buttons(buttons: Array) -> void:
 	if same:
 		for i in specs.size():
 			if str(specs[i].get("label", "")) != str(_specs[i].get("label", "")) \
-					or specs[i].get("primary", false) != _specs[i].get("primary", false):
+					or specs[i].get("primary", false) != _specs[i].get("primary", false) \
+					or str(specs[i].get("icon", "")) != str(_specs[i].get("icon", "")):
 				same = false
 				break
 	_specs = specs
@@ -188,10 +237,22 @@ func _apply_buttons(buttons: Array) -> void:
 			b.queue_free()
 		_btns.clear()
 		for i in _specs.size():
-			var btn := _make_button(str(_specs[i].get("label", "")), _specs[i].get("primary", false))
+			var btn: Button
+			if str(_specs[i].get("icon", "")) == "pass_turn":
+				btn = _pass_turn_button()
+			else:
+				btn = _make_button(str(_specs[i].get("label", "")), _specs[i].get("primary", false))
 			btn.pressed.connect(_on_pressed.bind(i))
 			_row.add_child(btn)
 			_btns.append(btn)
+	var hint := ""
+	for i in _specs.size():
+		_btns[i].tooltip_text = str(_specs[i].get("tooltip", ""))
+		if _specs[i].get("primary", false):
+			hint = str(_specs[i].get("hint", ""))
+	_hint.text = hint
+	var prim := primary_button()
+	_hint.custom_minimum_size.x = prim.get_combined_minimum_size().x if prim != null else 0.0
 	set_enabled(_enabled)
 	_row.visible = not _specs.is_empty()
 
@@ -610,7 +671,8 @@ func _fit_scroll() -> void:
 	if _scroll == null or not is_instance_valid(_scroll):
 		return
 	var need := _content.get_combined_minimum_size().y
-	var cap := size.y - 120.0 # messaggio, sottotitolo, nota e bottoni
+	# Messaggio, sottotitolo, nota, posto della scala delle fasi e bottoni.
+	var cap := size.y - 70.0 - _slot.custom_minimum_size.y - FOOTER_HEIGHT - 2.0 * SEPARATION
 	_scroll.custom_minimum_size.y = need if cap <= 0.0 else minf(need, maxf(cap, 80.0))
 
 
@@ -685,6 +747,11 @@ func message_text() -> String:
 
 func sub_text() -> String:
 	return _sub.text
+
+
+## Sottotitolo sotto il bottone principale ("To Combat"), "" se nessuno.
+func primary_hint() -> String:
+	return _hint.text
 
 
 func note_text() -> String:
@@ -790,6 +857,34 @@ static func _option_button(text: String, toggle: bool, chip: bool) -> Button:
 			sb.draw_center = false
 			sb.set_border_width_all(0)
 		b.add_theme_stylebox_override(st, sb)
+	return b
+
+
+## ▶▶ (passa il turno): due triangoli scuri disegnati su fondo arancione (mockup `.ff`).
+static func _pass_turn_button() -> Button:
+	var b := Button.new()
+	b.name = "PassTurn"
+	b.set_meta("pass_turn", true) # il nome può cambiare se il bottone vecchio è ancora nell'albero
+	b.focus_mode = Control.FOCUS_NONE
+	b.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	b.custom_minimum_size = Vector2(46, 30)
+	b.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	for st in ["normal", "hover", "pressed", "disabled", "focus"]:
+		var sb := StyleBoxFlat.new()
+		sb.bg_color = PASS_TURN_BG.lightened(0.15) if st == "hover" else PASS_TURN_BG
+		if st == "disabled":
+			sb.bg_color = Color(PASS_TURN_BG, 0.35)
+		sb.set_corner_radius_all(15)
+		if st == "focus":
+			sb.draw_center = false
+		b.add_theme_stylebox_override(st, sb)
+	b.draw.connect(func() -> void:
+		var c := b.size / 2.0
+		var col := Color("#1b140c", 0.5 if b.disabled else 1.0)
+		for dx: float in [-5.5, 4.5]:
+			var o := c + Vector2(dx, 0)
+			b.draw_colored_polygon(PackedVector2Array([o + Vector2(-4.5, -6), o + Vector2(5.5, 0),
+				o + Vector2(-4.5, 6)]), col))
 	return b
 
 
