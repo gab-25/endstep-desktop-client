@@ -97,6 +97,12 @@ func is_pending(card_name: String) -> bool:
 	return _queued.has(card_name) or _split_pending.has(card_name)
 
 
+## true se il batch ha risposto che il nome non esiste (entro `absent_ttl_secs`). Un batch fallito
+## (rete, 5xx) non rende un nome assente.
+func is_absent(card_name: String) -> bool:
+	return _absent.has(card_name) and _now() - float(_absent[card_name]) < absent_ttl_secs
+
+
 func placeholder() -> Texture2D:
 	if _placeholder == null:
 		_placeholder = _make_tex(Color("#2a2218"), Color("#a99a82"))
