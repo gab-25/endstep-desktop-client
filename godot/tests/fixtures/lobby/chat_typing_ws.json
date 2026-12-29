@@ -1,0 +1,11 @@
+{
+  "payload": {
+    "active": true,
+    "id": "00000000-0000-4000-8000-000000000029",
+    "scope": "lobby",
+    "userId": "00000000-0000-4000-8000-000000000028",
+    "username": "player_a"
+  },
+  "timestamp": 1798555204042,
+  "type": "CHAT_TYPING"
+}

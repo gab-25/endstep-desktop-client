@@ -1,0 +1,17 @@
+{
+  "cardCount": 60,
+  "commanders": [],
+  "companion": null,
+  "cover": {
+    "cardName": "Lightning Bolt",
+    "chosen": false,
+    "collectorNumber": null,
+    "setCode": null
+  },
+  "folderId": "00000000-0000-4000-8000-000000000001",
+  "format": "constructed",
+  "formatId": "Pauper",
+  "id": "00000000-0000-4000-8000-000000000002",
+  "name": "Recon deck",
+  "updatedAt": "2026-12-29T14:39:09.360Z"
+}

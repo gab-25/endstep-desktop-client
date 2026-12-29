@@ -1,0 +1,78 @@
+{
+  "blindPairing": false,
+  "chatLog": [
+    {
+      "message": "hello table",
+      "messageId": "00000000-0000-4000-8000-000000000031",
+      "senderRole": "player",
+      "ts": 1798555205049,
+      "userId": "00000000-0000-4000-8000-000000000028",
+      "username": "player_a"
+    },
+    {
+      "message": "hi",
+      "messageId": "00000000-0000-4000-8000-000000000032",
+      "replyTo": {
+        "message": "hello table",
+        "messageId": "00000000-0000-4000-8000-000000000031",
+        "userId": "00000000-0000-4000-8000-000000000028",
+        "username": "player_a"
+      },
+      "senderRole": "player",
+      "ts": 1798555206555,
+      "userId": "00000000-0000-4000-8000-000000000033",
+      "username": "player_b"
+    },
+    {
+      "message": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "messageId": "00000000-0000-4000-8000-000000000034",
+      "senderRole": "player",
+      "ts": 1798555208059,
+      "userId": "00000000-0000-4000-8000-000000000033",
+      "username": "player_b"
+    }
+  ],
+  "config": {
+    "aiOpponent": true,
+    "allowSpectators": true,
+    "botSeats": [],
+    "format": "constructed",
+    "formatId": "casual",
+    "podSize": 2,
+    "ranked": false,
+    "rollbackEnabled": false,
+    "seatDecks": {
+      "00000000-0000-4000-8000-000000000028": "00000000-0000-4000-8000-000000000002"
+    },
+    "sharedDeckId": "00000000-0000-4000-8000-000000000002",
+    "timeBankSeconds": 0,
+    "vsBot": false
+  },
+  "created_at": "2026-12-29T14:39:29.983Z",
+  "deckFormat": {
+    "00000000-0000-4000-8000-000000000028": "casual"
+  },
+  "host_user_id": "00000000-0000-4000-8000-000000000028",
+  "id": "00000000-0000-4000-8000-000000000029",
+  "invite_code": "INVITE01",
+  "is_private": true,
+  "lastActiveAt": 1798555169983,
+  "name": "Recon table 2",
+  "pairingId": "00000000-0000-4000-8000-000000000035",
+  "podEventPossible": false,
+  "ready": [],
+  "seats": [
+    {
+      "seat_number": 0,
+      "user_id": "00000000-0000-4000-8000-000000000028",
+      "username": "player_a"
+    },
+    {
+      "seat_number": 1,
+      "user_id": "00000000-0000-4000-8000-000000000033",
+      "username": "player_b"
+    }
+  ],
+  "status": "waiting",
+  "visibility": "private"
+}

@@ -1,0 +1,59 @@
+{
+  "cards": [
+    {
+      "name": "Forest",
+      "quantity": 18
+    },
+    {
+      "name": "Mountain",
+      "quantity": 18
+    },
+    {
+      "collectorNumber": "114",
+      "name": "Lightning Bolt",
+      "quantity": 4,
+      "setCode": "slc"
+    },
+    {
+      "name": "Grizzly Bears",
+      "quantity": 4
+    },
+    {
+      "name": "Llanowar Elves",
+      "quantity": 4
+    },
+    {
+      "name": "Rampant Growth",
+      "quantity": 4
+    },
+    {
+      "name": "Burst Lightning",
+      "quantity": 4
+    },
+    {
+      "name": "Fireball",
+      "quantity": 4
+    }
+  ],
+  "commanders": [],
+  "companion": null,
+  "cover": {
+    "cardName": "Lightning Bolt",
+    "chosen": true,
+    "collectorNumber": "114",
+    "setCode": "slc"
+  },
+  "createdAt": "2026-12-29T14:39:09.360Z",
+  "folderId": null,
+  "format": "constructed",
+  "formatId": "Pauper",
+  "id": "00000000-0000-4000-8000-000000000002",
+  "name": "Recon deck renamed",
+  "sideboard": [
+    {
+      "name": "Naturalize",
+      "quantity": 3
+    }
+  ],
+  "updatedAt": "2026-12-29T14:39:20.454Z"
+}

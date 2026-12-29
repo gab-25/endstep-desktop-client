@@ -1,0 +1,18 @@
+{
+  "payload": {
+    "lobbyId": "00000000-0000-4000-8000-000000000029",
+    "message": "hi",
+    "messageId": "00000000-0000-4000-8000-000000000032",
+    "replyTo": {
+      "message": "hello table",
+      "messageId": "00000000-0000-4000-8000-000000000031",
+      "userId": "00000000-0000-4000-8000-000000000028",
+      "username": "player_a"
+    },
+    "senderRole": "player",
+    "userId": "00000000-0000-4000-8000-000000000033",
+    "username": "player_b"
+  },
+  "timestamp": 1798555206555,
+  "type": "CHAT"
+}

@@ -1,0 +1,72 @@
+{
+  "hasMore": false,
+  "printings": [
+    {
+      "artCrop": "https://cards.scryfall.io/art_crop/front/b/b/bba5ea18-4e58-42a8-b613-2178706476a6.jpg?1796615457",
+      "artist": "Taurin Clarke",
+      "collectorNumber": "83",
+      "illustrationId": "0567e4b7-61a8-4034-b380-1add7b7b72cc",
+      "normal": "https://cards.scryfall.io/normal/front/b/b/bba5ea18-4e58-42a8-b613-2178706476a6.jpg?1796615457",
+      "releasedAt": "2026-11-02",
+      "scryfallId": "bba5ea18-4e58-42a8-b613-2178706476a6",
+      "set": "slc",
+      "setName": "Secret Lair Countdown"
+    },
+    {
+      "artCrop": "https://cards.scryfall.io/art_crop/front/3/5/35187d28-3d8c-4120-8421-f5b1cb7c76b5.jpg?1796615716",
+      "artist": "Taurin Clarke",
+      "collectorNumber": "114",
+      "illustrationId": "0567e4b7-61a8-4034-b380-1add7b7b72cc",
+      "normal": "https://cards.scryfall.io/normal/front/3/5/35187d28-3d8c-4120-8421-f5b1cb7c76b5.jpg?1796615716",
+      "releasedAt": "2026-11-02",
+      "scryfallId": "35187d28-3d8c-4120-8421-f5b1cb7c76b5",
+      "set": "slc",
+      "setName": "Secret Lair Countdown"
+    },
+    {
+      "artCrop": "https://cards.scryfall.io/art_crop/front/1/3/132dc07f-74e2-4bd7-bdb1-4f5d5253c7f2.jpg?1787678033",
+      "artist": "Irina Nordsol",
+      "collectorNumber": "CLB-187",
+      "illustrationId": "73196e32-eb76-45b3-a1f9-e4cbc08cd779",
+      "normal": "https://cards.scryfall.io/normal/front/1/3/132dc07f-74e2-4bd7-bdb1-4f5d5253c7f2.jpg?1787678033",
+      "releasedAt": "2026-10-19",
+      "scryfallId": "132dc07f-74e2-4bd7-bdb1-4f5d5253c7f2",
+      "set": "plst",
+      "setName": "The List"
+    },
+    {
+      "artCrop": "https://cards.scryfall.io/art_crop/front/0/8/0852f9f3-d7ef-4d31-93e3-93bc7c5a4ec9.jpg?1789753088",
+      "artist": "Christopher Moeller",
+      "collectorNumber": "163",
+      "illustrationId": "013e7eda-ef8e-44cd-9832-4033d9de1c34",
+      "normal": "https://cards.scryfall.io/normal/front/0/8/0852f9f3-d7ef-4d31-93e3-93bc7c5a4ec9.jpg?1789753088",
+      "releasedAt": "2026-10-02",
+      "scryfallId": "0852f9f3-d7ef-4d31-93e3-93bc7c5a4ec9",
+      "set": "fdc",
+      "setName": "Foundations Commander"
+    },
+    {
+      "artCrop": "https://cards.scryfall.io/art_crop/front/2/c/2c025b3b-a3b4-4399-9173-b855a9473b36.jpg?1787745711",
+      "artist": "MSCHF",
+      "collectorNumber": "63",
+      "illustrationId": "07790c79-c369-4a6f-b351-4346b1933c36",
+      "normal": "https://cards.scryfall.io/normal/front/2/c/2c025b3b-a3b4-4399-9173-b855a9473b36.jpg?1787745711",
+      "releasedAt": "2026-09-02",
+      "scryfallId": "2c025b3b-a3b4-4399-9173-b855a9473b36",
+      "set": "slz",
+      "setName": "The Zeta Set"
+    },
+    {
+      "artCrop": "https://cards.scryfall.io/art_crop/front/d/1/d1f67dc6-473c-4c98-bd03-cd1e53acb7e1.jpg?1787745713",
+      "artist": "MSCHF",
+      "collectorNumber": "184",
+      "illustrationId": "d4ef6da7-8fcf-439d-b835-0c604247096e",
+      "normal": "https://cards.scryfall.io/normal/front/d/1/d1f67dc6-473c-4c98-bd03-cd1e53acb7e1.jpg?1787745713",
+      "releasedAt": "2026-09-02",
+      "scryfallId": "d1f67dc6-473c-4c98-bd03-cd1e53acb7e1",
+      "set": "slz",
+      "setName": "The Zeta Set"
+    }
+  ],
+  "total": 84
+}

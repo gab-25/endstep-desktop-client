@@ -1,0 +1,37 @@
+{
+  "blindPairing": false,
+  "cellSocket": {
+    "cell": "c1",
+    "host": "c1.endstep.cc",
+    "ticket": "<redacted>"
+  },
+  "config": {
+    "aiOpponent": true,
+    "allowSpectators": true,
+    "format": "constructed",
+    "formatId": "casual",
+    "gamesPerMatch": 1,
+    "podSize": 2,
+    "ranked": false,
+    "vsBot": true
+  },
+  "created_at": "2026-12-29T14:40:37.355Z",
+  "deckFormat": {},
+  "host_user_id": "00000000-0000-4000-8000-000000000028",
+  "id": "00000000-0000-4000-8000-000000000030",
+  "invite_code": "INVITE03",
+  "is_private": true,
+  "lastActiveAt": 1798555237355,
+  "name": "Recon practice",
+  "podEventPossible": false,
+  "ready": [],
+  "seats": [
+    {
+      "seat_number": 0,
+      "user_id": "00000000-0000-4000-8000-000000000028",
+      "username": "player_a"
+    }
+  ],
+  "status": "waiting",
+  "visibility": "private"
+}

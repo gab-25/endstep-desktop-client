@@ -1,0 +1,96 @@
+{
+  "Legacy": {
+    "issues": [],
+    "legal": true,
+    "pointsBreakdown": null,
+    "policyDigest": null,
+    "policyRevision": null
+  },
+  "Modern": {
+    "issues": [],
+    "legal": true,
+    "pointsBreakdown": null,
+    "policyDigest": "cc06ce53845b5f90a429b6d5db4f2e3233165bf9f78884a95a6967d125b0e90b",
+    "policyRevision": 2
+  },
+  "Pauper": {
+    "issues": [],
+    "legal": true,
+    "pointsBreakdown": null,
+    "policyDigest": null,
+    "policyRevision": null
+  },
+  "Pioneer": {
+    "issues": [
+      {
+        "cardName": null,
+        "code": "FORMAT_RULES",
+        "message": "contains the following illegal cards:\n\nGrizzly Bears\nLightning Bolt\nRampant Growth\nFireball"
+      }
+    ],
+    "legal": false,
+    "pointsBreakdown": null,
+    "policyDigest": "d3a01e55033d72f7edb0417801769fa94f470caac21b3ef9b36a21403cfc6dc6",
+    "policyRevision": 2
+  },
+  "Premodern": {
+    "issues": [
+      {
+        "cardName": "Burst Lightning",
+        "code": "BANNED",
+        "message": "Burst Lightning is banned in Premodern"
+      }
+    ],
+    "legal": false,
+    "pointsBreakdown": null,
+    "policyDigest": null,
+    "policyRevision": null
+  },
+  "Standard": {
+    "issues": [
+      {
+        "cardName": "Grizzly Bears",
+        "code": "BANNED",
+        "message": "Grizzly Bears is banned in Standard"
+      },
+      {
+        "cardName": "Lightning Bolt",
+        "code": "BANNED",
+        "message": "Lightning Bolt is banned in Standard"
+      },
+      {
+        "cardName": "Rampant Growth",
+        "code": "BANNED",
+        "message": "Rampant Growth is banned in Standard"
+      },
+      {
+        "cardName": "Fireball",
+        "code": "BANNED",
+        "message": "Fireball is banned in Standard"
+      },
+      {
+        "cardName": "Naturalize",
+        "code": "BANNED",
+        "message": "Naturalize is banned in Standard"
+      }
+    ],
+    "legal": false,
+    "pointsBreakdown": null,
+    "policyDigest": null,
+    "policyRevision": null
+  },
+  "Vintage": {
+    "issues": [],
+    "legal": true,
+    "pointsBreakdown": null,
+    "policyDigest": null,
+    "policyRevision": null
+  },
+  "casual": {
+    "issues": [],
+    "legal": true,
+    "pointsBreakdown": null,
+    "policyDigest": null,
+    "policyRevision": null
+  }
+}

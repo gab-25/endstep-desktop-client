@@ -1,0 +1,43 @@
+[
+  {
+    "payload": {
+      "lists": [
+        "lobbiesMine"
+      ]
+    },
+    "timestamp": 1798555169983,
+    "type": "LISTS_CHANGED"
+  },
+  {
+    "payload": {
+      "contentSignals": true,
+      "lists": [
+        "queue",
+        "lobbies",
+        "spectatable"
+      ]
+    },
+    "protocolVersion": 1,
+    "timestamp": 1798555132156,
+    "type": "LISTS_CHANGED"
+  },
+  {
+    "payload": {
+      "lists": [
+        "activeMatches"
+      ]
+    },
+    "timestamp": 1798555229586,
+    "type": "LISTS_CHANGED"
+  },
+  {
+    "payload": {
+      "lists": [
+        "liveState"
+      ]
+    },
+    "protocolVersion": 1,
+    "timestamp": 1798555124509,
+    "type": "LISTS_CHANGED"
+  }
+]

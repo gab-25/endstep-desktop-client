@@ -1,0 +1,9 @@
+{
+  "payload": {
+    "format": "constructed",
+    "matchId": "00000000-0000-4000-8000-000000000038",
+    "status": "active"
+  },
+  "timestamp": 1798555229593,
+  "type": "MATCH_STATUS"
+}

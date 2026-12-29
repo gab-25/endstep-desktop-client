@@ -1,0 +1,23 @@
+{
+  "folders": [
+    {
+      "createdAt": "2026-12-29T14:39:05.621Z",
+      "deckCount": 1,
+      "id": "00000000-0000-4000-8000-000000000001",
+      "name": "Recon folder 2",
+      "parentId": null,
+      "sortOrder": 0,
+      "updatedAt": "2026-12-29T14:39:06.549Z"
+    },
+    {
+      "createdAt": "2026-12-29T14:39:07.468Z",
+      "deckCount": 0,
+      "id": "00000000-0000-4000-8000-000000000004",
+      "name": "Recon sub",
+      "parentId": null,
+      "sortOrder": 0,
+      "updatedAt": "2026-12-29T14:39:08.425Z"
+    }
+  ],
+  "rootDeckCount": 0
+}

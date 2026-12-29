@@ -1,0 +1,29 @@
+{
+  "cards": [
+    {
+      "name": "Forest",
+      "quantity": 99
+    }
+  ],
+  "commanders": [
+    {
+      "name": "Azusa, Lost but Seeking",
+      "quantity": 1
+    }
+  ],
+  "companion": null,
+  "cover": {
+    "cardName": "Azusa, Lost but Seeking",
+    "chosen": false,
+    "collectorNumber": null,
+    "setCode": null
+  },
+  "createdAt": "2026-12-29T14:39:28.124Z",
+  "folderId": null,
+  "format": "commander",
+  "formatId": "Commander",
+  "id": "00000000-0000-4000-8000-000000000003",
+  "name": "Recon commander",
+  "sideboard": [],
+  "updatedAt": "2026-12-29T14:39:28.124Z"
+}

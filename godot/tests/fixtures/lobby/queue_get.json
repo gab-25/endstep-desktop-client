@@ -1,0 +1,354 @@
+{
+  "formatOptions": [
+    {
+      "bucket": "constructed",
+      "displayName": "Casual / no banlist",
+      "formatId": "casual",
+      "group": "constructed",
+      "id": "casual",
+      "ranked": false
+    },
+    {
+      "bucket": "constructed",
+      "displayName": "Standard",
+      "formatId": "Standard",
+      "group": "constructed",
+      "id": "Standard",
+      "ranked": false
+    },
+    {
+      "bucket": "constructed",
+      "displayName": "Pioneer",
+      "formatId": "Pioneer",
+      "group": "constructed",
+      "id": "Pioneer",
+      "ranked": false
+    },
+    {
+      "bucket": "constructed",
+      "displayName": "Modern",
+      "formatId": "Modern",
+      "group": "constructed",
+      "id": "Modern",
+      "ranked": true
+    },
+    {
+      "bucket": "constructed",
+      "displayName": "Legacy",
+      "formatId": "Legacy",
+      "group": "constructed",
+      "id": "Legacy",
+      "ranked": true
+    },
+    {
+      "bucket": "constructed",
+      "displayName": "Vintage",
+      "formatId": "Vintage",
+      "group": "constructed",
+      "id": "Vintage",
+      "ranked": true
+    },
+    {
+      "bucket": "constructed",
+      "displayName": "Pauper",
+      "formatId": "Pauper",
+      "group": "constructed",
+      "id": "Pauper",
+      "ranked": true
+    },
+    {
+      "bucket": "constructed",
+      "displayName": "PreDH",
+      "formatId": "PreDH",
+      "group": "constructed",
+      "id": "PreDH",
+      "ranked": false
+    },
+    {
+      "bucket": "constructed",
+      "displayName": "Premodern",
+      "formatId": "Premodern",
+      "group": "constructed",
+      "id": "Premodern",
+      "ranked": true
+    },
+    {
+      "bucket": "constructed",
+      "displayName": "Extended",
+      "formatId": "Extended",
+      "group": "constructed",
+      "id": "Extended",
+      "ranked": false
+    },
+    {
+      "bucket": "constructed",
+      "displayName": "Historic",
+      "formatId": "Historic",
+      "group": "constructed",
+      "id": "Historic",
+      "ranked": false
+    },
+    {
+      "bucket": "constructed",
+      "displayName": "Brawl",
+      "formatId": "Brawl",
+      "group": "constructed",
+      "id": "Brawl",
+      "ranked": false
+    },
+    {
+      "bucket": "commander",
+      "displayName": "Oathbreaker",
+      "formatId": "Oathbreaker",
+      "group": "variant",
+      "id": "Oathbreaker",
+      "ranked": false
+    },
+    {
+      "bucket": "commander",
+      "displayName": "Commander",
+      "formatId": "Commander",
+      "group": "variant",
+      "id": "Commander",
+      "ranked": false
+    },
+    {
+      "bucket": "constructed",
+      "displayName": "Canadian Highlander",
+      "formatId": "canadian-highlander",
+      "group": "variant",
+      "id": "canadian-highlander",
+      "ranked": true
+    },
+    {
+      "bucket": "commander",
+      "displayName": "Duel Commander",
+      "formatId": "duel-commander",
+      "group": "variant",
+      "id": "duel-commander",
+      "ranked": true
+    },
+    {
+      "bucket": "constructed",
+      "displayName": "Momir Basic",
+      "formatId": "momir-basic",
+      "group": "variant",
+      "id": "momir-basic",
+      "ranked": false
+    },
+    {
+      "bucket": "freeplay",
+      "displayName": "Freeplay",
+      "formatId": "casual",
+      "group": "variant",
+      "id": "freeplay",
+      "ranked": false
+    },
+    {
+      "bucket": "constructed",
+      "displayName": "Australian Highlander (7 Point)",
+      "formatId": "seven-point-highlander",
+      "group": "variant",
+      "id": "seven-point-highlander",
+      "ranked": false
+    },
+    {
+      "bucket": "constructed",
+      "displayName": "European Highlander",
+      "formatId": "european-highlander",
+      "group": "variant",
+      "id": "european-highlander",
+      "ranked": false
+    },
+    {
+      "bucket": "constructed",
+      "displayName": "Old School 93/94 (Eternal Central)",
+      "formatId": "old-school-93-94",
+      "group": "variant",
+      "id": "old-school-93-94",
+      "ranked": false
+    },
+    {
+      "bucket": "commander",
+      "displayName": "Pauper Commander (PDH)",
+      "formatId": "pdh",
+      "group": "variant",
+      "id": "pdh",
+      "ranked": false
+    }
+  ],
+  "lengthOptions": [
+    {
+      "blurb": "Any clock, or none at all.",
+      "label": "Any",
+      "value": "any"
+    },
+    {
+      "blurb": "A clock of 10 minutes each, or less.",
+      "label": "Quick",
+      "value": "quick"
+    },
+    {
+      "blurb": "A clock over 10 minutes and up to 25 each.",
+      "label": "Standard",
+      "value": "standard"
+    },
+    {
+      "blurb": "Over 25 minutes each, or no clock at all.",
+      "label": "Long",
+      "value": "long"
+    }
+  ],
+  "ratingRangeBounds": {
+    "max": 1000,
+    "min": 25
+  },
+  "ratingRangeOptions": [
+    100,
+    200,
+    400
+  ],
+  "rows": [
+    {
+      "createdAt": 1798555095885,
+      "formats": [
+        "Pioneer"
+      ],
+      "intents": [
+        {
+          "format": "Pioneer",
+          "length": "long",
+          "stakes": "casual"
+        }
+      ],
+      "length": "long",
+      "ranked": false,
+      "rankedFormats": [],
+      "rowId": "00000000-0000-4000-8000-000000000015",
+      "stakes": "casual",
+      "userId": "00000000-0000-4000-8000-000000000016",
+      "username": "player_l"
+    },
+    {
+      "createdAt": 1798555103899,
+      "formats": [
+        "duel-commander"
+      ],
+      "intents": [
+        {
+          "format": "duel-commander",
+          "length": "any",
+          "stakes": "casual"
+        }
+      ],
+      "length": "any",
+      "ranked": false,
+      "rankedFormats": [],
+      "rowId": "00000000-0000-4000-8000-000000000017",
+      "stakes": "casual",
+      "userId": "00000000-0000-4000-8000-000000000018",
+      "username": "player_m"
+    },
+    {
+      "createdAt": 1798555114401,
+      "formats": [
+        "duel-commander"
+      ],
+      "intents": [
+        {
+          "format": "duel-commander",
+          "length": "any",
+          "stakes": "ranked"
+        }
+      ],
+      "length": "any",
+      "ranked": true,
+      "rankedFormats": [
+        "duel-commander"
+      ],
+      "rowId": "00000000-0000-4000-8000-000000000019",
+      "stakes": "ranked"
+    },
+    {
+      "createdAt": 1798555125424,
+      "formats": [
+        "Pauper"
+      ],
+      "intents": [
+        {
+          "format": "Pauper",
+          "length": "any",
+          "stakes": "ranked"
+        }
+      ],
+      "length": "any",
+      "ranked": true,
+      "rankedFormats": [
+        "Pauper"
+      ],
+      "rowId": "00000000-0000-4000-8000-000000000020",
+      "stakes": "ranked"
+    },
+    {
+      "createdAt": 1798555127937,
+      "formats": [
+        "Legacy"
+      ],
+      "intents": [
+        {
+          "format": "Legacy",
+          "length": "standard",
+          "stakes": "ranked"
+        }
+      ],
+      "length": "standard",
+      "ranked": true,
+      "rankedFormats": [
+        "Legacy"
+      ],
+      "rowId": "00000000-0000-4000-8000-000000000021",
+      "stakes": "ranked"
+    },
+    {
+      "createdAt": 1798555128745,
+      "formats": [
+        "Premodern"
+      ],
+      "intents": [
+        {
+          "format": "Premodern",
+          "length": "any",
+          "stakes": "casual"
+        }
+      ],
+      "length": "any",
+      "ranked": false,
+      "rankedFormats": [],
+      "rowId": "00000000-0000-4000-8000-000000000022",
+      "stakes": "casual",
+      "userId": "00000000-0000-4000-8000-000000000023",
+      "username": "player_n"
+    },
+    {
+      "createdAt": 1798555131234,
+      "formats": [
+        "Pioneer"
+      ],
+      "intents": [
+        {
+          "format": "Pioneer",
+          "length": "quick",
+          "stakes": "casual"
+        }
+      ],
+      "length": "quick",
+      "ranked": false,
+      "rankedFormats": [],
+      "rowId": "00000000-0000-4000-8000-000000000024",
+      "stakes": "casual",
+      "userId": "00000000-0000-4000-8000-000000000025",
+      "username": "player_o"
+    }
+  ],
+  "you": null
+}

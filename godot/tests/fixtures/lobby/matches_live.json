@@ -1,0 +1,79 @@
+{
+  "games": [
+    {
+      "createdAt": "2026-12-29T13:58:46.469Z",
+      "format": "constructed",
+      "formatId": "casual",
+      "matchId": "00000000-0000-4000-8000-000000000012",
+      "participants": [
+        {
+          "username": "player_f"
+        },
+        {
+          "username": "player_g"
+        }
+      ],
+      "player1": {
+        "username": "player_f"
+      },
+      "player2": {
+        "username": "player_g"
+      },
+      "spectatorCount": 0,
+      "startedAt": "2026-12-29T13:58:46.622Z",
+      "watchable": true
+    },
+    {
+      "createdAt": "2026-12-29T14:02:08.096Z",
+      "format": "commander",
+      "formatId": "Commander",
+      "matchId": "00000000-0000-4000-8000-000000000013",
+      "participants": [
+        {
+          "username": "player_x"
+        },
+        {
+          "username": "player_h"
+        },
+        {
+          "username": "player_x"
+        },
+        {
+          "username": "player_i"
+        }
+      ],
+      "player1": {
+        "username": "player_x"
+      },
+      "player2": {
+        "username": "player_h"
+      },
+      "spectatorCount": 1,
+      "startedAt": "2026-12-29T14:02:08.507Z",
+      "watchable": true
+    },
+    {
+      "createdAt": "2026-12-29T14:07:27.860Z",
+      "format": "constructed",
+      "formatId": "Pauper",
+      "matchId": "00000000-0000-4000-8000-000000000014",
+      "participants": [
+        {
+          "username": "player_j"
+        },
+        {
+          "username": "player_k"
+        }
+      ],
+      "player1": {
+        "username": "player_j"
+      },
+      "player2": {
+        "username": "player_k"
+      },
+      "spectatorCount": 0,
+      "startedAt": "2026-12-29T14:07:28.028Z",
+      "watchable": true
+    }
+  ]
+}

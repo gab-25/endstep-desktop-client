@@ -1,0 +1,12 @@
+{
+  "entityEpoch": {
+    "entity": "lobby:00000000-0000-4000-8000-000000000029",
+    "epoch": 1800
+  },
+  "payload": {
+    "lobbyId": "00000000-0000-4000-8000-000000000029"
+  },
+  "protocolVersion": 1,
+  "timestamp": 1798555211378,
+  "type": "LOBBY_KICKED"
+}

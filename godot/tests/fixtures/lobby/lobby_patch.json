@@ -1,0 +1,40 @@
+{
+  "blindPairing": false,
+  "config": {
+    "aiOpponent": true,
+    "allowSpectators": true,
+    "botSeats": [
+      {
+        "deckId": "00000000-0000-4000-8000-000000000002",
+        "id": "bot-00000000-0000-4000-8000-000000000040"
+      }
+    ],
+    "format": "constructed",
+    "formatId": "casual",
+    "gamesPerMatch": 3,
+    "podSize": 4,
+    "ranked": false,
+    "rollbackEnabled": false,
+    "timeBankSeconds": 0,
+    "vsBot": false
+  },
+  "created_at": "2026-12-29T14:39:29.983Z",
+  "deckFormat": {},
+  "host_user_id": "00000000-0000-4000-8000-000000000028",
+  "id": "00000000-0000-4000-8000-000000000029",
+  "invite_code": "INVITE01",
+  "is_private": true,
+  "lastActiveAt": 1798555169983,
+  "name": "Recon table 2",
+  "podEventPossible": false,
+  "ready": [],
+  "seats": [
+    {
+      "seat_number": 0,
+      "user_id": "00000000-0000-4000-8000-000000000028",
+      "username": "player_a"
+    }
+  ],
+  "status": "waiting",
+  "visibility": "private"
+}

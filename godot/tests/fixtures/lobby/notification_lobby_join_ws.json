@@ -1,0 +1,16 @@
+{
+  "entityEpoch": {
+    "entity": "lobby:00000000-0000-4000-8000-000000000029",
+    "epoch": 1800
+  },
+  "payload": {
+    "body": "Recon table 2",
+    "kind": "lobby_join",
+    "link": "/lobby/00000000-0000-4000-8000-000000000029",
+    "tag": "lobby-join-00000000-0000-4000-8000-000000000029",
+    "title": "player_b joined your table"
+  },
+  "protocolVersion": 1,
+  "timestamp": 1798555213844,
+  "type": "NOTIFICATION"
+}

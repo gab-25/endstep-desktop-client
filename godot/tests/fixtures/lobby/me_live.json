@@ -1,0 +1,22 @@
+{
+  "claims": {
+    "draftSeat": false,
+    "liveMatch": false,
+    "lobbySeat": false,
+    "queued": false,
+    "tournament": false
+  },
+  "drafts": [],
+  "features": {
+    "baseLists": false,
+    "outOfGameSignals": true,
+    "presenceKeys": true,
+    "presenceListRetired": false
+  },
+  "lobbies": [],
+  "matches": [],
+  "pollMs": null,
+  "queue": null,
+  "tables": [],
+  "v": 1
+}

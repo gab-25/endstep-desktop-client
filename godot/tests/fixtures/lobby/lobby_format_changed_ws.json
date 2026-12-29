@@ -1,0 +1,15 @@
+{
+  "entityEpoch": {
+    "entity": "lobby:00000000-0000-4000-8000-000000000029",
+    "epoch": 1800
+  },
+  "payload": {
+    "decksUnconfirmed": [],
+    "formatDisplayName": "Pauper",
+    "formatId": "Pauper",
+    "lobbyId": "00000000-0000-4000-8000-000000000029"
+  },
+  "protocolVersion": 1,
+  "timestamp": 1798555181474,
+  "type": "LOBBY_FORMAT_CHANGED"
+}

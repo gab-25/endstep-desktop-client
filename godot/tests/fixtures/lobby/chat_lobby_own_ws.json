@@ -1,0 +1,13 @@
+{
+  "payload": {
+    "clientMessageId": "00000000-0000-4000-8000-000000000042",
+    "lobbyId": "00000000-0000-4000-8000-000000000029",
+    "message": "hello table",
+    "messageId": "00000000-0000-4000-8000-000000000031",
+    "senderRole": "player",
+    "userId": "00000000-0000-4000-8000-000000000028",
+    "username": "player_a"
+  },
+  "timestamp": 1798555205049,
+  "type": "CHAT"
+}

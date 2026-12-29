@@ -1,0 +1,33 @@
+{
+  "claims": {
+    "draftSeat": false,
+    "liveMatch": true,
+    "lobbySeat": false,
+    "queued": false,
+    "tournament": false
+  },
+  "drafts": [],
+  "features": {
+    "baseLists": false,
+    "outOfGameSignals": true,
+    "presenceKeys": true,
+    "presenceListRetired": false
+  },
+  "lobbies": [],
+  "matches": [
+    {
+      "createdAt": "2026-12-29T14:40:39.338Z",
+      "dbId": null,
+      "format": "constructed",
+      "formatId": "casual",
+      "id": "00000000-0000-4000-8000-000000000005",
+      "myPlayerIndex": 0,
+      "opponentUsername": "Forge AI",
+      "started": true
+    }
+  ],
+  "pollMs": null,
+  "queue": null,
+  "tables": [],
+  "v": 1
+}

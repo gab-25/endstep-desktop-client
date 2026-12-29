@@ -1,0 +1,130 @@
+[
+  {
+    "displayName": "Pauper",
+    "formatId": "Pauper",
+    "gamesPerMatch": 3,
+    "season": {
+      "algorithmVersion": 2,
+      "closedAt": null,
+      "endsAt": "2027-01-04T18:29:25.580Z",
+      "formatId": null,
+      "id": "00000000-0000-4000-8000-000000000026",
+      "name": "Season 2",
+      "ordinal": 2,
+      "startsAt": "2026-11-04T18:29:25.580Z"
+    },
+    "timeBankSeconds": 1500
+  },
+  {
+    "displayName": "Modern",
+    "formatId": "Modern",
+    "gamesPerMatch": 3,
+    "season": {
+      "algorithmVersion": 2,
+      "closedAt": null,
+      "endsAt": "2027-01-04T18:29:25.580Z",
+      "formatId": null,
+      "id": "00000000-0000-4000-8000-000000000026",
+      "name": "Season 2",
+      "ordinal": 2,
+      "startsAt": "2026-11-04T18:29:25.580Z"
+    },
+    "timeBankSeconds": 1500
+  },
+  {
+    "displayName": "Legacy",
+    "formatId": "Legacy",
+    "gamesPerMatch": 3,
+    "season": {
+      "algorithmVersion": 2,
+      "closedAt": null,
+      "endsAt": "2027-01-04T18:29:25.580Z",
+      "formatId": null,
+      "id": "00000000-0000-4000-8000-000000000026",
+      "name": "Season 2",
+      "ordinal": 2,
+      "startsAt": "2026-11-04T18:29:25.580Z"
+    },
+    "timeBankSeconds": 1500
+  },
+  {
+    "displayName": "Canadian Highlander",
+    "formatId": "canadian-highlander",
+    "gamesPerMatch": 3,
+    "season": {
+      "algorithmVersion": 2,
+      "closedAt": null,
+      "endsAt": "2027-03-01T00:00:00.000Z",
+      "formatId": "canadian-highlander",
+      "id": "00000000-0000-4000-8000-000000000027",
+      "name": "Season 3",
+      "ordinal": 3,
+      "startsAt": "2026-11-30T19:40:37.623Z"
+    },
+    "timeBankSeconds": 1500
+  },
+  {
+    "displayName": "Duel Commander",
+    "formatId": "duel-commander",
+    "gamesPerMatch": 3,
+    "season": {
+      "algorithmVersion": 2,
+      "closedAt": null,
+      "endsAt": "2027-01-04T18:29:25.580Z",
+      "formatId": null,
+      "id": "00000000-0000-4000-8000-000000000026",
+      "name": "Season 2",
+      "ordinal": 2,
+      "startsAt": "2026-11-04T18:29:25.580Z"
+    },
+    "timeBankSeconds": 1500
+  },
+  {
+    "displayName": "Premodern",
+    "formatId": "Premodern",
+    "gamesPerMatch": 3,
+    "season": {
+      "algorithmVersion": 2,
+      "closedAt": null,
+      "endsAt": "2027-01-04T18:29:25.580Z",
+      "formatId": null,
+      "id": "00000000-0000-4000-8000-000000000026",
+      "name": "Season 2",
+      "ordinal": 2,
+      "startsAt": "2026-11-04T18:29:25.580Z"
+    },
+    "timeBankSeconds": 1500
+  },
+  {
+    "displayName": "Ranked Draft",
+    "formatId": "ranked-draft",
+    "gamesPerMatch": 3,
+    "season": {
+      "algorithmVersion": 2,
+      "closedAt": null,
+      "endsAt": "2027-01-04T18:29:25.580Z",
+      "formatId": null,
+      "id": "00000000-0000-4000-8000-000000000026",
+      "name": "Season 2",
+      "ordinal": 2,
+      "startsAt": "2026-11-04T18:29:25.580Z"
+    },
+    "timeBankSeconds": 1500
+  },
+  {
+    "displayName": "Vintage",
+    "formatId": "Vintage",
+    "gamesPerMatch": 3,
+    "season": {
+      "algorithmVersion": 2,
+      "closedAt": null,
+      "endsAt": "2027-01-04T18:29:25.580Z",
+      "formatId": null,
+      "id": "00000000-0000-4000-8000-000000000026",
+      "name": "Season 2",
+      "ordinal": 2,
+      "startsAt": "2026-11-04T18:29:25.580Z"
+    },
+    "timeBankSeconds": 1500
+  }
+]
