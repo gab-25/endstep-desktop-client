@@ -68,6 +68,8 @@ var _spec: SpectateSession = null # ingresso e uscita dello spettatore
 ## caduta la connessione da cui è partita.
 var _action_unconfirmed := false
 var _action_lost := false
+## PING "action_lost" in attesa nel solo principale: la risposta vale anche con lo stesso seq.
+var _lost_ping_asked := false
 var _last_resync := -1
 var _last_via_main := false # l'ultima azione è partita dal principale
 var _refresh_asked := false
@@ -124,6 +126,7 @@ func attach(id: String) -> void:
 	_leave_spectate()
 	_action_unconfirmed = false
 	_action_lost = false
+	_lost_ping_asked = false
 	match_id = id
 	_ended = false
 	_main_only = false
@@ -157,6 +160,7 @@ func spectate(id: String) -> void:
 	_leave_spectate()
 	_action_unconfirmed = false
 	_action_lost = false
+	_lost_ping_asked = false
 	match_id = id
 	spectating = true
 	_ended = false
@@ -396,6 +400,12 @@ func _on_main_ready(is_ready: bool) -> void:
 		return
 	if is_ready and _waiting_main and not _ended:
 		_request_ticket()
+	elif is_ready and not _ended and _main_only and _action_lost:
+		# Risposta partita dal principale e persa con lui: lo stato non è cambiato e il server non
+		# lo ripete da solo. Un solo PING, la cui risposta vale anche con lo stesso seq.
+		_lost_ping_asked = true
+		_last_resync = -1
+		_request_resync("action_lost")
 	elif is_ready and not _ended and not _main_only and _game != null and status == "live":
 		# Come il sito dopo una riconnessione del principale: si dichiara di nuovo il socket di
 		# partita e (in più rispetto al sito, che aspetta il timer) si rinnova subito `acts`, che dal
@@ -403,6 +413,8 @@ func _on_main_ready(is_ready: bool) -> void:
 		_main.send("GAME_ATTACH_STATE", {"matchId": match_id, "attached": true})
 		_refresh_asked = false
 		_refresh_acts(true)
+		if _action_lost:
+			_ask_state_after_lost_action()
 
 
 func _on_main_envelope(msg: Dictionary) -> void:
@@ -473,8 +485,10 @@ func _handle_main(type: String, payload: Dictionary, id: String, seq: int = -1) 
 				_on_delta(payload, seq)
 		"GAME_STATE":
 			if _main_only:
-				if seq >= 0 and state != null and seq <= _last_seq:
+				# Dopo il PING "action_lost" vale anche lo stesso seq (come dopo un RESYNC).
+				if seq >= 0 and state != null and (seq < _last_seq or (seq == _last_seq and not _lost_ping_asked)):
 					return
+				_lost_ping_asked = false
 				var gs := GameState.from_dict(payload)
 				if gs != null:
 					_apply_state(gs, seq, true)
@@ -591,6 +605,17 @@ func _on_attached(info: Dictionary) -> void:
 		_main.send("GAME_ATTACH_STATE", {"matchId": match_id, "attached": true})
 	_start_refresh_timer()
 	_set_status("live")
+	if _action_lost:
+		_ask_state_after_lost_action()
+
+
+## Risposta persa con la connessione: se il server non l'ha ricevuta il suo stato non è cambiato e
+## dopo il riaggancio arriva con lo stesso seq, oppure non arriva. Un solo RESYNC sul socket di
+## partita: la risposta vale anche con lo stesso seq e riapre la richiesta. L'azione non si reinvia.
+func _ask_state_after_lost_action() -> void:
+	_game_resync_at = -1
+	_game_resync_tries = 0
+	_request_game_resync()
 
 
 # --- rinnovo di acts (sito: refreshTimer, REFRESH/REFRESHED) --------------------------
@@ -700,15 +725,18 @@ func _apply_state(gs: GameState, seq: int, full := true) -> void:
 			and prompt.prompt_version == _last_action_pv
 	_action_unconfirmed = false
 	_action_lost = false
+	_lost_ping_asked = false
 	if lost:
 		_last_action_pv = -1
 		Log.info("match: risposta persa con la connessione, richiesta di nuovo attiva")
 	state_changed.emit(gs)
-	if lost and not _prompt_differs(old, prompt):
+	if lost:
+		# Stesso promptVersion della risposta persa, anche se il testo è cambiato o prima non
+		# c'era una richiesta: è una riapertura, chi ascolta torna ad accettare una scelta.
 		prompt_reopened = true
 		prompt_changed.emit(prompt)
 		prompt_reopened = false
-	elif lost or _prompt_differs(old, prompt):
+	elif _prompt_differs(old, prompt):
 		prompt_changed.emit(prompt)
 
 

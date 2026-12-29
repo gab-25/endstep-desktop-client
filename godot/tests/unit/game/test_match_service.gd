@@ -681,21 +681,88 @@ func test_reattach_with_same_seq_restores_can_act() -> void:
 	assert_true(await _wait_for(func(): return server.count_of("ATTACH") == 2))
 	await get_tree().create_timer(0.2).timeout
 	assert_true(svc.can_act, "stesso seq: stato scartato ma diritto di agire ripristinato")
+	assert_eq(server.count_of("RESYNC"), 0, "senza azione persa nessun RESYNC")
 
 
-## I1: se la richiesta era già stata risposta, il riaggancio non la riattiva (niente doppio invio).
-func test_reattach_does_not_reenable_answered_prompt() -> void:
+## I1 e fix del Task 1 (fase 3): risposta inviata e connessione caduta prima di qualsiasi stato.
+## Se il server non l'ha ricevuta, dopo il riaggancio lo stato arriva con lo stesso seq: un solo
+## RESYNC, il cui stato vale anche con lo stesso seq, riapre la richiesta. Nessun reinvio.
+func test_reattach_same_seq_after_lost_action_reopens_after_resync() -> void:
 	await _go_live()
 	assert_true(svc.send_action({"type": "PASS_PRIORITY"}))
 	assert_true(await _wait_for(func(): return server.count_of("GAME_ACTION") == 1))
 	main.ticket_replies = [_ticket()]
+	var reopened := []
+	svc.prompt_changed.connect(func(_p): reopened.append(svc.prompt_reopened))
 	server.drop_all()
 	assert_true(await _wait_for(func(): return server.count_of("ATTACH") == 2))
-	assert_true(await _wait_for(func(): return svc.status == "live"))
-	await get_tree().create_timer(0.2).timeout
-	assert_false(svc.can_act)
-	assert_false(svc.send_action({"type": "PASS_PRIORITY"}))
+	assert_true(await _wait_for(func(): return svc.can_act))
+	assert_eq(svc._last_seq, BASE_SEQ, "stesso seq")
+	assert_eq(reopened, [true])
+	await get_tree().create_timer(0.3).timeout
+	assert_eq(server.count_of("RESYNC"), 1, "un solo RESYNC")
+	assert_eq(server.count_of("GAME_ACTION"), 1, "nessun reinvio")
+	assert_eq(main.count_of("GAME_ACTION"), 0)
+
+
+## Come sopra, ma l'ATTACH non porta nessuno stato: lo stato arriva solo come risposta al RESYNC.
+func test_reattach_without_state_after_lost_action_resyncs() -> void:
+	await _go_live()
+	assert_true(svc.send_action({"type": "PASS_PRIORITY"}))
+	assert_true(await _wait_for(func(): return server.count_of("GAME_ACTION") == 1))
+	server.replies["ATTACH"] = [
+		'{"type":"ATTACHED","payload":{"matchId":"m1","audience":"0","engine":"forge","acts":true}}']
+	server.replies["RESYNC"] = ['{"type":"GAME_STATE","seq":%d,"payload":%s}' % [BASE_SEQ, _fixture()]]
+	main.ticket_replies = [_ticket()]
+	server.drop_all()
+	assert_true(await _wait_for(func(): return server.count_of("RESYNC") == 1))
+	assert_true(await _wait_for(func(): return svc.can_act))
+	await get_tree().create_timer(0.3).timeout
+	assert_eq(server.count_of("RESYNC"), 1)
 	assert_eq(server.count_of("GAME_ACTION"), 1)
+	assert_true(svc.send_action({"type": "PASS_PRIORITY"}), "nuova scelta dell'utente")
+	assert_false(svc.send_action({"type": "PASS_PRIORITY"}))
+
+
+## Solo principale: risposta partita dal principale, che cade e torna. Un PING "action_lost", la cui
+## risposta vale anche con lo stesso seq, riapre la richiesta. Nessun reinvio.
+func test_main_only_lost_action_pings_and_reopens_same_seq() -> void:
+	svc.resync_jitter_ms = 0
+	await _enter_main_only()
+	svc.local_seat = 0
+	main.emit_env("GAME_STATE", JSON.parse_string(_fixture()), "m1", 50)
+	assert_true(svc.can_act)
+	assert_true(svc.send_action({"type": "PASS_PRIORITY"}))
+	assert_eq(main.count_of("GAME_ACTION"), 1)
+	var pings := main.count_of("PING")
+	main.ready_changed.emit(false)
+	main.ready_changed.emit(true)
+	assert_true(await _wait_for(func(): return main.count_of("PING") == pings + 1))
+	var p: Dictionary = main.sent.filter(func(m): return m["type"] == "PING").back()["payload"]
+	assert_eq(p["cause"], "action_lost")
+	assert_eq(int(p["seq"]), 50)
+	var reopened := []
+	svc.prompt_changed.connect(func(_p): reopened.append(svc.prompt_reopened))
+	main.emit_env("GAME_STATE", JSON.parse_string(_fixture()), "m1", 50)
+	assert_true(svc.can_act)
+	assert_eq(reopened, [true])
+	main.emit_env("GAME_STATE", JSON.parse_string(_fixture()), "m1", 50)
+	assert_eq(reopened, [true], "lo stesso seq vale una volta sola")
+	assert_eq(main.count_of("GAME_ACTION"), 1, "nessun reinvio")
+
+
+## Senza azione persa la riconnessione del principale non manda PING.
+func test_main_only_reconnect_without_lost_action_no_ping() -> void:
+	svc.resync_jitter_ms = 0
+	await _enter_main_only()
+	svc.local_seat = 0
+	main.emit_env("GAME_STATE", JSON.parse_string(_fixture()), "m1", 50)
+	assert_true(await _wait_for(func(): return main.count_of("PING") >= 1))
+	var pings := main.count_of("PING")
+	main.ready_changed.emit(false)
+	main.ready_changed.emit(true)
+	await get_tree().create_timer(0.2).timeout
+	assert_eq(main.count_of("PING"), pings)
 
 
 func _attach_states() -> Array:
@@ -942,3 +1009,25 @@ func test_same_prompt_without_disconnect_not_reannounced() -> void:
 	server.send_all('{"type":"GAME_STATE","seq":%d,"payload":%s}' % [BASE_SEQ + 1, _fixture()])
 	assert_true(await _wait_for(func(): return svc._last_seq == BASE_SEQ + 1))
 	assert_signal_not_emitted(svc, "prompt_changed")
+
+
+## Riapertura anche se il testo della richiesta è cambiato (stesso tipo e promptVersion): con
+## prompt_changed senza prompt_reopened il controller terrebbe la scelta già inviata.
+func test_lost_action_reopens_even_with_changed_message() -> void:
+	await _go_live()
+	assert_true(svc.send_action({"type": "PASS_PRIORITY"}))
+	assert_true(await _wait_for(func(): return server.count_of("GAME_ACTION") == 1))
+	var d: Dictionary = JSON.parse_string(_fixture())
+	d["pendingAction"]["message"] = "Altro testo"
+	server.replies["ATTACH"] = [
+		'{"type":"ATTACHED","payload":{"matchId":"m1","audience":"0","engine":"forge","acts":true}}',
+		'{"type":"GAME_STATE","seq":%d,"payload":%s}' % [BASE_SEQ + 1, JSON.stringify(d)],
+	]
+	main.ticket_replies = [_ticket()]
+	var reopened := []
+	svc.prompt_changed.connect(func(_p): reopened.append(svc.prompt_reopened))
+	server.drop_all()
+	assert_true(await _wait_for(func(): return svc._last_seq == BASE_SEQ + 1))
+	assert_true(svc.can_act)
+	assert_eq(reopened, [true])
+	assert_eq(server.count_of("GAME_ACTION"), 1)
