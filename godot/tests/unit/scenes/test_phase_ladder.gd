@@ -1,7 +1,7 @@
 extends GutTest
 ## Scala delle fasi condivisa (mockup-partita-fasi-arena-h9, combattimento sempre esploso): 9
 ## icone sopra il bottone principale, stop arancioni/blu con il giro dei clic, gruppi inizio e
-## fine, scala aperta sui 12 passaggi (mouse o tasto L), NEXT con la destinazione, ▶▶ per passare
+## fine, scala aperta sui 12 passaggi (mouse o tasto L), NEXT con la destinazione (F4 nel suggerimento) per passare
 ## il turno, sola lettura per spettatori e replay, nessuna sovrapposizione con barra, mano e pila.
 
 const SettingsScript := preload("res://src/services/settings.gd")
@@ -374,21 +374,26 @@ func _pass_turn_button(bar: DecisionBar) -> Button:
 	return null
 
 
-func test_pass_turn_button_yields_the_turn() -> void:
+func test_no_pass_turn_button_and_f4_hint() -> void:
 	var feed := _live(1)
 	var t := _table(feed)
 	var ctl := _controller(feed, t, _settings())
 	feed.push(_state(2, "1", "MAIN1", 0, _priority(20)))
 	var bar := ctl.decision_bar()
-	var ff := _pass_turn_button(bar)
-	assert_not_null(ff, "▶▶ accanto a NEXT")
-	assert_eq(ff.tooltip_text, "Pass turn")
-	assert_false(ff.disabled)
-	ff.pressed.emit()
+	assert_null(_pass_turn_button(bar), "niente ▶▶: il sito non ce l'ha")
+	assert_string_contains(bar.primary_button().tooltip_text, "F4")
+
+
+func test_pass_turn_yields_the_turn() -> void:
+	var feed := _live(1)
+	var t := _table(feed)
+	var ctl := _controller(feed, t, _settings())
+	feed.push(_state(2, "1", "MAIN1", 0, _priority(20)))
+	var bar := ctl.decision_bar()
+	ctl.pass_turn()
 	assert_eq(feed.sent, [GameActions.pass_priority()], "un solo passaggio")
 	assert_true(ctl.yield_turn)
 	assert_eq(bar.message_text(), "Auto-passing")
-	ff.pressed.emit()
 	ctl.pass_turn()
 	assert_eq(feed.sent.size(), 1, "mai due invii per la stessa richiesta")
 	# Priorità successiva nello stesso turno: passa da sola, una volta.

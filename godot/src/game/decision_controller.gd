@@ -35,7 +35,7 @@ extends Node
 ## Spettatori e replay: scala in sola lettura, senza puntini.
 ##
 ## Priorità: il bottone principale è NEXT, con sotto dove porta il passaggio (`next_hint`, dalla
-## fase successiva del turno, non dagli stop). Accanto ▶▶ "Pass turn" accende la cessione locale
+## fase successiva del turno, non dagli stop). Niente ▶▶ (il sito non lo ha): `pass_turn()` accende la cessione locale
 ## del turno (come F4): ogni PRIORITY fino alla fine del turno riceve un solo PASS_PRIORITY.
 
 const DECISION_BAR := preload("res://scenes/game/decision_bar.tscn")
@@ -607,9 +607,9 @@ func _render() -> void:
 					buttons.append({"label": tr("Play %s%s") % [Card.to_str(o.get("name")),
 							" (%s)" % _zone_name(zone) if zone != "" else ""],
 						"action": func() -> void: _play(id)})
-			buttons.append({"label": "", "icon": "pass_turn", "tooltip": tr("Pass turn"),
-				"action": pass_turn})
+			# Niente ▶▶: il sito non ha il bottone, la cessione del turno resta su F4.
 			buttons.append({"label": tr("NEXT"), "primary": true, "hint": _next_hint(has_stack),
+				"tooltip": tr("Space: pass priority · F4: pass until end of turn"),
 				"action": func() -> void: _send(GameActions.pass_priority())})
 		"PAY_MANA":
 			for id in _option_ids():
@@ -1068,7 +1068,7 @@ func _set_auto_pass(mode: String) -> void:
 	_show_auto_status()
 
 
-## ▶▶ "Pass turn": cessione locale fino alla fine del turno in corso (come F4, ma solo accesa).
+## Cessione locale fino alla fine del turno in corso (come F4, ma solo accesa).
 ## Passa subito la priorità in corso; le richieste che non sono PRIORITY si mostrano lo stesso.
 func pass_turn() -> void:
 	if not _active() or yield_turn:
