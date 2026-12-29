@@ -48,6 +48,13 @@ const ACTIVITY_CACHE_MAX := 32
 static func clear_caches() -> void:
 	_pins_cache.clear()
 	_activity_cache.clear()
+	_last_decks_cache.clear()
+
+
+## `GET /api/me/last-decks` → `{lastDecks: [{bucket, formatId, deckId}]}` (`ve` di useAuth): l'ultimo
+## deck usato per formato. Una lettura per sessione (il sito la tiene 5 min, `lastDecks`).
+const LAST_DECKS_PATH := "/api/me/last-decks"
+static var _last_decks_cache: Dictionary = {} # id utente -> Array
 
 var screen: PlayScreen
 
@@ -76,6 +83,9 @@ var _gap_text := ""
 var _gap_editing := false
 ## Deck proposti per il bot quando l'elenco dei deck era vuoto (id -> dizionario di BotMatch).
 var _bot_choices: Dictionary = {}
+## Ultimi deck per formato (null finché non letti) e precompilazione già fatta (`z` del sito).
+var _last_decks: Variant = null
+var _last_applied := false
 var _shown: Array = [null] # mai uguale al primo elenco, anche vuoto
 
 var _grid: CardGrid
@@ -407,6 +417,7 @@ func _ready() -> void:
 	if ses != null and ses.has_signal("signed_out"):
 		ses.signed_out.connect(_on_signed_out)
 	_load_pins()
+	_load_last_decks()
 	_schedule_activity()
 	refresh()
 
@@ -477,6 +488,12 @@ func _build() -> void:
 	_gap_box = _chip_group("rating_range", tr("Opponents within"), [])
 	opts.add_child(_gap_box)
 	var gline: HBoxContainer = _gap_box.get_meta("line")
+	var pm := Label.new()
+	pm.text = "±"
+	pm.add_theme_font_size_override("font_size", 13)
+	pm.add_theme_color_override("font_color", PlayScreen.DIM)
+	pm.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	gline.add_child(pm)
 	_gap_edit = LineEdit.new()
 	_gap_edit.placeholder_text = tr("other")
 	_gap_edit.max_length = 4
@@ -1094,6 +1111,8 @@ func _changed() -> void:
 
 
 func _on_find() -> void:
+	# "Find match" non prende il focus: un gap scritto senza Invio va confermato qui.
+	_commit_gap()
 	if not can_find():
 		return
 	var sel := []
@@ -1266,6 +1285,69 @@ func _load_pins() -> void:
 	_pins_cache[uid] = _pins
 	_pins_ready = true
 	refresh()
+
+
+func _load_last_decks() -> void:
+	var uid := _user_id()
+	if _last_decks_cache.has(uid):
+		_last_decks = _last_decks_cache[uid]
+		return
+	var a := _api()
+	if a == null:
+		return
+	var r: ApiResult = await a.request(HTTPClient.METHOD_GET, LAST_DECKS_PATH)
+	if not is_instance_valid(self):
+		return
+	var list: Array = []
+	if r.ok and r.data is Dictionary and r.data.get("lastDecks") is Array:
+		for e in r.data["lastDecks"]:
+			if e is Dictionary and str(e.get("deckId", "")) != "":
+				list.append(e)
+		_last_decks_cache[uid] = list
+	else:
+		# Come il sito (`R([])` su errore): niente precompilazione, nessun nuovo tentativo.
+		Log.warn("play: last-decks non letti (HTTP %d, %s)" % [r.status, r.error])
+	_last_decks = list
+	refresh()
+
+
+## Precompila i deck dall'ultimo usato (`z` del sito), una volta, con coda, deck e ultimi deck letti:
+## per ogni formato senza un deck valido scelto si prende quello dello stesso bucket e formatId,
+## se esiste ancora; un deck scelto che non esiste più si toglie.
+func _apply_last_decks() -> bool:
+	if _last_applied or not (_last_decks is Array) or not queue_loaded() or not _decks_loaded():
+		return false
+	_last_applied = true
+	var ids := {}
+	for d in _deck_list():
+		if d is Deck:
+			ids[d.id] = true
+	var changed := false
+	for o in options():
+		var id := str(o["id"])
+		var cur := str(_deck_of.get(id, ""))
+		if cur != "" and ids.has(cur):
+			continue
+		var hit: Variant = null
+		for e in _last_decks:
+			if str(e.get("bucket", "")) == str(o.get("bucket", "constructed")) \
+					and str(e.get("formatId", "")) == str(o.get("formatId", id)):
+				hit = e
+				break
+		if hit != null and ids.has(str(hit["deckId"])):
+			_deck_of[id] = str(hit["deckId"])
+			changed = true
+		elif cur != "":
+			_deck_of.erase(id)
+			changed = true
+	return changed
+
+
+func _decks_loaded() -> bool:
+	var d: Node = screen.decks
+	if d != null and d.has_method("list_age"):
+		return d.list_age() < INF
+	return not _deck_list().is_empty()
 
 
 func _set_pin(id: String, on: bool) -> void:
@@ -1462,6 +1544,9 @@ func _rating(id: String) -> int:
 
 func refresh() -> void:
 	if _grid == null:
+		return
+	if _apply_last_decks():
+		_changed()
 		return
 	if _pending_preselect != "" and _deck(_pending_preselect) != null:
 		preselect(_pending_preselect)

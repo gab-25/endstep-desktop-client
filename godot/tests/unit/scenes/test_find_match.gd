@@ -667,3 +667,55 @@ func test_caches_cleared_and_bounded() -> void:
 	session.signed_out.emit()
 	assert_eq(f.activity_cache_size(), 0)
 	assert_eq(FindMatchPanel._pins_cache, {})
+
+
+## "Find match" non prende il focus: il gap scritto senza Invio parte lo stesso (fix round 2).
+func test_find_commits_typed_gap() -> void:
+	var f := _panel()
+	f.format_card("Pauper").toggle_requested.emit()
+	var e := f.gap_edit()
+	e.text = "300"
+	e.text_changed.emit("300")
+	f.find_button().pressed.emit()
+	await wait_process_frames(1)
+	assert_eq(mm.joins.size(), 1)
+	var j: Dictionary = mm.joins[0]
+	assert_eq(j["rating_range"], 300)
+	var body := MatchmakingScript.queue_body(j["selection"], j["stakes"], j["length"], j["rating_range"],
+		j["ladder"])
+	assert_eq(body["ratingRange"], {"Pauper": 300})
+	assert_eq(settings.get_value("play", "rating_range"), 300)
+
+
+## `GET /api/me/last-decks` precompila i formati senza un deck valido (`ra`/`z` del sito), una
+## lettura per sessione, di nuovo dopo l'uscita dall'account.
+func test_last_decks_prefill() -> void:
+	var http := FakeHttpServer.new()
+	add_child_autofree(http)
+	http.start()
+	http.set_route("/api/me/format-pins", 200, JSON.stringify({"pins": null}), ["Content-Type: application/json"])
+	http.set_route("/api/me/last-decks", 200, JSON.stringify({"lastDecks": [
+		{"bucket": "constructed", "formatId": "Modern", "deckId": "d2"},
+		{"bucket": "constructed", "formatId": "Pauper", "deckId": "d4"},
+		{"bucket": "commander", "formatId": "Commander", "deckId": "gone"},
+	]}), ["Content-Type: application/json"])
+	session.api = ApiClient.new()
+	session.api.base_url = http.url()
+	session.add_child(session.api)
+	settings.set_value("play", "decks", {"Pauper": "d1", "Premodern": "zzz"})
+	play = _make()
+	var f := _panel()
+	var n := func() -> int:
+		return http.requests.filter(func(r): return r["path"] == "/api/me/last-decks").size()
+	assert_true(await wait_until(func() -> bool: return f.deck_for("Modern") == "d2", 3.0))
+	assert_eq(f.deck_for("Pauper"), "d1", "un deck valido già scelto resta")
+	assert_eq(f.deck_for("Commander"), "", "il deck dell'ultima partita non esiste più")
+	assert_eq(settings.get_value("play", "decks"), {"Pauper": "d1", "Modern": "d2"},
+		"il deck sparito si toglie, il precompilato si salva")
+	assert_eq(n.call(), 1)
+	play = _make()
+	await wait_process_frames(5)
+	assert_eq(n.call(), 1, "una lettura per sessione")
+	session.signed_out.emit()
+	play = _make()
+	assert_true(await wait_until(func() -> bool: return n.call() == 2, 3.0), "dopo l'uscita si rilegge")
