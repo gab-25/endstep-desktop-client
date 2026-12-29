@@ -13,7 +13,6 @@ const SECRET_KEYS := [
 	"cookie", "set-cookie", "authorization",
 	"access_token", "refresh_token", "token", "accesstoken", "refreshtoken",
 ]
-const HEADER_NAMES := ["cookie", "set-cookie", "authorization"]
 
 static var _url_re: RegEx = _compile("(?i)ticket=[^&#\\s]*")
 static var _token_re: RegEx = _compile("(est1|ecb1)\\.[A-Za-z0-9._\\-]+")

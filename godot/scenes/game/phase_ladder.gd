@@ -35,7 +35,6 @@ const KEYS := ["UNTAP", "UPKEEP", "DRAW", "MAIN1", "BEGIN_COMBAT", "DECLARE_ATTA
 		"CLEANUP"]
 ## Fasi del turno (indici in KEYS): inizio, principale 1, combattimento, principale 2, fine.
 const GROUPS := [[0, 1, 2], [3], [4, 5, 6, 7, 8, 9], [10], [11, 12]]
-const GROUP_LABELS := ["Beginning", "Main 1", "Combat", "Main 2", "End"]
 ## Icone della scala chiusa (indici in KEYS): combattimento sempre esploso.
 const MINI := [[0, 1, 2], [3], [4], [5], [6], [7], [8], [9], [10], [11, 12]]
 const MINI_LABELS := ["Beginning", "Main 1", "Begin Combat", "Attackers", "Blockers", "1st Strike",

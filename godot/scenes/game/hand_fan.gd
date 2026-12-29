@@ -19,6 +19,9 @@ const ANGLE_STEP := 4.0
 const ARC := 640.0 / 150.0
 ## Parte della carta sotto il bordo inferiore del controllo (70 px).
 const HIDDEN := 70.0 / 150.0
+## Con `whole_cards` le carte, tutte dentro il controllo, sono un po' più piccole: salgono meno
+## sopra le terre del campo di battaglia.
+const WHOLE_SCALE := 0.85
 ## Origine della rotazione e dell'ingrandimento: 140% dell'altezza dall'alto, cioè 0,9 altezze
 ## sotto il centro della carta (transform-origin: 50% 140%).
 const PIVOT_BELOW := 0.9
@@ -39,6 +42,14 @@ var flipped: bool = false
 var card_height: float = 0.78
 ## Solo `flipped`: sovrapposizione tra carte vicine (frazione della larghezza visibile per carta).
 var overlap: float = OVERLAP
+## Mano in basso tutta dentro il controllo, niente sotto il bordo inferiore (replay: sotto c'è
+## la barra dei comandi).
+var whole_cards: bool = false:
+	set(v):
+		if v == whole_cards:
+			return
+		whole_cards = v
+		_layout(false)
 
 var _views: Array[CardView] = []
 var _base: Dictionary = {} # CardView -> {pos, rot, scale}
@@ -97,12 +108,12 @@ func hovered_card() -> CardView:
 ## Posizioni delle carte della mano in basso (funzione pura, per il layout e i test). `n` carte in
 ## un controllo `area`; `hovered` è l'indice della carta sotto il mouse (-1 nessuna). Per ogni
 ## carta: `center` (coordinate del controllo), `rot` in gradi, `width` in pixel (già ingrandita),
-## `dim` (true se va scurita).
-static func fan_slots(n: int, area: Vector2, hovered := -1, half_limit := INF) -> Array:
+## `dim` (true se va scurita). `whole`: niente sotto il bordo inferiore, nemmeno le carte ruotate.
+static func fan_slots(n: int, area: Vector2, hovered := -1, half_limit := INF, whole := false) -> Array:
 	var out: Array = []
 	if n <= 0:
 		return out
-	var w := area.y * CARD_W
+	var w := area.y * CARD_W * (WHOLE_SCALE if whole else 1.0)
 	var h := w * CardView.DEFAULT_SIZE.y / CardView.DEFAULT_SIZE.x
 	var step := minf(ANGLE_STEP, 2.0 * MAX_ANGLE / maxf(n - 1, 1))
 	var mid := (n - 1) / 2.0
@@ -120,6 +131,11 @@ static func fan_slots(n: int, area: Vector2, hovered := -1, half_limit := INF) -
 		spacing = minf(spacing, (half - extra) / mid)
 	spacing = maxf(spacing, w * 0.15)
 	var y0 := area.y + HIDDEN * w - h / 2.0
+	if whole:
+		# La carta più bassa è quella più ruotata: il suo angolo inferiore tocca il bordo.
+		var re := deg_to_rad(step * mid)
+		var drop := (PIVOT_BELOW * h + ARC * w) * (1.0 - cos(re))
+		y0 = area.y - drop - (w / 2.0 * sin(re) + h / 2.0 * cos(re))
 	var shift := NEIGHBOUR_SHIFT * w
 	for i in n:
 		var d := i - mid
@@ -147,9 +163,9 @@ func _layout(animate := false) -> void:
 	if flipped:
 		_layout_backs()
 		return
-	var rest := fan_slots(n, size, -1, max_half)
+	var rest := fan_slots(n, size, -1, max_half, whole_cards)
 	var hi := _views.find(_hovered) if _hovered != null else -1
-	var now := fan_slots(n, size, hi, max_half) if hi >= 0 else rest
+	var now := fan_slots(n, size, hi, max_half, whole_cards) if hi >= 0 else rest
 	for i in n:
 		var v := _views[i]
 		var b: Dictionary = rest[i]
@@ -229,13 +245,13 @@ func _update_hit_area() -> void:
 	if _hovered == null or not _base.has(_hovered):
 		return
 	var i := _views.find(_hovered)
-	var slot: Dictionary = fan_slots(_views.size(), size, i, max_half)[i]
+	var slot: Dictionary = fan_slots(_views.size(), size, i, max_half, whole_cards)[i]
 	var s := float(slot["width"]) / CardView.DEFAULT_SIZE.x
 	var center: Vector2 = slot["center"]
 	var w := float(_base[_hovered]["scale"]) * CardView.DEFAULT_SIZE.x
 	var bottom := center.y + CardView.DEFAULT_SIZE.y * s / 2.0
 	# Rettangolo del posto lasciato libero (largo quanto la carta a riposo), fino in fondo.
-	var r := Rect2(center.x - w / 2.0, bottom - 2.0, w, size.y + HIDDEN * w - bottom + 2.0)
+	var r := Rect2(center.x - w / 2.0, bottom - 2.0, w, size.y + (0.0 if whole_cards else HIDDEN * w) - bottom + 2.0)
 	if r.size.y <= 0.0:
 		return
 	# In coordinate locali della carta (scala `s`, rotazione 0, perno al centro).

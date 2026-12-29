@@ -204,8 +204,18 @@ func open_replay(replay: ReplayFeed, source_bytes: PackedByteArray = PackedByteA
 	_controls.close_requested.connect(func() -> void: closed.emit())
 	_replay_anchor.add_child(_controls)
 	_controls.bind(replay, source_bytes)
+	# Il tavolo finisce dove comincia la barra in basso, alta quanto il suo contenuto (può
+	# superare BOTTOM_HEIGHT).
+	var bottom := _controls.bottom_bar()
+	bottom.resized.connect(_fit_replay_table.bind(bottom))
+	_fit_replay_table(bottom)
 	if not replay.position_changed.is_connected(_on_replay_position):
 		replay.position_changed.connect(_on_replay_position)
+
+
+func _fit_replay_table(bottom: Control) -> void:
+	if feed != null and feed.is_replay and is_instance_valid(bottom):
+		_table.offset_bottom = -maxf(ReplayControls.BOTTOM_HEIGHT, bottom.get_combined_minimum_size().y)
 
 
 ## Replay da file locale. false se il file non è un replay valido.
@@ -238,10 +248,6 @@ func _clear_controls() -> void:
 	if _controls != null:
 		_controls.queue_free()
 		_controls = null
-
-
-func leave_button() -> Button:
-	return _leave
 
 
 func replay_controls() -> ReplayControls:

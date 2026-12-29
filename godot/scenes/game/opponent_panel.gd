@@ -239,12 +239,6 @@ func is_lethal() -> bool:
 	return _cmd_damage_row.visible and _lethal.visible
 
 
-func set_clock(text: String, col: Color) -> void:
-	_clock.visible = text != ""
-	_clock.text = text
-	_clock.add_theme_color_override("font_color", col)
-
-
 func clock_label() -> Label:
 	return _clock
 

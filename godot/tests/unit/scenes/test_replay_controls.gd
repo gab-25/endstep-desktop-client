@@ -231,3 +231,32 @@ func test_open_replay_id_fetches_file() -> void:
 	res.raw = PackedByteArray([1, 2, 3])
 	api.reply = res
 	assert_false(await screen.open_replay_id("zzz"))
+
+
+## La mano del giocatore in basso sta tutta sopra la barra dei comandi (nel gioco dal vivo è in
+## parte sotto il bordo della finestra; nel replay la barra occuperebbe quel bordo).
+func test_replay_controls_do_not_cover_hand() -> void:
+	var cat := FakeCatalog.new()
+	add_child_autofree(cat)
+	for sz: Vector2i in [Vector2i(1280, 720), Vector2i(1600, 900)]:
+		var vp := SubViewport.new()
+		vp.size = sz
+		add_child_autofree(vp)
+		var screen: GameScreen = load("res://scenes/game/game_screen.tscn").instantiate()
+		screen.catalog = cat
+		vp.add_child(screen)
+		var rf := ReplayFeed.new()
+		assert_true(rf.load_bytes(bytes))
+		screen.open_replay(rf, bytes)
+		while rf.current_position()["frame_index"] < 113:
+			var before: int = rf.current_position()["frame_index"]
+			rf.step(1)
+			if rf.current_position()["frame_index"] == before:
+				break
+		await wait_process_frames(4)
+		var bar := screen.replay_controls().bottom_bar().get_global_rect()
+		var hand := (screen.table()._hands["bottom"] as HandFan).views()
+		assert_gt(hand.size(), 0, "carte in mano %s" % sz)
+		for v: CardView in hand:
+			assert_false(bar.intersects(v.global_bounds()),
+				"la barra non copre %s a %s: %s / %s" % [v.card.name, sz, bar, v.global_bounds()])

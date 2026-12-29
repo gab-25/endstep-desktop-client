@@ -32,6 +32,7 @@ var _speed: Button
 var _timeline: ReplayTimeline
 var _time: Label
 var _shown_playing := false
+var _bottom: PanelContainer
 
 
 func _init() -> void:
@@ -80,6 +81,7 @@ func _build_bottom() -> void:
 	bar.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	bar.add_theme_stylebox_override("panel", _style(Color(0, 0, 0, 0.6), Color(1, 1, 1, 0.08), 0, 0))
 	add_child(bar)
+	_bottom = bar
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 10)
 	bar.add_child(row)
@@ -110,6 +112,11 @@ func _build_bottom() -> void:
 	_time.custom_minimum_size = Vector2(170, 0)
 	_time.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	row.add_child(_time)
+
+
+## Barra dei comandi in basso (il tavolo, e la mano, finiscono sopra).
+func bottom_bar() -> Control:
+	return _bottom
 
 
 func bind(f: ReplayFeed, source_bytes: PackedByteArray = PackedByteArray()) -> void:

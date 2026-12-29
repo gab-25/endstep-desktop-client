@@ -19,6 +19,10 @@ const INK := Color("#f3e9d6")
 const DIM := Color("#a99a82")
 const RED := Color("#ff6a5a")
 const MAX_TEXT_WIDTH := 430.0
+## Sotto questa larghezza libera (barra non ancora disposta) vale MAX_TEXT_WIDTH.
+const MIN_TEXT_WIDTH := 120.0
+## Righe al massimo del messaggio: oltre, i puntini (il testo intero nel tooltip).
+const MAX_MESSAGE_LINES := 3
 ## Tipi di richiesta gestiti da show_prompt.
 const BAR_TYPES: Array[String] = ["YES_NO", "CHOOSE_NUMBER", "CHOOSE_ABILITY", "CHOOSE_TYPE",
 	"CHOOSE_COLOR", "CHOOSE_MANA", "CHOOSE_PILE", "CHOOSE_CARD_NAME", "CHOOSE_MODE"]
@@ -110,6 +114,8 @@ func _init() -> void:
 	_panel.add_child(col)
 	_msg = _label(15, INK)
 	_msg.name = "Message"
+	_msg.max_lines_visible = MAX_MESSAGE_LINES
+	_msg.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	col.add_child(_msg)
 	_sub = _label(12, DIM)
 	_sub.name = "Sub"
@@ -155,6 +161,7 @@ func _init() -> void:
 	_hint.custom_minimum_size.y = HINT_HEIGHT
 	_hint.size_flags_horizontal = Control.SIZE_SHRINK_END
 	_footer.add_child(_hint)
+	resized.connect(_on_resized)
 	visible = false
 
 
@@ -818,18 +825,43 @@ func note_text() -> String:
 
 # --- grafica ------------------------------------------------------------------------------------
 
-## Testo su una riga se ci sta, altrimenti a capo dentro MAX_TEXT_WIDTH.
+## Testo su una riga se ci sta, altrimenti a capo dentro la larghezza libera (_text_width).
+## Il messaggio si ferma a MAX_MESSAGE_LINES righe con i puntini; il testo intero va nel tooltip.
 func _set_text(l: Label, text: String, font_size: int) -> void:
 	l.text = text
 	l.visible = text != ""
 	var font := l.get_theme_font("font")
 	var w := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x if font != null else 0.0
-	if w > MAX_TEXT_WIDTH:
+	var limit := _text_width()
+	if w > limit:
 		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		l.custom_minimum_size.x = MAX_TEXT_WIDTH
+		l.custom_minimum_size.x = limit
 	else:
 		l.autowrap_mode = TextServer.AUTOWRAP_OFF
 		l.custom_minimum_size.x = 0
+	if l == _msg:
+		# Stima prudente: oltre circa due righe piene i puntini sono possibili, il tooltip non costa.
+		var cut := w > limit * (MAX_MESSAGE_LINES - 1)
+		l.tooltip_text = text if cut else ""
+		l.mouse_filter = Control.MOUSE_FILTER_PASS if cut else Control.MOUSE_FILTER_IGNORE
+
+
+## Larghezza massima del testo: MAX_TEXT_WIDTH, ma mai oltre la larghezza della barra (il suo
+## ancoraggio, a sinistra della colonna di pila e "Game log" e dentro la finestra) meno i margini
+## del riquadro. Prima del primo layout la barra non ha misura: vale MAX_TEXT_WIDTH.
+func _text_width() -> float:
+	var sb := _panel.get_theme_stylebox("panel")
+	var pad := sb.get_margin(SIDE_LEFT) + sb.get_margin(SIDE_RIGHT) if sb != null else 0.0
+	var free := size.x - pad
+	return minf(MAX_TEXT_WIDTH, free) if free >= MIN_TEXT_WIDTH else MAX_TEXT_WIDTH
+
+
+## La misura della barra cambia (finestra ridimensionata): il testo si adatta.
+func _on_resized() -> void:
+	for pair in [[_msg, 15], [_sub, 12], [_note, 12]]:
+		var l: Label = pair[0]
+		if l.text != "":
+			_set_text(l, l.text, pair[1])
 
 
 static func _make_button(text: String, primary: bool) -> Button:

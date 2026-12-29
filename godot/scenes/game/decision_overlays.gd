@@ -32,7 +32,6 @@ const INK := Color("#f3e9d6")
 const DIM := Color("#a99a82")
 const RED := Color("#ff6a5a")
 const GREEN := Color("#7ee06a")
-const ORDER_TYPES := ["ORDER_BLOCKERS", "ORDER_ATTACKERS", "ORDER_ABILITIES"]
 ## Larghezza della finestra rispetto allo schermo, per tipo (come il mockup).
 const WIDTHS := {"mulligan": 0.7, "choose": 0.72, "arrange": 0.70, "damage": 0.66,
 	"sideboard": 0.84, "generic": 0.5}

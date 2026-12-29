@@ -195,7 +195,3 @@ func cancel_button() -> Button:
 
 func confirm_visible() -> bool:
 	return _confirm.visible
-
-
-func confirm_message() -> String:
-	return _confirm_text.text

@@ -321,3 +321,25 @@ func test_opponent_backs_are_small_and_spread() -> void:
 	for i in range(1, backs.size()):
 		assert_gt(backs[i].position.x - backs[i - 1].position.x, w * 0.5, "dorsi in gran parte visibili")
 		assert_eq(backs[i].rotation_degrees, 0.0)
+
+
+## In 1 contro 1 la freccia d'attacco finisce sul ritratto dell'avversario (con il margine
+## ARROW_GAP), non sulle chip di grimorio, cimitero ed esilio sotto la vita.
+func test_attack_arrow_ends_at_opponent_portrait_1v1() -> void:
+	_sized()
+	var feed := FakeFeed.new()
+	feed.local_seat = 1
+	add_child_autofree(feed)
+	table.set_feed(feed)
+	feed.push(_state([], [_card(10, "Bear")]))
+	await wait_physics_frames(2)
+	var hud: Dictionary = table._huds["top"]
+	var portrait := (hud["avatar"] as Control).get_global_rect().grow(Table.ARROW_GAP + 0.5)
+	var o := table.get_global_rect().position
+	for from: Vector2 in [o + Vector2(800, 600), o + Vector2(300, 500), o + Vector2(1200, 300),
+			o + Vector2(60, 700)]:
+		var p := table.arrow_point(0, from)
+		assert_true(portrait.has_point(p), "sul ritratto da %s: %s / %s" % [from, p, portrait])
+		for z in ["library", "graveyard", "exile"]:
+			var chip := (hud[z] as Control).get_global_rect()
+			assert_false(chip.has_point(p), "fuori dalla chip %s da %s: %s / %s" % [z, from, p, chip])

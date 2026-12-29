@@ -264,3 +264,79 @@ func test_scroll_wheel() -> void:
 	get_viewport().push_input(ev)
 	await wait_process_frames(2)
 	assert_gt(sc.scroll_vertical, 0)
+
+
+# --- messaggio lungo nella partita (1280×720) -----------------------------------------------------
+
+class FakeCatalog:
+	extends Node
+	signal texture_ready(card_name: String, size: String)
+	var ph: Texture2D = CardCatalog._make_tex(Color.RED, Color.WHITE)
+	func texture(_n: String, _s: String = "normal") -> Texture2D:
+		return ph
+	func placeholder() -> Texture2D:
+		return ph
+	func card_back() -> Texture2D:
+		return ph
+	func info(_n: String) -> Dictionary:
+		return {}
+	func request(_names: Array) -> void:
+		pass
+
+
+class FakeFeed:
+	extends GameFeed
+	func push(d: Dictionary) -> void:
+		state = GameState.from_dict(d)
+		prompt = state.pending_action
+		can_act = prompt != null and local_seat >= 0
+		state_changed.emit(state)
+		prompt_changed.emit(prompt)
+	func send_action(_a: Dictionary) -> bool:
+		return true
+
+
+func _game_state(stack: Array) -> Dictionary:
+	var players: Array = []
+	for i in 2:
+		players.append({"id": str(i), "name": "P%d" % i, "life": 20, "librarySize": 40,
+			"handSize": 0, "hand": [], "battlefield": [], "graveyard": [], "exile": []})
+	return {"gameId": "g", "phase": "MAIN1", "step": "MAIN1", "turnNumber": 3, "sequenceNumber": 1,
+		"activePlayerId": "1", "priorityPlayerId": "1", "players": players, "stack": stack,
+		"pendingAction": {"type": "PRIORITY", "message": "", "cardOptions": [], "promptVersion": 10}}
+
+
+func test_long_message_does_not_overlap_game_log() -> void:
+	var cat := FakeCatalog.new()
+	add_child_autofree(cat)
+	var long := ""
+	while long.length() < 400:
+		long += "Choose a target creature or player to deal damage. "
+	long = long.substr(0, 400)
+	for stack: Array in [[], [{"id": 900, "name": "Lightning Bolt", "controllerId": "0"},
+			{"id": 901, "name": "Counterspell", "controllerId": "1"}]]:
+		var vp := SubViewport.new()
+		vp.size = Vector2i(1280, 720)
+		add_child_autofree(vp)
+		var s: GameScreen = load("res://scenes/game/game_screen.tscn").instantiate()
+		s.catalog = cat
+		s.match_id = "m"
+		vp.add_child(s)
+		var feed := FakeFeed.new()
+		feed.local_seat = 1
+		add_child_autofree(feed)
+		s.open_feed(feed)
+		feed.push(_game_state(stack))
+		await wait_process_frames(3)
+		var b := s.table().decision_anchor().get_child(0) as DecisionBar
+		b.show_message(long, "Fireball")
+		await wait_process_frames(4)
+		var why := "pila di %d" % stack.size()
+		var msg := b.get_node("Box/Prompt").find_child("Message", true, false) as Label
+		var log_btn := s.table().game_log().toggle_button()
+		assert_true(log_btn.is_visible_in_tree(), why)
+		assert_false(msg.get_global_rect().intersects(log_btn.get_global_rect()),
+			"il messaggio non copre Game log %s: %s / %s" % [why, msg.get_global_rect(), log_btn.get_global_rect()])
+		assert_lte(msg.get_global_rect().end.x, 1280.0, "dentro la finestra " + why)
+		assert_lte(msg.get_visible_line_count(), 3, "tre righe al massimo " + why)
+		assert_eq(b.message_text(), long, "il testo intero resta " + why)

@@ -78,6 +78,11 @@ func clear() -> void:
 	_text.text = ""
 
 
+## Bottone "Game log" che apre e chiude il registro.
+func toggle_button() -> Button:
+	return _toggle
+
+
 func lines() -> PackedStringArray:
 	return _lines
 

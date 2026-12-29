@@ -129,6 +129,8 @@ func set_feed(f: GameFeed) -> void:
 	f.state_changed.connect(_on_state)
 	f.prompt_changed.connect(_on_prompt)
 	f.event_received.connect(_on_event)
+	# Nel replay sotto il tavolo c'è la barra dei comandi: la mano non scende oltre il bordo.
+	(_hands["bottom"] as HandFan).whole_cards = f.is_replay
 	_log.clear()
 	if f.state != null:
 		_apply_state(f.state)
@@ -220,10 +222,6 @@ func commander_views(seat: int) -> Array:
 	return (_cmd_views.get(seat, []) as Array).duplicate()
 
 
-func active_seat() -> int:
-	return _active_seat
-
-
 ## Difensore più probabile quando né l'evento né lo stato lo dicono: se attacca un avversario
 ## sei tu; se attacchi tu, l'avversario ingrandito o, in mancanza, quello in alto.
 func default_defender(attacker_seat: int) -> int:
@@ -264,10 +262,6 @@ func set_player_highlights(d: Dictionary) -> void:
 	for seat in _panels:
 		var hl: String = _player_hl.get(seat, "")
 		(_panels[seat] as OpponentPanel).set_avatar_highlight(CardView.COLORS.get(hl, GOLD), hl != "")
-
-
-func player_highlight(seat: int) -> String:
-	return _player_hl.get(seat, "")
 
 
 ## Id della carta visibile sotto un punto globale, -1 se nessuna (per il rilascio di un trascinamento).
@@ -468,9 +462,12 @@ func life_label(seat: int) -> Label:
 
 
 ## Fine di una freccia verso il giocatore `seat` che parte da `from`: sul bordo (con un margine)
-## del rettangolo della vita, dal lato di `from`, così la punta non copre il numero.
+## del bersaglio, dal lato di `from`, così la punta non copre il numero. In 1 contro 1 il
+## bersaglio è il ritratto (sotto la vita ci sono le chip di grimorio, cimitero ed esilio, che la
+## punta coprirebbe); a più giocatori resta la vita, come nei riquadri degli avversari.
 func arrow_point(seat: int, from: Vector2) -> Vector2:
-	var g := life_label(seat).get_global_rect().grow(ARROW_GAP)
+	var target: Control = life_label(seat) if _player_count > 2 else _huds[_pos(seat)]["avatar"]
+	var g := target.get_global_rect().grow(ARROW_GAP)
 	var c := g.get_center()
 	var d := from - c
 	if d.length() < 0.001:

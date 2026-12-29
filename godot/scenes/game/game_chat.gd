@@ -149,10 +149,6 @@ func message_texts() -> Array:
 	return r
 
 
-func unread_count() -> int:
-	return _unread
-
-
 ## Invia il testo (tagliato, al massimo 500 caratteri); i messaggi vuoti si scartano.
 func submit(text: String) -> void:
 	var t := text.strip_edges().substr(0, MAX_LENGTH)

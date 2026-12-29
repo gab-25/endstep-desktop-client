@@ -55,11 +55,3 @@ func states() -> Array[GameState]:
 			if g != null:
 				out.append(g)
 	return out
-
-
-func chapters() -> Array[Dictionary]:
-	var out: Array[Dictionary] = []
-	for f in frames:
-		if f.get("k") == "chapter":
-			out.append(f)
-	return out

@@ -164,11 +164,6 @@ func _has_point(point: Vector2) -> bool:
 	return hit_extra.has_area() and hit_extra.has_point(point)
 
 
-## Nodo della grafica (ombra, immagine, cornice), per gli effetti.
-func visual() -> Control:
-	return _visual
-
-
 func _apply_visual() -> void:
 	if _visual == null:
 		return
