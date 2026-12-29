@@ -312,7 +312,8 @@ func table_busy() -> bool:
 
 ## Azione sui tavoli con un `TableService` nuovo: `op` "create" (`arg` = tipo di
 ## `Formats.TABLE_KINDS`), "join" (`arg` = id del tavolo pubblico) o "code" (`arg` = codice o
-## link d'invito). Riuscita: la Shell apre la lobby con il servizio. Restituisce "" oppure il
+## link d'invito). Il tavolo nuovo usa la config ricordata per il suo tipo (`TableMemory`).
+## Riuscita: la Shell apre la lobby con il servizio. Restituisce "" oppure il
 ## messaggio d'errore da mostrare; "" senza fare nulla se un'altra azione è in volo.
 func table_action(op: String, arg: String) -> String:
 	if _table_busy or arg == "":
@@ -326,7 +327,8 @@ func table_action(op: String, arg: String) -> String:
 	match op:
 		"create":
 			fallback = tr("Failed to open table")
-			ok = await svc.create(arg, "")
+			# Config ricordata per quel tipo di tavolo (`_w` del sito), dalla lobby dell'host.
+			ok = await svc.create(arg, "", true, TableMemory.config_for(arg, TableMemory.read(settings, arg)))
 		"join":
 			ok = await svc.join(arg)
 		"code":

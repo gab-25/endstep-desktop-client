@@ -12,7 +12,8 @@ extends SceneTree
 ## Tables a destra, come il mockup m1), play-tables, play-queue, play-live, play-yours (le schede di
 ## "What's happening now"; `play` apre Yours, come il sito con qualcosa di proprio). Copertine
 ## ritagliate dalle
-## immagini già in cache (user://cache/cards/*-normal.jpg), nessun download.
+## immagini già in cache (user://cache/cards/*-normal.jpg), nessun download. Tavolo (Task 15):
+## table, table_guest, table_issues, table_ready (vedi `_open_table`).
 
 const FIX := "res://tests/fixtures/lobby/"
 
@@ -157,8 +158,8 @@ func _init() -> void:
 		"toast":
 			shell.show_toast("Deck deleted.", "Undo", Callable(), 60.0)
 			shell.show_toast("Opponent found", "Open", Callable(), 0.0)
-		"table":
-			shell.open_table("00000000-0000-4000-8000-000000000029")
+		"table", "table_guest", "table_issues", "table_ready":
+			_open_table(shell)
 		"deck":
 			shell.open_deck("d1")
 		"play", "play_searching", "play_picker", "play_all", "play_gap", "play-open-table", \
@@ -174,6 +175,71 @@ func _init() -> void:
 	var err := img.save_png(path)
 	print("screenshot: ", ProjectSettings.globalize_path(path), " (", err, ")")
 	quit(0 if err == OK else 1)
+
+
+## Lobby del tavolo (Task 15) con un `TableService` già dentro il tavolo (nessuna rete):
+## table (host contro il bot, Forge AI), table_guest (ospite a un tavolo Pauper al meglio delle 3,
+## l'host è pronto), table_issues (host, avvio rifiutato con i problemi del deck), table_ready
+## (tavolo abbinato dalla coda con il ready check in corso).
+func _open_table(shell: Shell) -> void:
+	var d: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(FIX + "lobby_detail.json"))
+	var me := "u1"
+	var other := "u2"
+	d["host_user_id"] = me
+	d["name"] = "player_a's Constructed table"
+	d["seats"] = [{"seat_number": 0, "user_id": me, "username": "player_a"},
+		{"seat_number": 1, "user_id": other, "username": "jolu"}]
+	d["config"]["formatId"] = "Pauper"
+	d["config"]["gamesPerMatch"] = 3
+	d["config"]["timeBankSeconds"] = 1500
+	d["config"]["seatDecks"] = {me: "d1", other: "x"}
+	d["invite_code"] = "K7QF2M"
+	for e in d["chatLog"]:
+		e["userId"] = other
+		e["username"] = "jolu"
+	d["chatLog"].resize(2)
+	d["chatLog"][0]["message"] = "hello! Bo3 ok?"
+	d["chatLog"][1]["message"] = "ready when you are"
+	match _screen:
+		"table":
+			d = JSON.parse_string(FileAccess.get_file_as_string(FIX + "lobby_create_vsbot.json"))
+			d["host_user_id"] = me
+			d["name"] = "player_a's practice table"
+			d["seats"][0]["user_id"] = me
+			d["config"]["seatDecks"] = {me: "d1"}
+			d["config"]["formatId"] = "Pauper"
+			d["config"]["aiProfile"] = "Default"
+		"table_guest":
+			d["host_user_id"] = other
+			d["seats"] = [{"seat_number": 0, "user_id": other, "username": "jolu"},
+				{"seat_number": 1, "user_id": me, "username": "player_a"}]
+			d["config"]["seatDecks"] = {other: "x"}
+			d["ready"] = [other]
+			d["name"] = "jolu's Constructed table"
+		"table_issues":
+			d["ready"] = [other]
+		"table_ready":
+			d["host_user_id"] = other
+			d["name"] = "Ranked Pauper"
+			d["config"]["ranked"] = true
+			d["config"]["seatDecks"] = {me: "d1", other: "x"}
+			d["readyDeadlineAt"] = (Time.get_unix_time_from_system() + 37.0) * 1000.0
+			d["ready"] = [other]
+			d["seats"][1]["identityHidden"] = true
+	var svc_session := FakeSession.new() # senza socket: nessun legame con il socket finto
+	shell.add_child(svc_session)
+	var svc := TableService.new()
+	svc.session = svc_session
+	svc.table = TableInfo.from_dict(d)
+	svc._load_chat(d)
+	shell.open_table(str(d["id"]), svc)
+	if _screen == "table_issues":
+		svc.last_issues = ["Lys Alana Huntmaster not legal in Pauper (rare)",
+			"Avenging Hunter 5 copies, the limit is 4"]
+		svc.issues_title = "Your deck illegal:"
+		var screen := shell.current_screen() as TableLobbyScreen
+		screen.set("_illegal_deck", "d1")
+		screen.call("_render")
 
 
 ## Le schermate vere dei Task 13–18 si registrano qui (servizi finti, dati delle fixture).

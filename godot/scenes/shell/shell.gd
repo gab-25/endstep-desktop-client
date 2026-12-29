@@ -24,7 +24,8 @@ extends Control
 ## tavolo durante il ready check.
 ## `MATCH_STATUS` sul socket principale non apre la partita da solo: come il sito (`lk` di main)
 ## diventa l'avviso "Your game is starting", con "Open" solo per freeplay, constructed, commander o
-## formato assente. L'apertura automatica la fa la vista del tavolo (Task 15).
+## formato assente. L'apertura automatica la fa la vista del tavolo (Task 15); aprendo quella
+## partita l'avviso si chiude.
 
 const GAME_SCREEN := preload("res://scenes/game/game_screen.tscn")
 const REPORTS_PATH := "/api/me/reports"
@@ -91,7 +92,7 @@ var _reports_timer: Timer
 var _socket: Node = null
 var _reports_pending := false # un polling saltato a finestra nascosta, da fare al ritorno
 var _picker_stale := false # una partita trovata è arrivata con la scelta del file aperta
-var _game_notices: Dictionary = {} # matchId -> true, "Your game is starting" già mostrato
+var _game_notices: Dictionary = {} # matchId -> ShellToast, "Your game is starting" già mostrato
 
 
 func _ready() -> void:
@@ -104,6 +105,8 @@ func _ready() -> void:
 	catalog = _autoload(catalog, "CardCatalog")
 	if default_screens and not screen_factories.has("play"):
 		screen_factories["play"] = _make_play
+	if default_screens and not screen_factories.has("table"):
+		screen_factories["table"] = _make_table
 	_build()
 	if lobby != null and lobby.has_signal("figures_changed"):
 		lobby.figures_changed.connect(_on_figures)
@@ -212,12 +215,12 @@ func show_screen(id: String) -> void:
 	_set_screen(id, node)
 
 
-## Tavolo `table_id` (Task 15: `screen_factories["table"].call(table_id, service)`; fino ad allora
-## un segnaposto). `service` è il `TableService` già dentro il tavolo (creato o raggiunto da Gioca,
-## Task 14), fuori dall'albero; null se la vista deve aprirlo lei (`TableService.open`), per
-## esempio da "Return" o dalla partita trovata. Il servizio vive con la schermata del tavolo:
-## se la vista non lo adotta, la Shell lo mette sotto di lei; uscendo si libera (il tavolo resta
-## sul server, come lasciare /lobby/ sul sito).
+## Tavolo `table_id`: `screen_factories["table"].call(table_id, service)` (`TableLobbyScreen`,
+## Task 15; senza voce un segnaposto). `service` è il `TableService` già dentro il tavolo (creato
+## o raggiunto da Gioca, Task 14), fuori dall'albero; null se la vista deve aprirlo lei
+## (`TableService.open`), per esempio da "Return" o dalla partita trovata. Il servizio vive con la
+## schermata del tavolo: se la vista non lo adotta, la Shell lo mette sotto di lei; uscendo si
+## libera (il tavolo resta sul server, come lasciare /lobby/ sul sito).
 func open_table(table_id: String, service: Node = null) -> void:
 	if table_id == "":
 		return
@@ -235,6 +238,8 @@ func open_table(table_id: String, service: Node = null) -> void:
 		node.add_child(service)
 	_set_screen("table", node)
 	current_table_id = table_id
+	if service == null and node.get("service") is Node:
+		service = node.get("service")
 	_table_service = weakref(service) if service != null else null
 
 
@@ -277,6 +282,10 @@ func _make_play() -> Control:
 	p.catalog = catalog
 	p.shell = self
 	return p
+
+
+func _make_table(table_id: String, service: Node) -> Control:
+	return TableLobbyScreen.create(table_id, service, self)
 
 
 func _placeholder(id: String) -> PlaceholderScreen:
@@ -380,6 +389,10 @@ func _open_game(kind: String, arg: String) -> void:
 		_close_game(false)
 	_close_popups()
 	_call_before_leave()
+	# L'avviso "Your game is starting" di questa partita non serve più sopra la partita.
+	var notice: Variant = _game_notices.get(arg)
+	if kind == "match" and is_instance_valid(notice) and notice is ShellToast:
+		(notice as ShellToast).dismiss()
 	var g: Control = make_game.call()
 	_game = g
 	_game_kind = kind
@@ -457,12 +470,11 @@ func _on_match_status(p: Dictionary) -> void:
 		return
 	if _game != null and _game_kind == "match" and _game_arg == id:
 		return
-	_game_notices[id] = true
 	var fmt: Variant = p.get("format")
 	if fmt == null or str(fmt) in GAME_LINK_FORMATS:
-		show_toast(tr("Your game is starting"), tr("Open"), open_game.bind(id), 15.0)
+		_game_notices[id] = show_toast(tr("Your game is starting"), tr("Open"), open_game.bind(id), 15.0)
 	else:
-		show_toast(tr("Your game is starting"), "", Callable(), 15.0)
+		_game_notices[id] = show_toast(tr("Your game is starting"), "", Callable(), 15.0)
 
 
 # --- replay, menu dell'account, About ------------------------------------------------------------
@@ -545,7 +557,7 @@ func _set_sound(on: bool) -> void:
 
 # --- toast ---------------------------------------------------------------------------------------
 
-func show_toast(text: String, action_label: String = "", action: Callable = Callable(), secs: float = 5.0) -> void:
+func show_toast(text: String, action_label: String = "", action: Callable = Callable(), secs: float = 5.0) -> ShellToast:
 	var t := ShellToast.new(text, action_label, action, secs)
 	_toasts.add_child(t)
 	# Oltre 4 si toglie il più vecchio che scade da solo; quelli senza scadenza restano.
@@ -554,6 +566,7 @@ func show_toast(text: String, action_label: String = "", action: Callable = Call
 	while extra > 0 and not live.is_empty():
 		live.pop_front().dismiss()
 		extra -= 1
+	return t
 
 
 ## Toast visibili, dal più vecchio.

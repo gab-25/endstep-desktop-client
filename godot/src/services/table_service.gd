@@ -113,12 +113,14 @@ static func default_name(kind: String, username: String) -> String:
 		"pod" if kind in ["draft", "sealed"] else "table"]
 
 
-## `POST /lobbies {name, config: Formats.table_config(kind), isPrivate:true}`. Come il sito il
+## `POST /lobbies {name, config, isPrivate:true}` con `config` (per esempio quella ricordata,
+## `TableMemory.config_for`) o, se vuota, `Formats.table_config(kind)`. Come il sito il
 ## tavolo nasce sempre privato; con `is_private` false segue `PATCH {visibility:"public"}`
 ## (INFERITO dal bundle: `visibility` friends/public non provata dal vivo). Nome vuoto: quello
 ## predefinito del sito.
-func create(kind: String, name: String, is_private: bool = true) -> bool:
-	var cfg := Formats.table_config(kind)
+func create(kind: String, name: String, is_private: bool = true, config: Dictionary = {}) -> bool:
+	var cfg := config.duplicate(true) if not config.is_empty() and Formats.TABLE_KINDS.has(kind) \
+		else Formats.table_config(kind)
 	if cfg.is_empty() or not _usable() or table != null:
 		return false
 	if name.strip_edges() == "":
@@ -505,7 +507,7 @@ func _cells() -> CellApi:
 
 func _usable() -> bool:
 	var s := _session()
-	if s == null or s.cell_api == null or is_closed:
+	if s == null or s.get("cell_api") == null or is_closed:
 		return false
 	if _socket == null:
 		_attach()

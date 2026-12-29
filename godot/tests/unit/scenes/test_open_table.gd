@@ -8,6 +8,7 @@ const Fakes := preload("res://tests/helpers/play_fakes.gd")
 var session: Fakes.FakeSession
 var lobby: Fakes.FakeLobby
 var shell: Fakes.FakeShell
+var settings: Fakes.FakeSettings
 var play: PlayScreen
 var services: Array = []
 ## Chiamate di ogni servizio (restano dopo che Gioca libera il servizio di un errore).
@@ -27,6 +28,8 @@ func before_each() -> void:
 	add_child_autofree(lobby)
 	shell = Fakes.FakeShell.new()
 	add_child_autofree(shell)
+	settings = Fakes.FakeSettings.new()
+	add_child_autofree(settings)
 	play = _make()
 
 
@@ -47,6 +50,7 @@ func _make(size := Vector2(1280, 720)) -> PlayScreen:
 	add_child_autofree(p.decks)
 	p.catalog = Fakes.FakeCatalog.new()
 	add_child_autofree(p.catalog)
+	p.settings = settings
 	p.shell = shell
 	p.make_table_service = func() -> Node:
 		var s := Fakes.FakeTableService.new()
@@ -174,8 +178,11 @@ func test_shell_open_table_keeps_service() -> void:
 	add_child_autofree(h)
 	h.add_child(s)
 	await wait_process_frames(1)
-	var svc := Node.new()
+	var svc := TableService.new()
+	svc.session = session
+	svc.table = TableInfo.from_dict(Fakes.fixture("lobby_create_vsbot.json"))
 	s.open_table("t1", svc)
+	assert_true(s.current_screen() is TableLobbyScreen, "la lobby del tavolo (Task 15)")
 	assert_eq(s.current_id, "table")
 	assert_eq(s.current_table_id, "t1")
 	assert_eq(s.table_service(), svc, "la Shell tiene il servizio del tavolo")
@@ -217,3 +224,36 @@ func test_no_lobby_if_game_opened_meanwhile() -> void:
 	assert_false(is_instance_valid(services[0]), "il servizio non serve più")
 	assert_eq(_panel().status_text(), "", "nessun errore: il tavolo resta in Yours")
 	assert_false(play.table_busy())
+
+
+## Task 15: le caselle Constructed, Commander e vs Bot creano il tavolo con la config ricordata
+## dalla lobby (`endstep:table-memory:<gioco>` del sito, `_w`); senza memoria, quella iniziale.
+func test_tiles_use_remembered_config() -> void:
+	settings.set_value("table_memory", "constructed", {"formatId": "Pauper", "formatLabel": "Pauper",
+		"gamesPerMatch": 3.0, "podSize": 2.0, "timeBankSeconds": 1500.0, "rollbackEnabled": true,
+		"visibility": "public"})
+	settings.set_value("table_memory", "commander", {"formatId": "Commander", "podSize": 4,
+		"freeMulligans": 1})
+	settings.set_value("table_memory", "vsBot", {"formatId": "casual", "aiOpponent": true,
+		"aiProfile": "Reckless", "gamesPerMatch": 3, "timeBankSeconds": 600})
+	var o := _panel()
+	for k in ["constructed", "commander", "vs_bot", "momir"]:
+		o.tile(k).pressed.emit()
+		await wait_process_frames(3)
+	var cfgs: Array = services.map(func(s: Node) -> Dictionary: return s.configs[0])
+	assert_eq(cfgs[0], {"podSize": 2, "formatId": "Pauper", "format": "constructed",
+		"gamesPerMatch": 3, "timeBankSeconds": 1500, "rollbackEnabled": true})
+	assert_eq(cfgs[1], {"podSize": 4, "formatId": "Commander", "format": "commander",
+		"freeMulligans": 1})
+	assert_eq(cfgs[2], {"podSize": 2, "formatId": "casual", "format": "constructed",
+		"gamesPerMatch": 1, "vsBot": true, "aiOpponent": true, "aiProfile": "Reckless"},
+		"vs Bot: sempre 1 partita, niente orologio (come `_w`)")
+	assert_eq(cfgs[3], Formats.table_config("momir"), "senza memoria: la config iniziale")
+
+
+func test_remembered_config_ignores_bad_values() -> void:
+	settings.set_value("table_memory", "constructed", {"formatId": 7, "podSize": 5,
+		"gamesPerMatch": 2, "rollbackEnabled": "yes"})
+	_panel().tile("constructed").pressed.emit()
+	await wait_process_frames(3)
+	assert_eq(services[0].configs[0], Formats.table_config("constructed"))

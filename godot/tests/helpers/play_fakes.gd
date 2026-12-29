@@ -55,6 +55,17 @@ class FakeDecks extends Node:
 		return true
 
 
+## Impostazioni in memoria (`get_value`/`set_value` come `Settings`, senza default né file).
+class FakeSettings extends Node:
+	signal changed(section: String, key: String)
+	var values: Dictionary = {}
+	func get_value(section: String, key: String) -> Variant:
+		return values.get(section + "/" + key)
+	func set_value(section: String, key: String, v: Variant) -> void:
+		values[section + "/" + key] = v.duplicate(true) if (v is Dictionary or v is Array) else v
+		changed.emit(section, key)
+
+
 class FakeCatalog extends Node:
 	signal texture_ready(card_name: String, size: String)
 	func texture(_n: String, _s: String = "normal") -> Texture2D:
@@ -89,8 +100,12 @@ class FakeTableService extends Node:
 	var error := ""
 	var reply: Dictionary = {}
 
-	func create(kind: String, name: String, _is_private: bool = true) -> bool:
+	## Config passate a `create`, una per chiamata.
+	var configs: Array = []
+
+	func create(kind: String, name: String, _is_private: bool = true, config: Dictionary = {}) -> bool:
 		calls.append(["create", kind, name])
+		configs.append(config)
 		return await _answer()
 
 	func join(id: String) -> bool:
