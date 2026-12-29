@@ -4,7 +4,8 @@ extends Node
 ## Dopo un errore (nome o immagine) non si riprova prima di `retry_secs`.
 ## I metadati del batch si salvano accanto alle immagini (INFO_FILE) e valgono `info_ttl_secs`:
 ## al riavvio le carte in cache si mostrano senza aspettare l'API. I nomi sconosciuti al server
-## restano assenti solo per la sessione.
+## restano assenti per `absent_ttl_secs` (solo in memoria). Un nome doppio "A // B" sconosciuto si
+## chiede una volta con la sola faccia "A", e il risultato vale per "A // B".
 
 signal texture_ready(card_name: String, size: String)
 signal info_ready(card_name: String)
@@ -33,6 +34,8 @@ var clock: Callable = func() -> float: return Time.get_ticks_msec() / 1000.0
 ## Orologio reale (secondi Unix) per la scadenza dei metadati salvati.
 var wall_clock: Callable = func() -> float: return Time.get_unix_time_from_system()
 var info_ttl_secs: float = 7.0 * 86400.0
+## Dopo quanto un nome sconosciuto al server si può chiedere di nuovo (orologio `clock`).
+var absent_ttl_secs: float = 3600.0
 
 var _info: Dictionary = {} # nome -> card
 var _info_time: Dictionary = {} # nome -> secondi Unix dello scaricamento
@@ -40,7 +43,9 @@ var _info_loaded := false
 var _queue: Array = [] # nomi da chiedere
 var _queued: Dictionary = {}
 var _name_fail: Dictionary = {} # nome -> istante dell'errore
-var _absent: Dictionary = {} # nomi che il server non conosce (token, "Commander Effect"): mai più chiesti
+var _absent: Dictionary = {} # nome sconosciuto al server (token, "Commander Effect") -> istante
+var _split_wait: Dictionary = {} # faccia "A" chiesta al posto di "A // B" -> ["A // B", …]
+var _split_pending: Dictionary = {} # "A // B" in attesa della sola faccia
 var _in_flight := false
 var _wanted: Dictionary = {} # "nome\nsize" -> true (texture chiesta prima delle info)
 var _tex: Dictionary = {} # chiave file -> Texture2D
@@ -69,8 +74,12 @@ func request(names: Array) -> void:
 	var now := _now()
 	for n in names:
 		var nm := str(n)
-		if nm == "" or nm == HIDDEN or _info.has(nm) or _queued.has(nm) or _absent.has(nm):
+		if nm == "" or nm == HIDDEN or _info.has(nm) or _queued.has(nm) or _split_pending.has(nm):
 			continue
+		if _absent.has(nm):
+			if now - float(_absent[nm]) < absent_ttl_secs:
+				continue
+			_absent.erase(nm)
 		if _name_fail.has(nm) and now - float(_name_fail[nm]) < retry_secs:
 			continue
 		_queued[nm] = true
@@ -221,13 +230,60 @@ func _fetch(batch: Array) -> void:
 		if found.has(n):
 			info_ready.emit(n)
 			_resume_wanted(n)
+		elif answered and _try_front_face(n):
+			pass # risposta in arrivo con la sola faccia
 		else:
 			if answered:
-				_absent[n] = true
+				_absent[n] = now
 			else:
 				_name_fail[n] = now
 			if not _info.has(n):
 				_drop_wanted(n)
+		_settle_split(n, found.has(n), answered, now)
+
+
+## "A // B" sconosciuto: si chiede "A" una volta (nel giro di _pump in corso). false se non è un
+## nome doppio, se "A" è già noto come assente o se è già stato fatto.
+func _try_front_face(full: String) -> bool:
+	var i := full.find(" // ")
+	if i <= 0 or _split_pending.has(full):
+		return false
+	var front := full.substr(0, i).strip_edges()
+	if front == "" or _absent.has(front):
+		return false
+	_split_pending[full] = true
+	var waiting: Array = _split_wait.get(front, [])
+	waiting.append(full)
+	_split_wait[front] = waiting
+	if _info.has(front):
+		_settle_split(front, true, true, _now())
+	elif not _queued.has(front):
+		_queued[front] = true
+		_queue.append(front)
+	return true
+
+
+## Esito della faccia `front`: lo si copia (o si segna l'errore) sui nomi doppi che la aspettavano.
+func _settle_split(front: String, found: bool, answered: bool, now: float) -> void:
+	if not _split_wait.has(front):
+		return
+	var fulls: Array = _split_wait[front]
+	_split_wait.erase(front)
+	for full in fulls:
+		_split_pending.erase(full)
+		if found:
+			_info[full] = _info[front]
+			_info_time[full] = _info_time.get(front, _wall())
+			info_ready.emit(full)
+			_resume_wanted(full)
+		else:
+			if answered:
+				_absent[full] = now
+			else:
+				_name_fail[full] = now
+			_drop_wanted(full)
+	if found:
+		_save_info()
 
 
 ## Come encodeURIComponent di JavaScript, tranne ' che resta %27.

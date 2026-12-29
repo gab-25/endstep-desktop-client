@@ -52,6 +52,19 @@ func test_number_bounds() -> void:
 	assert_eq(sent, [{"type": "CHOOSE_NUMBER", "numberValue": 2}])
 
 
+## Come il sito: i limiti sono `minValue` e `maxValue`. Dal vivo (replay, "Announce X") lo stato
+## porta ancora `min`/`max` della richiesta precedente, che non valgono per il numero.
+func test_number_uses_min_value_and_max_value() -> void:
+	assert_true(bar.show_prompt(_p({"type": "CHOOSE_NUMBER", "message": "Announce X", "min": 0, "max": 0,
+		"minValue": 1, "maxValue": 1000000, "promptVersion": 247})))
+	assert_eq(bar.number_value(), 1)
+	bar.step_number(4)
+	assert_eq(bar.number_value(), 5)
+	bar.step_number(-10)
+	assert_eq(bar.number_value(), 1)
+	assert_true(bar.accepts(_p({"type": "CHOOSE_NUMBER", "minValue": 0, "maxValue": 3})), "maxValue basta")
+
+
 func test_ability_sends_mode_index() -> void:
 	bar.show_prompt(_p({"type": "CHOOSE_ABILITY", "message": "Choose ability",
 		"modeOptions": [{"index": 4, "description": "Draw a card"}, {"index": 7, "description": "Gain 2 life"}]}))

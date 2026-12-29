@@ -285,3 +285,42 @@ func test_concurrent_refresh_single_request() -> void:
 	await wait_until(func(): return results.size() == 2, 3.0)
 	assert_eq(results, [true, true])
 	assert_eq(server.requests.size(), 1)
+
+
+## Il jar di una sessione ricordata si salva a ogni cookie cambiato, non solo dopo refresh e /me.
+func test_jar_saved_when_cookie_changes_outside_refresh() -> void:
+	server.set_route("/api/auth/login", 200, USER, JSON_H + ["Set-Cookie: sid=zzz; Path=/"])
+	server.set_route("/api/decks", 200, "[]", JSON_H + ["Set-Cookie: sid=rotated; Path=/"])
+	assert_true((await session.login("gab", "pw", true)).ok)
+	await session.api.request(HTTPClient.METHOD_GET, "/api/decks")
+	assert_eq(CookieJar.load(jar_path).header_for(session.api.base_url + "/"), "sid=rotated")
+
+
+func test_jar_not_saved_when_session_not_remembered() -> void:
+	server.set_route("/api/auth/login", 200, USER, JSON_H + ["Set-Cookie: sid=zzz; Path=/"])
+	server.set_route("/api/decks", 200, "[]", JSON_H + ["Set-Cookie: sid=rotated; Path=/"])
+	assert_true((await session.login("gab", "pw", false)).ok)
+	await session.api.request(HTTPClient.METHOD_GET, "/api/decks")
+	assert_false(FileAccess.file_exists(jar_path))
+	assert_eq(session.api.jar.header_for(session.api.base_url + "/"), "sid=rotated")
+
+
+## Dopo il ripristino da disco la sessione è ricordata: un cookie nuovo si salva.
+func test_jar_saved_after_restore_when_cookie_changes() -> void:
+	_stored_jar().save(jar_path)
+	server.set_route("/api/auth/me", 200, USER, JSON_H)
+	server.set_route("/api/decks", 200, "[]", JSON_H + ["Set-Cookie: sid=later; Path=/"])
+	assert_true(await session.restore())
+	await session.api.request(HTTPClient.METHOD_GET, "/api/decks")
+	assert_eq(CookieJar.load(jar_path).header_for(session.api.base_url + "/"), "sid=later")
+
+
+## Dopo l'uscita il vecchio jar non scrive più sul file.
+func test_old_jar_does_not_save_after_logout() -> void:
+	server.set_route("/api/auth/login", 200, USER, JSON_H + ["Set-Cookie: sid=zzz; Path=/"])
+	server.set_route("/api/auth/logout", 200, "{}", JSON_H)
+	assert_true((await session.login("gab", "pw", true)).ok)
+	var old: CookieJar = session.api.jar
+	await session.logout()
+	old.store_from_headers(session.api.base_url + "/", PackedStringArray(["Set-Cookie: sid=ghost; Path=/"]))
+	assert_false(FileAccess.file_exists(jar_path))

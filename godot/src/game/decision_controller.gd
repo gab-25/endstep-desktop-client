@@ -281,6 +281,16 @@ func _on_prompt(p: PendingAction) -> void:
 	if p != null and _prompt != null and p.type == _prompt.type \
 			and p.prompt_version == _prompt.prompt_version and _active():
 		_prompt = p
+		if _sent and feed.can_act and feed.prompt_reopened:
+			# Risposta persa con la connessione (MatchService riapre la stessa richiesta): la
+			# richiesta torna attiva, niente reinvio automatico.
+			_sent = false
+			_last_auto = false
+			if _overlay_shown():
+				overlays.set_enabled(true)
+				overlays.restore()
+			elif _bar != null and _family == "bar":
+				_bar.set_enabled(true)
 		if _family == "board":
 			_render()
 		return
@@ -716,8 +726,9 @@ func _render() -> void:
 					arrows.append({"from": b, "to_id": a, "to_seat": -1, "color": BLUE})
 			msg = tr("Declare blockers") + (tr(" · %d blocking") % n if n > 0 else "")
 			sub = tr("Drag one of your creatures onto an attacker. Right-click to cancel.")
-			if _prompt.raw.get("maxAssignments") != null:
-				sub += tr(" Each blocker can block up to %d attackers.") % Card.to_int(_prompt.raw["maxAssignments"], 1)
+			var most := _most_assignments()
+			if most > 1:
+				sub += tr(" Each blocker can block up to %d attackers.") % most
 			buttons.append({"label": tr("No blocks"), "action": _no_block})
 			buttons.append({"label": tr("CONFIRM"), "primary": true, "action": _confirm_blocks})
 		"CHOOSE_TARGETS":
@@ -867,14 +878,31 @@ func _no_attack() -> void:
 
 # --- bloccanti ----------------------------------------------------------------------------------
 
-func _max_assign() -> Variant:
-	var m: Variant = _prompt.raw.get("maxAssignments") if _prompt != null else null
-	return null if m == null else Card.to_int(m, 1)
+## `blockerMaxAssignments` della richiesta ({"<idBloccante>": massimo}), come il sito; null se manca.
+## Con la mappa presente si invia sempre `blockerAssignments`, anche vuoto.
+func _assign_limits() -> Variant:
+	var m: Variant = _prompt.raw.get("blockerMaxAssignments") if _prompt != null else null
+	return m if m is Dictionary else null
+
+
+## Massimo di attaccanti per `blocker` (1 se la mappa non lo nomina), null senza mappa.
+func _max_assign(blocker: int) -> Variant:
+	var m: Variant = _assign_limits()
+	return null if m == null else maxi(Card.to_int(m.get(str(blocker)), 1), 1)
+
+
+func _most_assignments() -> int:
+	var m: Variant = _assign_limits()
+	var most := 1
+	if m != null:
+		for k in m:
+			most = maxi(most, Card.to_int(m[k], 1))
+	return most
 
 
 func _assign(blocker: int, attacker: int) -> void:
 	var list: Array = _blocks.get(blocker, []).duplicate()
-	var mx: Variant = _max_assign()
+	var mx: Variant = _max_assign(blocker)
 	if list.has(attacker):
 		list.erase(attacker)
 	elif mx == null or int(mx) <= 1:
@@ -888,7 +916,7 @@ func _assign(blocker: int, attacker: int) -> void:
 
 
 func _assignments_or_null(blocks: Dictionary) -> Variant:
-	if _max_assign() == null:
+	if _assign_limits() == null:
 		return null
 	return blocks
 

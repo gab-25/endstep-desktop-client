@@ -841,8 +841,9 @@ func test_exit_tree_with_freed_main() -> void:
 	ms.match_id = "m1"
 	node_main.free()
 	remove_child(ms)
+	assert_null(ms._main, "_exit_tree lascia _main a null")
 	ms.free()
-	assert_true(true, "nessun errore")
+	assert_engine_error_count(0, "nessun errore del motore")
 
 
 # --- GAME_DELTA sul socket di partita (come il sito, `oe`) -----------------------------------------
@@ -900,3 +901,44 @@ func test_game_socket_resync_gives_up_after_three() -> void:
 	assert_eq(server.count_of("RESYNC"), 3)
 	assert_eq(_attach_states(), [true, false])
 	assert_true(await _wait_for(func(): return main.count_of("PING") == 1), "stato chiesto sul principale")
+
+
+## Azione inviata e socket di partita caduto prima di qualsiasi stato: dopo il riaggancio arriva uno
+## stato nuovo con la stessa richiesta (stesso promptVersion), quindi l'azione è andata persa. La
+## richiesta si riattiva e si riannuncia; l'azione non si reinvia.
+func test_action_lost_on_disconnect_reenables_prompt_after_reconnect() -> void:
+	await _go_live()
+	assert_true(svc.send_action({"type": "PASS_PRIORITY"}))
+	assert_true(await _wait_for(func(): return server.count_of("GAME_ACTION") == 1))
+	assert_false(svc.can_act)
+	var pv := svc.prompt.prompt_version
+	server.replies["ATTACH"] = [
+		'{"type":"ATTACHED","payload":{"matchId":"m1","audience":"0","engine":"forge","acts":true}}',
+		'{"type":"GAME_STATE","seq":%d,"payload":%s}' % [BASE_SEQ + 1, _fixture()],
+	]
+	main.ticket_replies = [_ticket()]
+	watch_signals(svc)
+	var reopened := []
+	svc.prompt_changed.connect(func(_p): reopened.append(svc.prompt_reopened))
+	server.drop_all()
+	assert_true(await _wait_for(func(): return server.count_of("ATTACH") == 2))
+	assert_true(await _wait_for(func(): return svc._last_seq == BASE_SEQ + 1))
+	assert_eq(svc.prompt.prompt_version, pv)
+	assert_true(svc.can_act)
+	assert_signal_emitted(svc, "prompt_changed")
+	assert_eq(reopened, [true], "riapertura della stessa richiesta")
+	assert_false(svc.prompt_reopened)
+	await get_tree().create_timer(0.2).timeout
+	assert_eq(server.count_of("GAME_ACTION"), 1, "nessun reinvio")
+	assert_eq(main.count_of("GAME_ACTION"), 0)
+
+
+## Senza caduta della connessione uno stato con la stessa richiesta non la riannuncia.
+func test_same_prompt_without_disconnect_not_reannounced() -> void:
+	await _go_live()
+	assert_true(svc.send_action({"type": "PASS_PRIORITY"}))
+	assert_true(await _wait_for(func(): return server.count_of("GAME_ACTION") == 1))
+	watch_signals(svc)
+	server.send_all('{"type":"GAME_STATE","seq":%d,"payload":%s}' % [BASE_SEQ + 1, _fixture()])
+	assert_true(await _wait_for(func(): return svc._last_seq == BASE_SEQ + 1))
+	assert_signal_not_emitted(svc, "prompt_changed")

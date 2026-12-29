@@ -419,3 +419,50 @@ func test_textures_have_mipmaps() -> void:
 	assert_ne(t2, cat.placeholder())
 	assert_true(t2.get_image().has_mipmaps(), "letta dal disco")
 	assert_true(cat.placeholder().get_image().has_mipmaps(), "segnaposto")
+
+
+## Nome doppio "A // B" sconosciuto: si chiede una volta la sola faccia "A" e il risultato vale
+## per il nome doppio.
+func test_split_name_falls_back_to_front_face() -> void:
+	server.set_route_seq("/api/public/v1/cards/batch", [
+		{"status": 200, "headers": JSON_H, "body": JSON.stringify({"cards": []})},
+		{"status": 200, "headers": JSON_H, "body": JSON.stringify({"cards": [_entry("Fire", "fire-1")]})}])
+	var ready := []
+	cat.info_ready.connect(func(n: String): ready.append(n))
+	cat.request(["Fire // Ice"])
+	await wait_until(func(): return _count("/api/public/v1/cards/batch") == 2 and not cat._in_flight, 5)
+	assert_eq(server.requests[0]["path"], "/api/public/v1/cards/batch?name=Fire%20%2F%2F%20Ice")
+	assert_eq(server.requests[1]["path"], "/api/public/v1/cards/batch?name=Fire")
+	assert_eq(cat.info("Fire // Ice").get("scryfallId"), "fire-1")
+	assert_has(ready, "Fire // Ice")
+	cat.request(["Fire // Ice"])
+	await wait_physics_frames(5)
+	assert_eq(_count("/api/public/v1/cards/batch"), 2, "già noto")
+
+
+func test_split_name_front_face_absent_tried_once() -> void:
+	_serve_cards([])
+	cat.request(["Foo // Bar"])
+	await wait_until(func(): return _count("/api/public/v1/cards/batch") == 2 and not cat._in_flight, 5)
+	await wait_physics_frames(5)
+	assert_eq(_count("/api/public/v1/cards/batch"), 2, "nome intero e poi la sola faccia, una volta")
+	cat.request(["Foo // Bar"])
+	await wait_physics_frames(5)
+	assert_eq(_count("/api/public/v1/cards/batch"), 2)
+	assert_eq(cat.info("Foo // Bar"), {})
+
+
+func test_absent_expires_after_ttl() -> void:
+	_serve_cards([])
+	assert_eq(cat.absent_ttl_secs, 3600.0)
+	cat.absent_ttl_secs = 300.0
+	cat.request(["Ghost"])
+	await wait_until(func(): return _count("/api/public/v1/cards/batch") == 1 and not cat._in_flight, 5)
+	now += 299.0
+	cat.request(["Ghost"])
+	await wait_physics_frames(5)
+	assert_eq(_count("/api/public/v1/cards/batch"), 1, "ancora assente")
+	now += 2.0
+	cat.request(["Ghost"])
+	await wait_until(func(): return _count("/api/public/v1/cards/batch") == 2, 5)
+	assert_eq(_count("/api/public/v1/cards/batch"), 2, "scaduto: richiesto di nuovo")

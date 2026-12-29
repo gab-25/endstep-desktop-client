@@ -294,7 +294,7 @@ func set_enabled(on: bool) -> void:
 func show_prompt(prompt: PendingAction) -> bool:
 	if prompt == null or not accepts(prompt):
 		return false
-	if prompt.type == "CHOOSE_NUMBER" and prompt.raw.get("max") == null:
+	if prompt.type == "CHOOSE_NUMBER" and _number_max(prompt) == null:
 		return false # senza limite non c'è uno stepper sensato: finestra generica
 	_reset_content()
 	_prompt = prompt
@@ -420,8 +420,8 @@ func _build_ability(p: PendingAction) -> void:
 
 func _build_number(p: PendingAction) -> void:
 	var g := _gen
-	_num_lo = p.min_count
-	_num_hi = maxi(p.max_count, p.min_count)
+	_num_lo = Card.to_int(p.raw.get("minValue"), p.min_count) if p.raw.get("minValue") != null else p.min_count
+	_num_hi = maxi(Card.to_int(_number_max(p), _num_lo), _num_lo)
 	_num = _num_lo
 	var row := HBoxContainer.new()
 	row.name = "Stepper"
@@ -717,11 +717,19 @@ func _reset_content() -> void:
 	_prompt = null
 
 
-## Gli stessi casi che show_prompt rifiuta (CHOOSE_NUMBER senza max) restano fuori.
+## Gli stessi casi che show_prompt rifiuta (CHOOSE_NUMBER senza maxValue né max) restano fuori.
 func accepts(prompt: PendingAction) -> bool:
 	if prompt == null or not BAR_TYPES.has(prompt.type):
 		return false
-	return not (prompt.type == "CHOOSE_NUMBER" and prompt.raw.get("max") == null)
+	return not (prompt.type == "CHOOSE_NUMBER" and _number_max(prompt) == null)
+
+
+## Limite superiore di CHOOSE_NUMBER: `maxValue` come il sito, altrimenti `max`; null se mancano.
+## Dal vivo lo stato può portare ancora `min`/`max` della richiesta precedente: `maxValue` vince.
+static func _number_max(p: PendingAction) -> Variant:
+	if p.raw.get("maxValue") != null:
+		return p.raw["maxValue"]
+	return p.raw.get("max")
 
 
 ## Tasto numerico al prossimo bottone di opzione (1…9, nell'ordine in cui compaiono).

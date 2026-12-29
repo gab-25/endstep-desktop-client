@@ -3,7 +3,9 @@ extends GameFeed
 ## Partita dal vivo sui socket della fase 1: GAME_ATTACH sul socket principale, ticket,
 ## socket di partita con ATTACH. I dati di gioco si prendono solo dal socket di partita
 ## (il principale li ritrasmette: sarebbero duplicati), tranne nella modalità "solo
-## principale" (come il sito, dopo i rifiuti del ticket). Nessuna azione viene mai reinviata.
+## principale" (come il sito, dopo i rifiuti del ticket). Nessuna azione viene mai reinviata: se la
+## connessione cade con una risposta in volo e dopo il riaggancio arriva uno stato con la stessa
+## richiesta, la risposta è andata persa e la richiesta si riattiva (`prompt_changed` di nuovo).
 
 ## Azioni senza promptVersion.
 const EXEMPT := ["SET_PHASE_STOPS", "SET_AUTO_YIELDS", "CONCEDE", "CONCEDE_MATCH"]
@@ -61,7 +63,11 @@ var _refusals := 0
 var _failed_reconnects := 0
 var _ended := false
 var _seen_seq: Dictionary = {}
-var _left := false
+var _spec: SpectateSession = null # ingresso e uscita dello spettatore
+## Risposta inviata (con promptVersion) senza ancora uno stato dopo; persa se nel frattempo è
+## caduta la connessione da cui è partita.
+var _action_unconfirmed := false
+var _action_lost := false
 var _last_resync := -1
 var _last_via_main := false # l'ultima azione è partita dal principale
 var _refresh_asked := false
@@ -106,9 +112,7 @@ func _disconnect_main() -> void:
 func _exit_tree() -> void:
 	_session += 1
 	_attach_gen += 1
-	if spectating and not _left and api != null and is_instance_valid(api) and match_id != "":
-		_left = true
-		api.request(HTTPClient.METHOD_POST, "/api/matches/%s/spectate/leave" % match_id.uri_encode())
+	_leave_spectate() # dopo la risposta del POST di ingresso, se è ancora in volo
 	_drop_game()
 	_disconnect_main()
 
@@ -117,6 +121,9 @@ func attach(id: String) -> void:
 	_session += 1
 	_attach_gen += 1
 	_drop_game()
+	_leave_spectate()
+	_action_unconfirmed = false
+	_action_lost = false
 	match_id = id
 	_ended = false
 	_main_only = false
@@ -147,9 +154,11 @@ func spectate(id: String) -> void:
 	_session += 1
 	_attach_gen += 1
 	_drop_game()
+	_leave_spectate()
+	_action_unconfirmed = false
+	_action_lost = false
 	match_id = id
 	spectating = true
-	_left = false
 	_ended = false
 	_main_only = true
 	_main_state_seen = false
@@ -173,16 +182,16 @@ func _join_spectate() -> void:
 	if api == null:
 		_end_with_error(tr("Spectating unavailable"))
 		return
-	_session += 1
-	var session := _session
-	var r: ApiResult = await api.request(HTTPClient.METHOD_POST,
-			"/api/matches/%s/spectate" % match_id.uri_encode())
-	if _left:
-		# Uscito mentre il POST era in corso: il server ci ha comunque iscritti, si esce di nuovo.
-		if r != null and r.ok:
-			api.request(HTTPClient.METHOD_POST, "/api/matches/%s/spectate/leave" % match_id.uri_encode())
-		return
-	if session != _session or _ended or not spectating:
+	if _spec == null or _spec.state == "left":
+		_spec = SpectateSession.new(api, match_id)
+		_spec.join_finished.connect(_on_spectate_joined.bind(_spec))
+	_spec.join()
+
+
+## Esito del POST di ingresso. Non arriva se nel frattempo il servizio è uscito o è stato liberato:
+## l'uscita la gestisce SpectateSession.
+func _on_spectate_joined(r: ApiResult, spec: SpectateSession) -> void:
+	if spec != _spec or _ended or not spectating:
 		return
 	if r == null or not r.ok:
 		var gone := r != null and (r.status == 404 or r.status == 410)
@@ -199,6 +208,12 @@ func _join_spectate() -> void:
 	# a `state` nella risposta; dentro lo stato solo come ripiego.
 	_apply_state(gs, Card.to_int(r.data.get("stateSeq", gs.raw.get("stateSeq")), 0), true)
 	_set_status("live")
+
+
+func _leave_spectate() -> void:
+	if _spec != null:
+		_spec.leave()
+		_spec = null
 
 
 ## `seq`: seq dell'involucro del GAME_DELTA (-1 se assente).
@@ -295,6 +310,8 @@ func send_action(action: Dictionary) -> bool:
 	var ok := _dispatch(action, true)
 	if ok:
 		can_act = false
+		_action_unconfirmed = true
+		_action_lost = false
 	return ok
 
 
@@ -368,6 +385,8 @@ func _poll_main(session: int) -> void:
 
 
 func _on_main_ready(is_ready: bool) -> void:
+	if not is_ready and _action_unconfirmed and (_main_only or _last_via_main):
+		_action_lost = true # la risposta era partita dal principale, che è caduto
 	if spectating and not _ended:
 		if is_ready:
 			if status == "reconnecting":
@@ -676,8 +695,20 @@ func _apply_state(gs: GameState, seq: int, full := true) -> void:
 	var old := prompt
 	prompt = null if spectating else gs.pending_action
 	can_act = prompt != null and local_seat >= 0 and not spectating
+	# Risposta persa con la connessione: la stessa richiesta torna attiva e si riannuncia.
+	var lost := _action_lost and prompt != null and _last_action_pv >= 0 \
+			and prompt.prompt_version == _last_action_pv
+	_action_unconfirmed = false
+	_action_lost = false
+	if lost:
+		_last_action_pv = -1
+		Log.info("match: risposta persa con la connessione, richiesta di nuovo attiva")
 	state_changed.emit(gs)
-	if _prompt_differs(old, prompt):
+	if lost and not _prompt_differs(old, prompt):
+		prompt_reopened = true
+		prompt_changed.emit(prompt)
+		prompt_reopened = false
+	elif lost or _prompt_differs(old, prompt):
 		prompt_changed.emit(prompt)
 
 
@@ -714,6 +745,8 @@ func _on_action_error(payload: Dictionary) -> void:
 	# Riattiva solo se l'ultima azione rispondeva alla richiesta corrente.
 	if prompt != null and local_seat >= 0 and _last_action_pv >= 0 and _last_action_pv == prompt.prompt_version:
 		can_act = true
+		_action_unconfirmed = false
+		_action_lost = false
 	action_rejected.emit(msg)
 
 
@@ -753,6 +786,8 @@ func _on_game_closed(reason: String, sock: GameSocket) -> void:
 		# si chiede lì.
 		_enter_main_only()
 		return
+	if _action_unconfirmed and not _last_via_main:
+		_action_lost = true # la risposta era partita da questo socket
 	_failed_reconnects += 1
 	if _failed_reconnects > MAX_RECONNECTS:
 		_end_with_error(tr("Lost the connection to the game"))

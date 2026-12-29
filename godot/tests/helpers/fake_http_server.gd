@@ -9,6 +9,8 @@ var routes: Dictionary = {}
 var requests: Array = []
 ## Path trattenuti: la richiesta viene registrata ma la risposta parte solo dopo `release(path)`.
 var held: Dictionary = {}
+## Registro in ordine di arrivo e di risposta: "req <path>" e "resp <path>".
+var events: Array = []
 var _server := TCPServer.new()
 var _conns: Array = [] # {peer: StreamPeerTCP, buf: PackedByteArray}
 
@@ -86,6 +88,7 @@ func _try_handle(c: Dictionary) -> bool:
 	if not c.get("logged", false):
 		c["logged"] = true
 		requests.append({"method": rl[0], "path": path, "headers": headers, "body": body})
+		events.append("req " + path)
 	if held.has(path.split("?")[0]):
 		return false
 	var route: Dictionary = routes.get(path.split("?")[0], {"status": 404, "headers": [], "body": ""})
@@ -100,4 +103,5 @@ func _try_handle(c: Dictionary) -> bool:
 	var pk: StreamPeerTCP = c["peer"]
 	pk.put_data(out.to_utf8_buffer())
 	pk.put_data(payload)
+	events.append("resp " + path)
 	return true

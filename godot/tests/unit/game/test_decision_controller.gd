@@ -150,7 +150,7 @@ func _blockers_state(max_assign: Variant = null, pv := 50, tapped := false) -> D
 			{"id": 11, "name": "Avenging Hunter", "zone": "Battlefield", "types": ["Creature"]}],
 		"min": 0, "max": 2, "contextType": "combat", "promptVersion": pv}
 	if max_assign != null:
-		p["maxAssignments"] = max_assign
+		p["blockerMaxAssignments"] = {"10": max_assign, "11": max_assign}
 	return _state(
 		[_card(20, "Chittering Rats", {"isAttacking": true, "tapped": tapped}),
 			_card(21, "Troll of Khazad-dum", {"isAttacking": true, "tapped": tapped})],
@@ -210,6 +210,27 @@ func test_priority_click_plays_card() -> void:
 	assert_eq(feed.sent, [GameActions.play_card(98)])
 	_click(98)
 	assert_eq(feed.sent.size(), 1, "una sola azione per richiesta")
+
+
+## Risposta persa con la connessione: MatchService riapre la stessa richiesta (prompt_changed con
+## lo stesso promptVersion, `prompt_reopened` e can_act di nuovo vero) e la richiesta torna attiva.
+## Senza riapertura resta bloccata: niente doppi invii.
+func test_reannounced_prompt_after_lost_action_is_active_again() -> void:
+	feed.push(_priority_state())
+	_click(98)
+	assert_eq(feed.sent.size(), 1)
+	feed.can_act = true
+	_click(98)
+	assert_eq(feed.sent.size(), 1, "senza riannuncio la richiesta resta già risposta")
+	feed.prompt = GameState.from_dict(_priority_state()).pending_action
+	feed.prompt_changed.emit(feed.prompt)
+	_click(98)
+	assert_eq(feed.sent.size(), 1, "prompt_changed con la stessa richiesta non basta")
+	feed.prompt_reopened = true
+	feed.prompt_changed.emit(feed.prompt)
+	feed.prompt_reopened = false
+	_click(98)
+	assert_eq(feed.sent, [GameActions.play_card(98), GameActions.play_card(98)], "nuovo clic, nuovo invio")
 
 
 func test_priority_multi_ability_menu() -> void:
@@ -300,7 +321,7 @@ func test_blockers_map() -> void:
 	_click(20)
 	_click(11)
 	_click(21)
-	# Un secondo attaccante senza maxAssignments sostituisce il primo.
+	# Un secondo attaccante senza blockerMaxAssignments sostituisce il primo.
 	_click(10)
 	_click(21)
 	assert_eq(ctl.block_map(), {10: [21], 11: [21]})
@@ -315,7 +336,7 @@ func test_blockers_map() -> void:
 	assert_eq(ctl.block_map(), {10: [21]})
 	_bar().button("CONFIRM").pressed.emit()
 	assert_eq(feed.sent, [GameActions.declare_blockers({10: 21})])
-	assert_false(feed.sent[0].has("blockerAssignments"), "senza maxAssignments niente assegnazioni")
+	assert_false(feed.sent[0].has("blockerAssignments"), "senza blockerMaxAssignments niente assegnazioni")
 
 
 func test_blockers_by_drag() -> void:
@@ -333,7 +354,7 @@ func test_blockers_multi_assignment_respects_max() -> void:
 	_click(20)
 	_click(10)
 	_click(21)
-	assert_eq(ctl.block_map(), {10: [20, 21]}, "fino a maxAssignments attaccanti")
+	assert_eq(ctl.block_map(), {10: [20, 21]}, "fino a blockerMaxAssignments attaccanti")
 	_click(10)
 	_click(20) # già assegnato: lo toglie
 	assert_eq(ctl.block_map(), {10: [21]})
@@ -348,7 +369,7 @@ func test_blockers_multi_assignment_respects_max() -> void:
 	feed.push(_blockers_state(2, 52))
 	_bar().button("CONFIRM").pressed.emit()
 	assert_eq(feed.sent, [GameActions.declare_blockers({}, {})],
-		"con maxAssignments si invia blockerAssignments anche vuoto")
+		"con blockerMaxAssignments si invia blockerAssignments anche vuoto")
 
 
 func test_blockers_multi_assignment_payload() -> void:
@@ -548,6 +569,28 @@ func test_phase_stops_resent_each_game_of_bo3() -> void:
 	live.push(g3)
 	live.event_received.emit({"type": "GAME_STARTED", "gameId": "g", "sequenceNumber": 3})
 	assert_eq(live.stops.size(), 3, "gara 3: stop rimandati")
+
+
+## Gara nuova senza GAME_OUTCOME e con lo stesso gameNumber (assente nello stato): basta
+## `matchScore.gamesPlayed` cresciuto rispetto all'ultimo invio.
+func test_new_game_detected_by_games_played_without_outcome() -> void:
+	var live := FakeLiveFeed.new()
+	live.local_seat = 1
+	add_child_autofree(live)
+	ctl.bind(live, table)
+	var g1 := _priority_state()
+	g1["matchScore"] = {"gamesPlayed": 0, "gamesPerMatch": 3, "isMatchOver": false}
+	live.push(g1)
+	assert_eq(live.stops.size(), 1)
+	live.event_received.emit({"type": "GAME_STARTED", "gameId": "g", "sequenceNumber": 4})
+	assert_eq(live.stops.size(), 1, "stessa gara")
+	var g2 := _priority_state()
+	g2["matchScore"] = {"gamesPlayed": 1, "gamesPerMatch": 3, "isMatchOver": false}
+	live.push(g2)
+	live.event_received.emit({"type": "GAME_STARTED", "gameId": "g", "sequenceNumber": 3})
+	assert_eq(live.stops.size(), 2, "gamesPlayed cresciuto: gara nuova")
+	live.event_received.emit({"type": "GAME_STARTED", "gameId": "g", "sequenceNumber": 3})
+	assert_eq(live.stops.size(), 2, "nessun doppione")
 
 
 func test_phase_stops_on_game_started_before_any_state() -> void:

@@ -1,14 +1,16 @@
 extends GutTest
 ## Ogni richiesta registrata nei replay di test (`tests/fixtures/*.esreplay`) passa dal
 ## DecisionController con un GameFeed finto. Per ciascuna si ripete la scelta registrata come la
-## farebbe l'utente (clic sulle carte e sui giocatori, selezione nelle finestre) e si prova ogni
-## bottone attivo della barra e delle finestre: almeno uno deve produrre un'azione dello stesso
-## tipo di quella registrata nel replay.
+## farebbe l'utente (clic sulle carte e sui giocatori, selezione nelle finestre, valore e numero) e
+## si prova ogni bottone attivo della barra e delle finestre: almeno uno deve produrre l'azione
+## registrata nel replay, uguale su tutte le chiavi tranne matchId, actionId e promptVersion.
 
 const FIXTURES := "res://tests/fixtures"
 ## Azioni che non rispondono a una richiesta (impostazioni): non passano dal controller.
 const NOT_DECISIONS := ["SET_PHASE_STOPS", "SET_AUTO_YIELDS", "CLEAR_REMEMBERED_ORDERS",
 	"CONCEDE", "CONCEDE_MATCH"]
+## Chiavi dell'involucro, diverse a ogni invio: escluse dal confronto.
+const IGNORED_KEYS := ["matchId", "actionId", "promptVersion"]
 
 
 class FakeCatalog:
@@ -115,6 +117,7 @@ func test_replays_decisions_roundtrip() -> void:
 	var checked := 0
 	var kinds := {}
 	var skipped := 0
+	var reasons := {}
 	for path in replay_paths():
 		var rf := ReplayFile.load(path)
 		if rf == null:
@@ -125,40 +128,52 @@ func test_replays_decisions_roundtrip() -> void:
 		for pair in decision_pairs(rf):
 			var st: Dictionary = pair["state"]
 			var rec: Dictionary = pair["action"]
-			if _not_offered_by_site(st["pendingAction"], rec):
+			var why := _not_offered_by_site(st["pendingAction"], rec)
+			if why != "":
 				skipped += 1
+				reasons[why] = int(reasons.get(why, 0)) + 1
 				continue
 			var got := _try_all(st, rec)
 			checked += 1
 			var pa: Dictionary = st["pendingAction"]
 			var kind := "%s/%s -> %s" % [pa.get("type"), pa.get("contextType"), rec["type"]]
 			kinds[kind] = int(kinds.get(kind, 0)) + 1
-			if not got.has(str(rec["type"])):
-				failures.append("%s pv %s: %s, il controller produce %s" % [path.get_file(),
-					pa.get("promptVersion"), kind, got])
-	gut.p("richieste verificate: %d (saltate %d), tipi: %s" % [checked, skipped, kinds.keys()])
+			if not got.has(_comparable(rec)):
+				failures.append("%s pv %s: %s, registrata %s, il controller produce %s" % [path.get_file(),
+					pa.get("promptVersion"), kind, _comparable(rec), got])
+	gut.p("richieste verificate: %d (saltate %d: %s), tipi: %s" % [checked, skipped, reasons, kinds.keys()])
 	assert_gt(checked, 0)
+	for f in failures:
+		gut.p(f)
 
-	assert_eq(failures, [], "richieste senza un'azione dello stesso tipo")
-
-
-## Risposte registrate da tools/play_bot_game.gd che l'interfaccia del sito non offre: AUTO_PAY
-## con `canAutoPay` false (il sito disattiva il pagamento automatico, `autoPayRefused`).
-static func _not_offered_by_site(pa: Dictionary, rec: Dictionary) -> bool:
-	return pa.get("type") == "PAY_MANA" and pa.get("canAutoPay") == false and rec.get("type") == "AUTO_PAY"
+	assert_eq(failures, [], "richieste senza l'azione registrata")
 
 
-## Tipi di azione che il controller produce per la richiesta di `st`, provando la scelta registrata
-## e poi ogni bottone attivo. Si ferma al primo che coincide con `rec`.
+## Risposte registrate che il controller non può riprodurre, con il motivo ("" se riproducibile):
+## - AUTO_PAY con `canAutoPay` false: registrata da tools/play_bot_game.gd, ma il sito disattiva il
+##   pagamento automatico (`autoPayRefused`) e il controller come lui;
+## - PASS_PRIORITY con `autoPassUntil`: il sito affida al server il passaggio fino a fine turno; il
+##   controller passa in locale, un PASS_PRIORITY senza `autoPassUntil` per ogni richiesta.
+static func _not_offered_by_site(pa: Dictionary, rec: Dictionary) -> String:
+	if pa.get("type") == "PAY_MANA" and pa.get("canAutoPay") == false and rec.get("type") == "AUTO_PAY":
+		return "AUTO_PAY senza canAutoPay"
+	if rec.get("type") == "PASS_PRIORITY" and rec.get("autoPassUntil") is Dictionary \
+			and str(rec["autoPassUntil"].get("mode", "none")) != "none":
+		return "autoPassUntil gestito in locale"
+	return ""
+
+
+## Azioni (in forma confrontabile) che il controller produce per la richiesta di `st`, provando la
+## scelta registrata e poi ogni bottone attivo. Si ferma alla prima uguale a `rec`.
 func _try_all(st: Dictionary, rec: Dictionary) -> Array:
-	var types: Array = []
-	var want := str(rec["type"])
+	var got: Array = []
+	var want := _comparable(rec)
 	# 1. Solo la scelta registrata (clic sulla carta giocata, sul mana, sull'abilità…).
 	_reset(st)
 	_select(rec)
-	_collect(types)
-	if types.has(want):
-		return types
+	_collect(got)
+	if got.has(want):
+		return got
 	# 2. Scelta registrata e poi ciascun bottone attivo.
 	_reset(st)
 	_select(rec)
@@ -170,10 +185,10 @@ func _try_all(st: Dictionary, rec: Dictionary) -> Array:
 		if i >= bs.size():
 			break
 		(bs[i] as Button).pressed.emit()
-		_collect(types)
-		if types.has(want):
-			return types
-	return types
+		_collect(got)
+		if got.has(want):
+			return got
+	return got
 
 
 func _reset(st: Dictionary) -> void:
@@ -182,11 +197,35 @@ func _reset(st: Dictionary) -> void:
 	feed.push(st)
 
 
-func _collect(types: Array) -> void:
+func _collect(got: Array) -> void:
 	for a in feed.sent:
-		if not types.has(str(a.get("type"))):
-			types.append(str(a.get("type")))
+		var c := _comparable(a)
+		if not got.has(c):
+			got.append(c)
 	feed.sent.clear()
+
+
+## Forma canonica di un'azione: senza le chiavi dell'involucro, numeri interi come int, testo JSON
+## con le chiavi ordinate.
+static func _comparable(a: Dictionary) -> String:
+	var d := {}
+	for k in a:
+		if not IGNORED_KEYS.has(k):
+			d[k] = _norm(a[k])
+	return JSON.stringify(d, "", true)
+
+
+static func _norm(v: Variant) -> Variant:
+	if v is float and v == floorf(v):
+		return int(v)
+	if v is Array:
+		return v.map(func(x): return _norm(x))
+	if v is Dictionary:
+		var out := {}
+		for k in v:
+			out[str(k)] = _norm(v[k])
+		return out
+	return v
 
 
 ## Ripete la scelta registrata come farebbe l'utente.
@@ -213,6 +252,11 @@ func _select(rec: Dictionary) -> void:
 		if rec.get("stringValue") != null and feed.prompt.type == "CHOOSE_CARD_NAME" \
 				and feed.prompt.string_options.is_empty():
 			bar.type_name(str(rec["stringValue"]))
+		if rec.get("numberValue") != null and feed.prompt.type == "CHOOSE_NUMBER":
+			bar.step_number(Card.to_int(rec["numberValue"]) - bar.number_value())
+		if rec.get("orderedCards") is Array and t in ["CHOOSE_MODE", "CHOOSE_ABILITY"]:
+			for idx in rec["orderedCards"]:
+				_press_mode(bar, Card.to_int(idx))
 		return
 	var ov := ctl.overlays
 	if ov == null or not ov.is_open():
@@ -224,14 +268,33 @@ func _select(rec: Dictionary) -> void:
 	for key in ["orderedCards", "targets"]:
 		if rec.get(key) is Array:
 			ids = rec[key]
-	if body.has_method("toggle") and ov.kind() in ["choose", "arrange"]:
-		if ov.kind() == "arrange":
-			return # parte con tutte le carte in cima: la conferma manda già ARRANGE_CARDS
+	if ov.kind() == "arrange" and body.has_method("move"):
+		# In cima nell'ordine registrato; con due corsie (scry, surveil) le altre vanno sotto.
+		for i in ids.size():
+			body.move(Card.to_int(ids[i]), "top", i)
+		var listed := ids.map(func(x): return Card.to_int(x))
+		for id in body.top():
+			if not listed.has(id):
+				body.move(id, "bottom", body.bottom().size())
+		return
+	if body.has_method("toggle") and ov.kind() == "choose":
 		for id in ids:
 			body.toggle(Card.to_int(id))
 	elif body.has_method("toggle_card"):
 		for id in ids:
 			body.toggle_card(Card.to_int(id))
+
+
+## Sceglie la modalità `idx` nella barra come un clic sul suo bottone.
+func _press_mode(bar: DecisionBar, idx: int) -> void:
+	for i in bar._modes.size():
+		if int(bar._modes[i]["index"]) == idx and i < bar._opt_btns.size():
+			var b: Button = bar._opt_btns[i]
+			if b.toggle_mode:
+				b.button_pressed = true
+			else:
+				b.pressed.emit()
+			return
 
 
 func _click_target(id: int) -> void:

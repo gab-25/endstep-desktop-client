@@ -32,6 +32,10 @@ var socket_backoff: Array = []
 ## Attese tra i tentativi di refresh dopo 4401 con rete/5xx.
 var reauth_backoff: Array = [2.0, 5.0, 15.0, 30.0, 60.0]
 
+## Sessione "ricordata" (accesso con "Remember me", ospite o ripristino da disco): il jar si
+## salva su file a ogni cookie cambiato (CookieJar.changed), anche fuori da refresh e /me.
+var _remember := false
+var _bound_jar: CookieJar = null
 var _logging_out := false
 var _recovering: EndstepSocket = null ## socket per cui è in corso un recupero
 ## 4401 consecutivi senza essere arrivati a `ready`: oltre il limite si esce.
@@ -56,26 +60,23 @@ func restore() -> bool:
 	var jar := CookieJar.load(jar_path)
 	if jar.is_empty():
 		return false
-	api.jar = jar
-	var before := jar.header_for(api.base_url + "/")
+	_use_jar(jar, true) # era su disco: sessione ricordata
 	var r: ApiResult = await api.request(HTTPClient.METHOD_GET, "/api/auth/me")
 	if r.status == 401 or r.status == 403:
 		if await refresh():
 			r = await api.request(HTTPClient.METHOD_GET, "/api/auth/me")
 		elif _refresh_status != 401 and _refresh_status != 403:
 			# Rete, 5xx o JSON non valido sul refresh: la sessione non è revocata, il jar resta.
-			api.jar = CookieJar.new()
+			_use_jar(CookieJar.new(), false)
 			return false
 	if r.ok and r.data is Dictionary and r.data.get("user") is Dictionary:
-		if api.jar.header_for(api.base_url + "/") != before:
-			api.jar.save(jar_path) # il server ha rinnovato i cookie
-		_enter(r.data["user"])
+		_enter(r.data["user"]) # i cookie rinnovati sono già su disco (_on_jar_changed)
 		return true
 	if r.status == 401 or r.status == 403:
 		_forget_jar() # cookie scaduti o revocati
 	else:
 		# Rete assente, 5xx o JSON non valido: il jar resta su disco per il prossimo avvio.
-		api.jar = CookieJar.new()
+		_use_jar(CookieJar.new(), false)
 	return false
 
 
@@ -91,8 +92,7 @@ func refresh() -> bool:
 	var r: ApiResult = await api.request(HTTPClient.METHOD_POST, "/api/auth/refresh", {})
 	_refresh_status = r.status
 	_refresh_ok = r.ok
-	if r.ok and FileAccess.file_exists(jar_path):
-		api.jar.save(jar_path) # solo se la sessione era "ricordata"
+	# I cookie nuovi si salvano da soli se la sessione è ricordata (_on_jar_changed).
 	_refreshing = false
 	_refresh_done.emit()
 	return _refresh_ok
@@ -100,7 +100,7 @@ func refresh() -> bool:
 
 func login(username: String, password: String, remember: bool) -> LoginResult:
 	_ensure_api()
-	api.jar = CookieJar.new()
+	_use_jar(CookieJar.new(), false)
 	var r: ApiResult = await api.request(HTTPClient.METHOD_POST, "/api/auth/login",
 			{"username": username, "password": password})
 	return _finish_login(r, remember)
@@ -108,7 +108,7 @@ func login(username: String, password: String, remember: bool) -> LoginResult:
 
 func login_guest() -> LoginResult:
 	_ensure_api()
-	api.jar = CookieJar.new()
+	_use_jar(CookieJar.new(), false)
 	var r: ApiResult = await api.request(HTTPClient.METHOD_POST, "/api/auth/guest", {})
 	return _finish_login(r, true)
 
@@ -137,13 +137,14 @@ func _fire_logout(c: ApiClient) -> void:
 
 func _finish_login(r: ApiResult, remember: bool) -> LoginResult:
 	if r.ok and r.data is Dictionary and r.data.get("user") is Dictionary:
+		_remember = remember
 		if remember:
 			api.jar.save(jar_path)
 		else:
 			_delete_jar_file()
 		_enter(r.data["user"])
 		return LoginResult.success()
-	api.jar = CookieJar.new()
+	_use_jar(CookieJar.new(), false)
 	return LoginResult.failure(_error_message(r))
 
 
@@ -253,7 +254,8 @@ func _on_fatal_close(code: int, reason: String) -> void:
 func _leave() -> void:
 	_close_socket()
 	if api != null:
-		api.jar = CookieJar.new()
+		_use_jar(CookieJar.new(), false)
+	_remember = false
 	_delete_jar_file()
 	var was_in := not user.is_empty()
 	user = {}
@@ -262,8 +264,25 @@ func _leave() -> void:
 
 
 func _forget_jar() -> void:
-	api.jar = CookieJar.new()
+	_use_jar(CookieJar.new(), false)
 	_delete_jar_file()
+
+
+## Mette `jar` nel client e ascolta solo lui: un jar sostituito non scrive più sul file.
+func _use_jar(jar: CookieJar, remember: bool) -> void:
+	_remember = remember
+	api.jar = jar
+	if _bound_jar == jar:
+		return
+	if _bound_jar != null and _bound_jar.changed.is_connected(_on_jar_changed):
+		_bound_jar.changed.disconnect(_on_jar_changed)
+	_bound_jar = jar
+	jar.changed.connect(_on_jar_changed)
+
+
+func _on_jar_changed() -> void:
+	if _remember and api != null and api.jar == _bound_jar:
+		api.jar.save(jar_path)
 
 
 func _close_socket() -> void:

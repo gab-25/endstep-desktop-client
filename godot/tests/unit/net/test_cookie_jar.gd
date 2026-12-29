@@ -78,3 +78,32 @@ func test_load_undecryptable_file_is_deleted() -> void:
 	var jar := CookieJar.load(path)
 	assert_true(jar.is_empty())
 	assert_false(FileAccess.file_exists(path))
+
+
+func test_changed_emitted_on_add_change_and_delete() -> void:
+	var jar := CookieJar.new()
+	watch_signals(jar)
+	jar.store_from_headers("https://endstep.cc/", PackedStringArray(["Set-Cookie: sid=a; Path=/"]))
+	assert_signal_emit_count(jar, "changed", 1, "aggiunto")
+	jar.store_from_headers("https://endstep.cc/", PackedStringArray(["Set-Cookie: sid=b; Path=/"]))
+	assert_signal_emit_count(jar, "changed", 2, "cambiato")
+	jar.store_from_headers("https://endstep.cc/", PackedStringArray(["Set-Cookie: sid=; Path=/; Max-Age=0"]))
+	assert_signal_emit_count(jar, "changed", 3, "cancellato")
+	jar.store_from_headers("https://endstep.cc/", PackedStringArray(["Set-Cookie: sid=; Path=/; Max-Age=0"]))
+	assert_signal_emit_count(jar, "changed", 3, "cancellare un cookie assente non cambia niente")
+	jar.store_from_headers("https://endstep.cc/", PackedStringArray(["Content-Type: text/plain"]))
+	assert_signal_emit_count(jar, "changed", 3, "nessun Set-Cookie")
+
+
+func test_jar_changed_not_emitted_for_identical_cookie() -> void:
+	var jar := CookieJar.new()
+	var h := PackedStringArray([
+		"Set-Cookie: sid=a; Path=/; Secure; HttpOnly",
+		"Set-Cookie: rt=r; Path=/api/auth/refresh; Max-Age=600000"])
+	jar.store_from_headers("https://endstep.cc/", h)
+	watch_signals(jar)
+	jar.store_from_headers("https://endstep.cc/", h)
+	assert_signal_not_emitted(jar, "changed")
+	# Un solo cookie diverso nella stessa risposta basta.
+	jar.store_from_headers("https://endstep.cc/", PackedStringArray([h[0], "Set-Cookie: rt=r2; Path=/api/auth/refresh; Max-Age=600000"]))
+	assert_signal_emit_count(jar, "changed", 1)

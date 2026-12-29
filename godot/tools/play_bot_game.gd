@@ -383,7 +383,7 @@ func _choose(p: PendingAction) -> Dictionary:
 				return GameActions.declare_attackers(ids, to)
 			return GameActions.declare_attackers(ids)
 		"DECLARE_BLOCKERS":
-			return GameActions.declare_blockers({}, {} if p.raw.get("maxAssignments") != null else null)
+			return GameActions.declare_blockers({}, {} if p.raw.get("blockerMaxAssignments") is Dictionary else null)
 		"CHOOSE_TARGETS":
 			var n := clampi(maxi(p.min_count, 1), 0, maxi(p.max_count, 1))
 			return GameActions.choose_targets(_first_ids(_opponent_first(opts), n))

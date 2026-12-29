@@ -16,6 +16,9 @@ var state: GameState = null
 var prompt: PendingAction = null
 var local_seat: int = -1
 var can_act: bool = false
+## Vero solo durante un `prompt_changed` che riapre la stessa richiesta (stesso promptVersion)
+## perché la risposta è andata persa con la connessione: chi ascolta torna ad accettare una scelta.
+var prompt_reopened: bool = false
 var is_replay: bool = false
 ## Vuota per la fine normale del match, altrimenti il testo dell'errore. Impostata prima di
 ## connection_changed("ended").

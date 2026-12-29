@@ -124,6 +124,58 @@ func test_leave_on_exit() -> void:
 	svc.free()
 
 
+## Servizio liberato mentre il POST di ingresso è in volo: l'uscita parte solo dopo la risposta,
+## e solo se l'ingresso è riuscito.
+func test_spectate_leave_after_free_waits_for_join() -> void:
+	var http := FakeHttpServer.new()
+	add_child_autofree(http)
+	http.start()
+	var client := ApiClient.new()
+	client.base_url = http.url()
+	add_child_autofree(client)
+	var body := JSON.stringify({"state": _state_with_prompt(), "stateSeq": 1000, "viewers": []})
+	for c in [["m9", 200, body], ["m8", 403, "{}"]]:
+		http.set_route("/api/matches/%s/spectate" % c[0], c[1], c[2], ["Content-Type: application/json"])
+		http.set_route("/api/matches/%s/spectate/leave" % c[0], 200, "{}", ["Content-Type: application/json"])
+		http.held["/api/matches/%s/spectate" % c[0]] = true
+		var ms := MatchService.new()
+		ms.api = client
+		add_child(ms)
+		ms.configure(StubMain.new())
+		ms.spectate(c[0])
+		assert_true(await wait_until(func(): return http.events.has("req /api/matches/%s/spectate" % c[0]), 3.0))
+		remove_child(ms)
+		ms.free()
+		await get_tree().create_timer(0.5).timeout
+		assert_false(http.events.has("req /api/matches/%s/spectate/leave" % c[0]), "nessuna uscita prima della risposta")
+		http.release("/api/matches/%s/spectate" % c[0])
+		assert_true(await wait_until(func(): return http.events.has("resp /api/matches/%s/spectate" % c[0]), 3.0))
+		await get_tree().create_timer(0.5).timeout
+	var ev: Array = http.events
+	assert_true(ev.has("req /api/matches/m9/spectate/leave"), "ingresso riuscito: uscita inviata")
+	assert_gt(ev.find("req /api/matches/m9/spectate/leave"), ev.find("resp /api/matches/m9/spectate"))
+	assert_eq(ev.count("req /api/matches/m9/spectate/leave"), 1)
+	assert_false(ev.has("req /api/matches/m8/spectate/leave"), "ingresso fallito: nessuna uscita")
+	assert_engine_error_count(0)
+
+
+func test_spectate_session_states() -> void:
+	var s := SpectateSession.new(api, "m1")
+	assert_eq(s.state, "joining")
+	var got := []
+	s.join_finished.connect(func(r: ApiResult): got.append(r))
+	s.join()
+	await wait_physics_frames(1)
+	assert_eq(s.state, "joined")
+	assert_eq(got.size(), 1)
+	s.leave()
+	assert_eq(s.state, "left")
+	assert_eq(api.calls.back(), [HTTPClient.METHOD_POST, "/api/matches/m1/spectate/leave"])
+	var n := api.calls.size()
+	s.leave()
+	assert_eq(api.calls.size(), n, "una sola uscita")
+
+
 func _delta(base_seq: int, extra := {}) -> Dictionary:
 	var d := {"baseSeq": base_seq, "hashV": 2, "patch": {"state": {"turnNumber": 5,
 			"sequenceNumber": 42}, "players": [{"i": 0, "life": 7}]}}

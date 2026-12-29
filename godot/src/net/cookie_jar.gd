@@ -2,7 +2,13 @@ class_name CookieJar
 extends RefCounted
 ## Cookie jar minimale: host, dominio, path, Secure e scadenza. Si salva cifrato su file.
 
+## Emesso da `store_from_headers` solo se un cookie è stato aggiunto, cambiato o cancellato.
+signal changed()
+
 const INVALID_DATE := -1.0e18
+## Un cookie uguale con una scadenza spostata di meno di così non conta come cambiato: un
+## `Max-Age` ripetuto a ogni risposta non deve riscrivere il file ogni volta.
+const EXPIRY_SLACK_SECS := 60.0
 
 # chiave "domain|path|name" -> {name, value, domain, host_only, path, secure, expires}
 # expires: secondi unix, 0 = cookie di sessione
@@ -34,19 +40,24 @@ static func parse_url(url: String) -> Dictionary:
 
 func store_from_headers(url: String, headers: PackedStringArray) -> void:
 	var u := parse_url(url)
+	var any := false
 	for h in headers:
 		var idx := h.find(":")
 		if idx < 0 or h.substr(0, idx).strip_edges().to_lower() != "set-cookie":
 			continue
-		_store_one(u, h.substr(idx + 1).strip_edges())
+		if _store_one(u, h.substr(idx + 1).strip_edges()):
+			any = true
+	if any:
+		changed.emit()
 
 
-func _store_one(u: Dictionary, line: String) -> void:
+## true se il jar è cambiato.
+func _store_one(u: Dictionary, line: String) -> bool:
 	var parts := line.split(";")
 	var nv := parts[0]
 	var eq := nv.find("=")
 	if eq <= 0:
-		return
+		return false
 	var c := {
 		"name": nv.substr(0, eq).strip_edges(),
 		"value": nv.substr(eq + 1).strip_edges(),
@@ -66,7 +77,7 @@ func _store_one(u: Dictionary, line: String) -> void:
 					c["domain"] = d
 					c["host_only"] = false
 				elif d != "":
-					return # dominio non coerente con l'host: rifiutato
+					return false # dominio non coerente con l'host: rifiutato
 			"path":
 				if av.begins_with("/"):
 					c["path"] = av
@@ -84,9 +95,20 @@ func _store_one(u: Dictionary, line: String) -> void:
 						c["expires"] = t if t > _now() else -1.0
 	var key := "%s|%s|%s" % [c["domain"], c["path"], c["name"]]
 	if c["expires"] < 0.0 or (c["expires"] > 0.0 and c["expires"] <= _now()):
-		_cookies.erase(key)
-		return
+		return _cookies.erase(key)
+	if _cookies.has(key) and _same(_cookies[key], c):
+		return false
 	_cookies[key] = c
+	return true
+
+
+static func _same(a: Dictionary, b: Dictionary) -> bool:
+	for k in ["value", "secure", "host_only"]:
+		if a[k] != b[k]:
+			return false
+	if (a["expires"] == 0.0) != (b["expires"] == 0.0):
+		return false
+	return absf(float(a["expires"]) - float(b["expires"])) < EXPIRY_SLACK_SECS
 
 
 func header_for(url: String) -> String:
