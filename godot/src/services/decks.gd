@@ -16,6 +16,10 @@ signal delete_pending(id: String)
 signal deck_deleted(id: String)
 ## Il `DELETE` partito alla fine della finestra è fallito: il deck torna nell'elenco.
 signal delete_failed(id: String, message: String)
+## Il `DELETE` della cartella è riuscito.
+signal folder_deleted(id: String)
+## Il `DELETE` della cartella è fallito: la cartella torna con i suoi deck.
+signal folder_delete_failed(id: String, message: String)
 
 ## Finestra dell'annulla: il sito rimanda il `DELETE` di 60 s (`Notice`, `E=6e4`, anche la
 ## finestra di Ctrl+Z), il toast con "Undo" resta 8 s (`UNDO_TOAST_SECS`, per la UI).
@@ -47,6 +51,9 @@ var _gone: Dictionary = {}
 ## Cartelle con il `DELETE` in attesa (come i deck, `removeFolder` del sito): id -> {at, folder,
 ## index, children: [{folder, index}], decks: [id dei deck tolti dalla cartella]}.
 var _folder_deleting: Dictionary = {}
+## Cartelle con il `DELETE` partito (in volo o riuscito), come `_gone` per i deck: un `load_list`
+## arrivato nel frattempo non le fa ricomparire. Stessa forma di `_folder_deleting`.
+var _folder_gone: Dictionary = {}
 ## Cresce a ogni uscita dall'account: gli esiti arrivati dopo appartengono all'utente di prima.
 var _gen := 0
 
@@ -121,7 +128,8 @@ func load_list() -> bool:
 				fl.append(_folder(f))
 	# Le cartelle in attesa di eliminazione restano fuori, e i loro deck senza cartella.
 	var hidden := {}
-	for p in _folder_deleting.values():
+	var pending: Array = _folder_deleting.values() + _folder_gone.values()
+	for p in pending:
 		hidden[p["folder"]["id"]] = true
 		for c in p["children"]:
 			hidden[c["folder"]["id"]] = true
@@ -129,8 +137,8 @@ func load_list() -> bool:
 		fl = fl.filter(func(f: Dictionary) -> bool: return not hidden.has(f["id"]))
 		for d in list:
 			if hidden.has(d.folder_id):
-				for p in _folder_deleting.values():
-					if not d.id in p["decks"] and (p["folder"]["id"] == d.folder_id or p["children"].any(
+				for p in pending:
+					if not (p["decks"] as Array).any(func(m: Dictionary) -> bool: return m["id"] == d.id) and (p["folder"]["id"] == d.folder_id or p["children"].any(
 							func(c: Dictionary) -> bool: return c["folder"]["id"] == d.folder_id)):
 						p["decks"].append({"id": d.id, "folder_id": d.folder_id})
 				d.folder_id = ""
@@ -531,6 +539,7 @@ func _restore_folder(p: Dictionary) -> void:
 func _send_folder_delete(id: String) -> void:
 	var p: Dictionary = _folder_deleting[id]
 	_folder_deleting.erase(id)
+	_folder_gone[id] = p
 	var gen := _gen
 	var a := _api()
 	var r: ApiResult = null
@@ -539,12 +548,15 @@ func _send_folder_delete(id: String) -> void:
 	if gen != _gen:
 		return
 	if r != null and r.ok:
+		folder_deleted.emit(id)
 		return
+	_folder_gone.erase(id)
 	# Come il sito: la cartella torna, con i suoi deck.
 	last_error = ApiErrors.describe(TranslationServer.translate("Couldn't delete the folder"), r) \
 			if r != null else TranslationServer.translate("Not connected to Endstep yet.")
 	Log.warn("decks: eliminazione della cartella fallita", {"id": id})
 	_restore_folder(p)
+	folder_delete_failed.emit(id, last_error)
 	list_changed.emit()
 
 
@@ -606,14 +618,27 @@ func _put_entry(id: String, fields: Dictionary, what: String) -> bool:
 		last_error = TranslationServer.translate("Not connected to Endstep yet.")
 		return false
 	var gen := _gen
+	# Un PUT alla volta per deck: si aspetta quello dei salvataggi, e i salvataggi aspettano questo.
+	while _saving.has(id):
+		await get_tree().process_frame
+		if gen != _gen:
+			return false
+	_saving[id] = true
 	var r := await a.request(HTTPClient.METHOD_PUT, "/api/decks/" + id.uri_encode(), fields)
 	if gen != _gen:
 		return false
+	_saving.erase(id)
 	if not r.ok:
 		last_error = ApiErrors.describe(TranslationServer.translate(what), r)
+		_resume_pump(id)
 		return false
 	if _base.has(id):
 		(_base[id] as Dictionary).merge(fields, true)
+	# Un salvataggio in attesa (o da ritentare) porta già il nuovo nome o formato: "Retry" non
+	# rimanda quello vecchio.
+	if _want.has(id):
+		(_want[id] as Dictionary).merge(fields, true)
+	_resume_pump(id)
 	if r.data is Dictionary and Card.to_str(r.data.get("id")) == id:
 		_replace_entry(Deck.from_dict(r.data))
 	# I campi mandati valgono anche se la risposta non li riporta.
@@ -626,6 +651,12 @@ func _put_entry(id: String, fields: Dictionary, what: String) -> bool:
 			decks[i].format_id = Card.to_str(fields["formatId"])
 	list_changed.emit()
 	return true
+
+
+## Riparte la coda dei salvataggi rimasta ferma durante un PUT di `_put_entry`.
+func _resume_pump(id: String) -> void:
+	if _want.has(id) and not _failed.has(id) and not _saving.has(id) and not _gone.has(id):
+		_pump(id)
 
 
 ## Copertina: `PATCH /api/decks/{id} {cover}` con `{cardName, setCode, collectorNumber}`, oppure
@@ -776,6 +807,7 @@ func _on_signed_out() -> void:
 	_saving.clear()
 	_deleting.clear()
 	_folder_deleting.clear()
+	_folder_gone.clear()
 	_gone.clear()
 	_gen += 1
 	list_changed.emit()

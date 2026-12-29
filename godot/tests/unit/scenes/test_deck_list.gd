@@ -12,6 +12,8 @@ class FakeDecks extends Node:
 	signal list_changed()
 	signal deck_deleted(id: String)
 	signal delete_failed(id: String, message: String)
+	signal folder_deleted(id: String)
+	signal folder_delete_failed(id: String, message: String)
 	const UNDO_SECS := 60.0
 	const UNDO_TOAST_SECS := 8.0
 	var decks: Array[Deck] = []
@@ -21,6 +23,7 @@ class FakeDecks extends Node:
 	var pending: Dictionary = {} # id -> [Deck, index]
 	var pending_folders: Dictionary = {}
 	var hits: Variant = {}
+	var fail_moves := false
 	var loads := 0
 	var age := INF
 	func list_age() -> float:
@@ -48,6 +51,8 @@ class FakeDecks extends Node:
 	func move_to_folder(id: String, folder_id: String) -> bool:
 		calls.append(["move", id, folder_id])
 		await get_tree().process_frame
+		if fail_moves:
+			return false
 		for d in decks:
 			if d.id == id:
 				d.folder_id = folder_id
@@ -355,7 +360,7 @@ func test_delete_folder_has_undo() -> void:
 	s.delete_folder(F_PAUPER)
 	assert_eq(decks.calls[-1], ["delete_folder", F_PAUPER])
 	var t: ShellToast = shell.live()[-1]
-	assert_eq(t.text(), tr("Deleted %s.") % "Pauper" + " " + tr("Its decks are in no folder now; its subfolder goes with it."))
+	assert_eq(t.text(), tr("Deleted %s. Its decks are in no folder now; its subfolder goes with it.") % "Pauper")
 	t.action_button().pressed.emit()
 	assert_eq(decks.calls[-1], ["undo_folder", F_PAUPER])
 	var fm := s.folder_menu_labels(F_CMD)
@@ -408,3 +413,59 @@ func test_set_format_rename_and_drop_on_folder() -> void:
 	s._drop_folder(Vector2.ZERO, data, F_CMD)
 	await wait_process_frames(3)
 	assert_eq(decks.calls[-1], ["move", "d4", F_CMD])
+
+
+## Un Undo che fallisce mostra il testo del sito.
+func test_failed_undo_shows_site_text() -> void:
+	var s := _screen()
+	await s.move_deck("d4", F_CMD)
+	var t: ShellToast = shell.live()[-1]
+	decks.fail_moves = true
+	t.action_button().pressed.emit()
+	await wait_process_frames(4)
+	assert_eq(shell.live()[-1].text(), tr("%s could not be moved back.") % "Brew" + " " + tr("Try again in a moment."))
+
+
+## I toast di eliminazione vivono nella Shell: lasciata la schermata, si chiudono ancora quando
+## deck o cartella tornano, e un DELETE fallito si mostra.
+func test_delete_toasts_outlive_screen() -> void:
+	var s := _screen()
+	s.delete_deck("d1")
+	s.delete_folder(F_CMD)
+	var dt: ShellToast = shell.live()[0]
+	var ft: ShellToast = shell.live()[1]
+	assert_eq(ft.text(), tr("Deleted %s. Its decks are in no folder now.") % "Commander")
+	s.queue_free()
+	await wait_process_frames(2)
+	decks.undo_delete("d1")
+	assert_true(dt.is_dismissed(), "il deck è tornato")
+	decks.undo_delete_folder(F_CMD)
+	assert_true(ft.is_dismissed(), "la cartella è tornata")
+	decks.folder_delete_failed.emit(F_CMD, "boom")
+	assert_eq(shell.live()[-1].text(), tr("%s could not be deleted.") % "Commander" + " " + tr("Try again in a moment."))
+	decks.delete_failed.emit("d1", "boom")
+	assert_eq(shell.live()[-1].text(), tr("%s could not be deleted.") % "Elves" + " " + tr("Try again in a moment."))
+
+
+## Come il sito: 8 deck per cartella con "Show N more in X" / "Show fewer", e 8 nell'elenco piatto.
+func test_show_more_and_fewer() -> void:
+	for i in 10:
+		decks.decks.append(_deck("c%d" % i, "Cmd %d" % i, "Commander", F_CMD, "2026-12-01T10:00:00Z"))
+	var s := _screen()
+	var more: Array = s.shown_rows().filter(func(r: Dictionary) -> bool: return r["type"] == "more")
+	assert_eq(more.size(), 1)
+	assert_eq(more[0]["more"], 3)
+	assert_eq(more[0]["folder_name"], "Commander")
+	var in_cmd := func() -> int:
+		return s.shown_rows().filter(func(r: Dictionary) -> bool:
+			return r["type"] == "item" and r["deck"].folder_id == F_CMD).size()
+	assert_eq(in_cmd.call(), 8)
+	s.show_more(F_CMD)
+	assert_eq(in_cmd.call(), 11)
+	assert_eq(s.shown_rows().filter(func(r: Dictionary) -> bool: return r["type"] == "fewer").size(), 1)
+	s.show_fewer(F_CMD)
+	assert_eq(in_cmd.call(), 8)
+	s.set_by_folder(false)
+	assert_eq(s.shown_deck_ids().size(), 8, "elenco piatto: 8")
+	s.show_more("")
+	assert_eq(s.shown_deck_ids().size(), 15)

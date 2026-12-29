@@ -15,7 +15,9 @@ extends Control
 ## anche trascinandolo su una cartella. Le azioni mostrano i toast del sito con "Undo";
 ## l'eliminazione passa da `Decks.delete_with_undo` (toast "Deleted <name>." per
 ## `UNDO_TOAST_SECS`, che si chiude se il deck torna nell'elenco da solo), e così le cartelle
-## (`Decks.delete_folder_with_undo`, come `removeFolder` del sito).
+## (`Decks.delete_folder_with_undo`, come `removeFolder` del sito). Toast, Undo ed errori passano
+## da `DeckToasts`, figlio della Shell, che vive più della schermata. Come il sito si vedono 8
+## deck per cartella (e 8 nell'elenco piatto), con "Show N more" / "Show fewer".
 ##
 ## Vista, ordinamento e cartelle chiuse si ricordano in `Settings` (sezione `decks`), come il
 ## `localStorage` del sito. "Import" apre il dialogo del Task 18 (`import_requested`); finché non
@@ -66,7 +68,9 @@ const GRID_GAP := 14
 const INDENT := 22
 const NAME_MAX := 200
 const FOLDER_NAME_MAX := 80
-const UNDO_TOAST_SECS := 8.0
+## Deck visibili per cartella e nell'elenco piatto prima di "Show N more" (8 del sito).
+const RUN_LIMIT := 8
+const ROOT_RUN := "__root__"
 const MONTHS := ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
 
 ## Iniettabili (test, strumenti); se null, gli autoload. `shell` ha `open_deck` e `show_toast`.
@@ -90,8 +94,12 @@ var _rows: Array = []
 var _tiles: Dictionary = {} # deck id -> DeckTile
 var _folder_rows: Dictionary = {} # folder id -> PanelContainer
 var _grids: Array[GridContainer] = []
-var _undo_toasts: Dictionary = {} # deck id -> ShellToast
-var _deleted_names: Dictionary = {} # deck id -> nome
+## Toast con "Undo" ed errori, figlio della Shell: vive più della schermata.
+var _notes: DeckToasts = null
+## "Show N more" (`limits` del sito): id della cartella ("" i deck senza cartella) -> quanti se ne
+## vedono; `_flat_limit` per l'elenco piatto (ricerca e "One list").
+var _limits: Dictionary = {}
+var _flat_limit := 0
 var _menu_actions: Dictionary = {} # id della voce -> Callable
 var _rename_target: Dictionary = {}
 var _drag_over := ""
@@ -129,10 +137,7 @@ func _ready() -> void:
 	_build()
 	if decks != null:
 		decks.list_changed.connect(_on_list_changed)
-		if decks.has_signal("deck_deleted"):
-			decks.deck_deleted.connect(_on_deck_deleted)
-		if decks.has_signal("delete_failed"):
-			decks.delete_failed.connect(_on_delete_failed)
+	_notes = DeckToasts.of(shell, decks)
 	if catalog != null and catalog.has_signal("texture_ready"):
 		catalog.texture_ready.connect(_on_texture_ready)
 	_render()
@@ -518,6 +523,7 @@ func _sync_toolbar() -> void:
 
 func set_kind(kind: String) -> void:
 	_kind = "cube" if kind == "cube" else "deck"
+	_flat_limit = 0
 	_sync_toolbar()
 
 
@@ -541,6 +547,7 @@ func set_sort(s: String) -> void:
 
 func set_by_folder(on: bool) -> void:
 	_by_folder = on
+	_flat_limit = 0
 	_save_pref("by_folder", on)
 	_sync_toolbar()
 	_render()
@@ -674,14 +681,17 @@ func choose_menu(text: String) -> bool:
 # --- righe (`He` di DecksPage) ------------------------------------------------------------------
 
 ## Righe dell'elenco come il sito. `o`: `{sort, by_folder, query, hits (id -> carte, o null),
-## collapsed (id -> true)}`. Voci: `{type: "item", deck, depth, path, hits}`,
+## collapsed (id -> true), limits (id della cartella o `ROOT_RUN` -> quanti), flat_limit}`. Voci:
+## `{type: "item", deck, depth, path, hits}`,
 ## `{type: "folder", folder, depth, open, count, last, peek: Array[Deck]}`,
-## `{type: "empty", folder_id, depth}`. Restituisce `{rows, matched}`.
+## `{type: "empty", folder_id, depth}`, `{type: "more", run, more, folder_name, depth}` ("Show N
+## more [in X]"), `{type: "fewer", run, depth}`. Restituisce `{rows, matched, shown}`.
 static func build_rows(items: Array, folders: Array, o: Dictionary) -> Dictionary:
 	var q := str(o.get("query", "")).strip_edges()
 	var sort: String = o.get("sort", "edited")
 	var hits: Variant = o.get("hits")
 	var collapsed: Dictionary = o.get("collapsed", {})
+	var limits: Dictionary = o.get("limits", {})
 	var known := {}
 	for f in folders:
 		known[f["id"]] = true
@@ -699,17 +709,29 @@ static func build_rows(items: Array, folders: Array, o: Dictionary) -> Dictionar
 			var hit := hits is Dictionary and q != "" and (hits as Dictionary).has(d.id)
 			if q == "" or hay.contains(q.to_lower()) or hit:
 				matched.append(e)
-		for e in sort_items(matched, sort):
+		var shown_n := mini(matched.size(), maxi(RUN_LIMIT, int(o.get("flat_limit", 0))))
+		for e in sort_items(matched, sort).slice(0, shown_n):
 			var d: Deck = e["deck"]
 			var h: Array = (hits as Dictionary).get(d.id, []) if hits is Dictionary and q != "" else []
 			rows.append({"type": "item", "deck": d, "depth": 0, "path": folder_path(e["folder"], folders),
 				"hits": h})
-		return {"rows": rows, "matched": matched.size()}
+		return {"rows": rows, "matched": matched.size(), "shown": shown_n}
 	var tree := folder_tree(folders)
 	var own := func(fid: String) -> Array:
 		return sort_items(list.filter(func(e: Dictionary) -> bool: return e["folder"] == fid), sort)
-	for e in own.call(""):
-		rows.append({"type": "item", "deck": e["deck"], "depth": 0, "path": "", "hits": []})
+	# Una "corsa" di deck della stessa cartella: i primi `limits[run]` (almeno 8), poi "Show N more
+	# [in X]" oppure, se ne ha mostrati più di 8, "Show fewer" (`s` di `He`).
+	var run := func(key: String, entries: Array, depth: int, fname: String) -> void:
+		var lim := maxi(RUN_LIMIT, int(limits.get(key, 0)))
+		for e in entries.slice(0, lim):
+			rows.append({"type": "item", "deck": e["deck"], "depth": depth, "path": "", "hits": []})
+		var rest := entries.size() - mini(lim, entries.size())
+		if rest > 0:
+			rows.append({"type": "more", "run": key, "more": mini(RUN_LIMIT, rest), "folder_name": fname,
+				"depth": depth})
+		elif entries.size() > RUN_LIMIT and lim > RUN_LIMIT:
+			rows.append({"type": "fewer", "run": key, "depth": depth})
+	run.call(ROOT_RUN, own.call(""), 0, "")
 	var visit := func(f: Dictionary, depth: int, self_ref: Callable) -> void:
 		var sub := subtree(f["id"], tree)
 		var inside := list.filter(func(e: Dictionary) -> bool: return sub.has(e["folder"]))
@@ -724,8 +746,7 @@ static func build_rows(items: Array, folders: Array, o: Dictionary) -> Dictionar
 		if not open:
 			return
 		var mine: Array = own.call(f["id"])
-		for e in mine:
-			rows.append({"type": "item", "deck": e["deck"], "depth": depth + 1, "path": "", "hits": []})
+		run.call(f["id"], mine, depth + 1, f["name"])
 		var kids: Array = tree.get(f["id"], [])
 		for c in kids:
 			self_ref.call(c, depth + 1, self_ref)
@@ -733,7 +754,7 @@ static func build_rows(items: Array, folders: Array, o: Dictionary) -> Dictionar
 			rows.append({"type": "empty", "folder_id": f["id"], "depth": depth + 1})
 	for f in tree.get("", []):
 		visit.call(f, 0, visit)
-	return {"rows": rows, "matched": list.size()}
+	return {"rows": rows, "matched": list.size(), "shown": list.size()}
 
 
 ## Ordina le voci `{deck, folder}` (`Ie` del sito): "manual" lascia l'ordine del server.
@@ -860,8 +881,10 @@ func _render() -> void:
 	_sync_toolbar()
 	var q := _query.strip_edges()
 	var built := build_rows(_items(), _folders(), {"sort": _sort, "by_folder": _by_folder, "query": q,
-		"hits": _hits if _hits_q == q else null, "collapsed": _collapsed})
+		"hits": _hits if _hits_q == q else null, "collapsed": _collapsed, "limits": _limits,
+		"flat_limit": _flat_limit})
 	_rows = built["rows"]
+	var flat := q != "" or not _by_folder
 	# Le righe vecchie restano nell'albero, nascoste, fino alla fine del frame: una può essere il
 	# bottone che ha chiamato questo disegno.
 	for c in _rows_box.get_children():
@@ -895,6 +918,11 @@ func _render() -> void:
 	# Righe: le voci consecutive alla stessa profondità stanno in una griglia (o in un elenco).
 	var group: Container = null
 	var group_depth := -1
+	# Elenco piatto con più di 8 deck: "N of M decks" (o "matching"), come il sito.
+	if flat and int(built["matched"]) > RUN_LIMIT:
+		var tally := _label(tr("%d of %d matching") % [built["shown"], built["matched"]] if q != "" \
+				else tr("%d of %d decks") % [built["shown"], built["matched"]], 13, DIM)
+		_rows_box.add_child(tally)
 	for r in _rows:
 		match r["type"]:
 			"item":
@@ -909,7 +937,47 @@ func _render() -> void:
 			"empty":
 				group = null
 				_rows_box.add_child(_indent(_empty_row(r["folder_id"]), r["depth"]))
+			"more":
+				group = null
+				var text := tr("Show %d more in %s") % [r["more"], r["folder_name"]] if r["folder_name"] != "" \
+						else tr("Show %d more") % r["more"]
+				_rows_box.add_child(_indent(_more_button(text, show_more.bind(r["run"])), r["depth"]))
+			"fewer":
+				group = null
+				_rows_box.add_child(_indent(_more_button(tr("Show fewer"), show_fewer.bind(r["run"])), r["depth"]))
+	if flat and int(built["matched"]) > int(built["shown"]):
+		_rows_box.add_child(_more_button(tr("Show %d more") % mini(RUN_LIMIT, int(built["matched"]) - int(built["shown"])),
+				show_more.bind("")))
+	elif flat and _flat_limit > RUN_LIMIT and int(built["matched"]) > RUN_LIMIT:
+		_rows_box.add_child(_more_button(tr("Show fewer"), show_fewer.bind("")))
 	_fit_grids()
+
+
+func _more_button(text: String, cb: Callable) -> Control:
+	var row := HBoxContainer.new()
+	var b := _text_button(text)
+	b.add_theme_font_size_override("font_size", 13)
+	b.pressed.connect(cb)
+	row.add_child(b)
+	return row
+
+
+## "Show N more": 8 deck in più nella cartella `run` (`ROOT_RUN` per quelli senza cartella), o
+## nell'elenco piatto con `run` "".
+func show_more(run: String) -> void:
+	if run == "":
+		_flat_limit = maxi(RUN_LIMIT, _flat_limit) + RUN_LIMIT
+	else:
+		_limits[run] = maxi(RUN_LIMIT, int(_limits.get(run, 0))) + RUN_LIMIT
+	_render()
+
+
+func show_fewer(run: String) -> void:
+	if run == "":
+		_flat_limit = 0
+	else:
+		_limits[run] = 0
+	_render()
 
 
 func _indent(c: Control, depth: int) -> Control:
@@ -1097,33 +1165,12 @@ func _empty_row(folder_id: String) -> Control:
 # --- eventi -------------------------------------------------------------------------------------
 
 func _on_list_changed() -> void:
-	# Un deck eliminato che torna nell'elenco (chiusura annullata, DELETE fallito, annulla da
-	# un'altra parte): il suo "Undo" non serve più.
-	var present := {}
-	for d in _items():
-		present[d.id] = true
-	for id in _undo_toasts.keys():
-		if present.has(id):
-			var t: Variant = _undo_toasts[id]
-			if is_instance_valid(t) and t is ShellToast:
-				(t as ShellToast).dismiss()
-			_undo_toasts.erase(id)
 	_render()
-
-
-func _on_deck_deleted(id: String) -> void:
-	_undo_toasts.erase(id)
-	_deleted_names.erase(id)
-
-
-func _on_delete_failed(id: String, _message: String) -> void:
-	var n: String = _deleted_names.get(id, "")
-	_deleted_names.erase(id)
-	_error(tr("%s could not be deleted.") % n if n != "" else tr("The deck could not be deleted."))
 
 
 func _on_query(text: String) -> void:
 	_query = text
+	_flat_limit = 0
 	var q := text.strip_edges()
 	_search_timer.stop()
 	if q.length() >= SEARCH_MIN:
@@ -1460,36 +1507,29 @@ func _folder(id: String) -> Dictionary:
 	return {}
 
 
-## Toast della Shell. Gli "Undo" sono metodi di `Decks` (legati con `bind`), non della schermata:
-## funzionano anche dopo aver lasciato Decks.
+## Toast della Shell attraverso `DeckToasts`: gli "Undo" non dipendono dalla schermata.
 func _toast(text: String, undo: Callable = Callable(), secs: float = 5.0) -> ShellToast:
-	if shell == null or not shell.has_method("show_toast"):
-		return null
-	if undo.is_valid():
-		return shell.show_toast(text, tr("Undo"), undo, secs)
-	return shell.show_toast(text, "", Callable(), secs)
+	return _notes.toast(text, undo, secs) if _notes != null else null
 
 
 ## Errore di un'azione, con il "Try again in a moment." del sito.
 func _error(text: String) -> void:
-	_toast(text + " " + tr("Try again in a moment."))
+	if _notes != null:
+		_notes.error(text)
 
 
-func _undo_secs() -> float:
-	var v: Variant = decks.get("UNDO_TOAST_SECS") if decks != null else null
-	return float(v) if v != null else UNDO_TOAST_SECS
+## "Undo" che, se fallisce, mostra `fail` (testo del sito).
+func _undo(action: Callable, fail: String) -> Callable:
+	return _notes.undo(action, fail) if _notes != null else action
 
 
 func delete_deck(id: String) -> void:
 	var d := _find(id)
 	if d == null or decks == null:
 		return
-	_deleted_names[id] = d.name
 	decks.delete_with_undo(id)
-	# L'annulla è del servizio (vive più della schermata): il toast funziona anche altrove.
-	var t := _toast(tr("Deleted %s.") % d.name, decks.undo_delete.bind(id), _undo_secs())
-	if t != null:
-		_undo_toasts[id] = t
+	if _notes != null:
+		_notes.deck_deleted(id, d.name)
 
 
 func delete_folder(id: String) -> void:
@@ -1497,13 +1537,9 @@ func delete_folder(id: String) -> void:
 	if f.is_empty() or decks == null:
 		return
 	var subs := subtree(id, folder_tree(_folders())).size() - 1
-	var rest := tr("Its decks are in no folder now")
-	if subs == 1:
-		rest += tr("; its subfolder goes with it")
-	elif subs > 1:
-		rest += tr("; its %d subfolders go with it") % subs
 	decks.delete_folder_with_undo(id)
-	_toast(tr("Deleted %s.") % f["name"] + " " + rest + ".", decks.undo_delete_folder.bind(id), _undo_secs())
+	if _notes != null:
+		_notes.folder_deleted(id, f["name"], subs)
 
 
 func move_deck(id: String, folder_id: String) -> void:
@@ -1524,7 +1560,7 @@ func move_deck(id: String, folder_id: String) -> void:
 		return
 	var where := folder_path(folder_id, _folders())
 	var text := tr("Moved %s to %s.") % [name_, where] if folder_id != "" else tr("Moved %s to no folder.") % name_
-	_toast(text, decks.move_to_folder.bind(id, from))
+	_toast(text, _undo(decks.move_to_folder.bind(id, from), tr("%s could not be moved back.") % name_))
 
 
 func move_folder(id: String, parent_id: String) -> void:
@@ -1538,7 +1574,8 @@ func move_folder(id: String, parent_id: String) -> void:
 	if not ok:
 		_error(tr("%s could not be moved.") % f["name"])
 		return
-	_toast(tr("Moved %s.") % f["name"], decks.move_folder.bind(id, from))
+	_toast(tr("Moved %s.") % f["name"], _undo(decks.move_folder.bind(id, from),
+			tr("The folder could not be moved back.")))
 
 
 func _move_step(id: String, step: int) -> void:
@@ -1577,7 +1614,7 @@ func set_deck_format(id: String, bucket: String, format_id: String) -> void:
 		return
 	var text := tr("%s is now %s.") % [name_, tr(Formats.deck_label(bucket, format_id))] if format_id != "" \
 			else tr("%s has no format.") % name_
-	_toast(text, decks.set_format.bind(id, prev[0], prev[1]))
+	_toast(text, _undo(decks.set_format.bind(id, prev[0], prev[1]), tr("The format could not be put back.")))
 
 
 func set_deck_cover(id: String, cover: Variant) -> void:
@@ -1595,7 +1632,8 @@ func set_deck_cover(id: String, cover: Variant) -> void:
 	if not ok:
 		_error(tr("The cover of %s could not be changed.") % name_)
 		return
-	_toast(tr("Changed the cover of %s.") % name_, decks.set_cover.bind(id, prev))
+	_toast(tr("Changed the cover of %s.") % name_, _undo(decks.set_cover.bind(id, prev),
+			tr("The cover could not be put back.")))
 
 
 func duplicate_deck(id: String) -> void:
@@ -1654,7 +1692,8 @@ func new_deck(folder_id: String) -> void:
 	if not is_instance_valid(self):
 		return
 	if id == "":
-		_error(tr("The deck could not be made."))
+		# Testo dell'editor del sito per un deck nuovo non creato.
+		_toast(tr("The deck did not bind. Try again."))
 		return
 	_open(id)
 
@@ -1724,7 +1763,7 @@ func rename(kind: String, id: String, new_name: String) -> void:
 		if not ok:
 			_error(tr("%s could not be renamed.") % old)
 			return
-		_toast(tr("Renamed to %s.") % n, decks.rename.bind(id, old))
+		_toast(tr("Renamed to %s.") % n, _undo(decks.rename.bind(id, old), tr("The old name could not be put back.")))
 	else:
 		var f := _folder(id)
 		if f.is_empty() or f["name"] == n:

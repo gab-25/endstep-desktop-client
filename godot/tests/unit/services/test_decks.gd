@@ -553,3 +553,70 @@ func test_pending_folder_delete_cancelled_on_quit() -> void:
 	now += svc.UNDO_SECS + 1.0
 	await wait_seconds(0.2)
 	assert_eq(_reqs("DELETE", "/api/folders/" + FOLDER_ID).size(), 0)
+
+
+# --- fix round 1 ---
+
+## Ogni load_list con una cartella in attesa non aggiunge di nuovo lo stesso deck a quelli da
+## rimettere (prima confrontava un id con dei dizionari).
+func test_load_list_with_pending_folder_records_deck_once() -> void:
+	await _with_list()
+	svc.delete_folder_with_undo(FOLDER_ID)
+	await svc.load_list()
+	await svc.load_list()
+	assert_eq((svc._folder_deleting[FOLDER_ID]["decks"] as Array).size(), 1)
+	assert_true(svc.undo_delete_folder(FOLDER_ID))
+	assert_eq(svc.decks[0].folder_id, FOLDER_ID)
+
+
+## Come `_gone` dei deck: con il DELETE della cartella in volo un load_list non la fa tornare;
+## se il DELETE fallisce torna, con `folder_delete_failed`.
+func test_folder_delete_in_flight_and_failure() -> void:
+	await _with_list()
+	var path := "/api/folders/" + FOLDER_ID
+	server.set_route(path, 500, "{\"error\":\"boom\"}", JSON_H)
+	server.held[path] = true
+	svc.delete_folder_with_undo(FOLDER_ID)
+	now += svc.UNDO_SECS + 1.0
+	await wait_until(func(): return _reqs("DELETE", path).size() == 1, 3.0)
+	await svc.load_list()
+	assert_true(svc.folders.filter(func(x): return x["id"] == FOLDER_ID).is_empty(), "in volo: resta fuori")
+	assert_eq(svc.decks[0].folder_id, "")
+	server.release(path)
+	await wait_until(func(): return get_signal_emit_count(svc, "folder_delete_failed") == 1, 3.0)
+	assert_eq(svc.folders.filter(func(x): return x["id"] == FOLDER_ID).size(), 1)
+	assert_eq(svc.decks[0].folder_id, FOLDER_ID)
+	assert_signal_not_emitted(svc, "folder_deleted")
+
+
+## Rinomina con un salvataggio in volo: aspetta il PUT dell'editor; un Retry dopo un errore
+## manda il nome nuovo, non quello vecchio.
+func test_rename_waits_for_save_and_updates_pending_save() -> void:
+	server.set_route("/api/decks/" + DECK_ID, 200, _fix("deck_detail"), JSON_H)
+	var d: Deck = await svc.fetch(DECK_ID)
+	var path := "/api/decks/" + DECK_ID
+	server.set_route_seq(path, [
+		{"status": 500, "body": "{\"error\":\"boom\"}", "headers": JSON_H},
+		{"status": 200, "body": _fix("deck_put"), "headers": JSON_H}])
+	server.held[path] = true
+	d.name = "edited"
+	d.format_id = "Modern"
+	svc.save(d)
+	await wait_until(func(): return _reqs("PUT", path).size() == 1, 3.0)
+	var done := [false]
+	var go := func() -> void:
+		done[0] = await svc.rename(DECK_ID, "Renamed")
+	go.call()
+	await wait_seconds(0.2)
+	assert_eq(_reqs("PUT", path).size(), 1, "il PUT della rinomina aspetta quello in volo")
+	server.release(path)
+	await wait_until(func(): return _reqs("PUT", path).size() == 2, 3.0)
+	await wait_seconds(0.1)
+	assert_eq(_body(_reqs("PUT", path)[1]), {"name": "Renamed"})
+	assert_true(done[0])
+	assert_true(svc.is_dirty(DECK_ID), "il salvataggio fallito resta da ritentare")
+	svc.retry_save(DECK_ID)
+	await wait_until(func(): return _reqs("PUT", path).size() == 3, 3.0)
+	var retry := _body(_reqs("PUT", path)[2])
+	assert_false(retry.get("name") == "edited", "il Retry non rimanda il nome vecchio")
+	assert_eq(retry.get("formatId"), "Modern", "il resto della modifica parte")
