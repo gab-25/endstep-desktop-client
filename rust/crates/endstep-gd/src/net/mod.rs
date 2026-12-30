@@ -1,6 +1,7 @@
 pub mod api_client;
 pub mod api_errors;
 pub mod api_result;
+pub mod cell_api;
 pub mod cookie_jar;
 
 use endstep_core::net::http::ReqwestTransport;

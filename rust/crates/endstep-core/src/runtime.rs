@@ -17,6 +17,8 @@ pub enum EventPayload {
     OperationDone(Value),
     /// Esito di una richiesta REST.
     Api(Box<crate::net::api_client::ApiOutcome>),
+    /// Il cookie jar è cambiato da una richiesta del core.
+    JarChanged,
     /// Solo per i test.
     Test(String),
 }

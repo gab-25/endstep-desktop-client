@@ -80,6 +80,8 @@ pub enum FakeReply {
     Network,
     /// Non risponde mai (per i timeout).
     Hang,
+    /// Risponde dopo `ms` millisecondi.
+    Delayed(u64, HttpResponse),
 }
 
 pub fn json_reply(status: u16, body: &str) -> FakeReply {
@@ -133,6 +135,10 @@ impl Transport for FakeTransport {
                     Err(NetError::Network)
                 }
                 Some(FakeReply::Network) => Err(NetError::Network),
+                Some(FakeReply::Delayed(ms, r)) => {
+                    tokio::time::sleep(std::time::Duration::from_millis(ms)).await;
+                    Ok(r)
+                }
                 None => Ok(HttpResponse { status: 404, headers: vec![], body: b"not found".to_vec() }),
             }
         })

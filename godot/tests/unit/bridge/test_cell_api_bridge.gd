@@ -203,20 +203,8 @@ func test_bind() -> void:
 	assert_eq(_auth(1), "Bearer " + OTHER_BEARER)
 
 
-func test_expired_token_is_requested_again() -> void:
-	http.set_route("/api/lobbies/L1", 200, "{}", JSON_H)
-	_token_route() # scade fra 10 minuti: si tiene al massimo 5 minuti
-	var cell := _cell()
-	var clock := [int(Time.get_unix_time_from_system() * 1000.0)]
-	cell.now_ms = func() -> int: return clock[0]
-	cell.bind("lobby:L1", "c2")
-	await cell.request(HTTPClient.METHOD_GET, "/lobbies/L1")
-	clock[0] += 300000 - 6000 # mancano 6 s al limite di 5 minuti: ancora buono
-	await cell.request(HTTPClient.METHOD_GET, "/lobbies/L1")
-	clock[0] += 2000 # mancano 4 s: se ne chiede uno nuovo
-	await cell.request(HTTPClient.METHOD_GET, "/lobbies/L1")
-	assert_eq(_calls(), ["POST /api/cells/token", "GET /api/lobbies/L1", "GET /api/lobbies/L1",
-		"POST /api/cells/token", "GET /api/lobbies/L1"])
+## Scadenza del bearer: in rust/crates/endstep-core/tests/cell_api.rs (expired_token_is_requested_again),
+## con un orologio finto.
 
 
 func test_401_drops_credentials_without_retry() -> void:
@@ -259,13 +247,8 @@ func test_valid_origin() -> void:
 			"https://c2.endstep.cc/", "https://c3.endstep.cc", "https://c2.evil.cc", "https://c2.endstep.cc.evil"]:
 		assert_false(CellApi.valid_origin("c2", o, "endstep.cc"), o)
 	assert_false(CellApi.valid_origin("x2", "https://x2.endstep.cc", "endstep.cc"))
-	# Senza origine di prova si confronta con l'host del gateway (base_url di ApiClient).
-	api.base_url = "https://endstep.cc"
-	var cell := CellApi.new(api, sock)
-	assert_false(cell._accept_token("c2", JsonUtil.parse(_token_body())).size() > 0, "http su 127.0.0.1")
-	var ok: Dictionary = cell._accept_token("c2", JsonUtil.parse(_token_body("c2", OTHER_BEARER,
-		"https://c2.endstep.cc")))
-	assert_eq(ok.get("bearer"), OTHER_BEARER)
+	# Il confronto con l'host del gateway (base_url) nel token: endstep-core/tests/cell_api.rs
+	# (token_validation, bound_route_goes_straight_to_cell).
 
 
 ## Chiave già legata a c2: un 421 verso c3 chiede il token di c3 una volta sola e lega la chiave a c3.
@@ -367,7 +350,7 @@ func test_token_in_flight_after_reset_is_discarded() -> void:
 	assert_true(res.has("r"))
 	assert_eq((res["r"] as ApiResult).error, "cell_auth", "token della sessione vecchia scartato")
 	assert_eq(_calls(), ["POST /api/cells/token"], "nessuna chiamata con il token vecchio")
-	assert_eq(cell._creds, {}, "nessuna credenziale scritta")
+	assert_false(cell.has_credentials("c2"), "nessuna credenziale scritta")
 	assert_eq(cell.cell_for("lobby:L1"), "")
 
 
