@@ -18,8 +18,12 @@ signal suggestions(q: String, names: Array)
 signal results(q: String, names: Array)
 ## Autocompletamento o ricerca non riusciti (il testo del sito è `SEARCH_ERROR`).
 signal failed(q: String, message: String)
+## Risultati della ricerca nel catalogo locale (`search_local`): al più 200 nomi, `total` tutti.
+signal local_results(q: String, names: Array, total: int)
 
 const AUTOCOMPLETE_DELAY := 0.25
+## Ritardo della ricerca locale: evita solo di ridisegnare la griglia a ogni tasto.
+const LOCAL_DELAY := 0.15
 const MIN_CHARS := 2
 const MAX_SUGGESTIONS := 12
 static var SEARCH_ERROR: String = CardSearchCore.search_error()
@@ -28,9 +32,11 @@ const COLORLESS := "C"
 ## Attesa massima dei colori da `CardCatalog` prima di dare i risultati.
 const INFO_TIMEOUT := 10.0
 
-## Iniettabili (test). Senza `api` si usa `Session.api`, senza `catalog` l'autoload `CardCatalog`.
+## Iniettabili (test). Senza `api` si usa `Session.api`, senza `catalog` l'autoload `CardCatalog`,
+## senza `local` l'autoload `LocalCatalog`.
 var api: ApiClient = null
 var catalog: Node = null
+var local: Node = null
 var last_error: String = ""
 
 var _ac_timer: Timer
@@ -40,11 +46,16 @@ var _search_timer: Timer
 var _search_q := ""
 var _search_colors: Array = []
 var _search_seq := 0
+var _local_timer: Timer
+var _local_q := ""
+var _local_filters: Dictionary = {}
 
 
 func _init() -> void:
 	_ac_timer = _make_timer(_send_autocomplete)
 	_search_timer = _make_timer(_send_search)
+	_local_timer = _make_timer(_send_local)
+	_local_timer.wait_time = LOCAL_DELAY
 
 
 func _make_timer(cb: Callable) -> Timer:
@@ -162,6 +173,36 @@ static func matches_colors(info: Dictionary, colors: Array) -> bool:
 ## Svuota la cache delle stampe (test).
 static func clear_cache() -> void:
 	CardSearchCore.clear_cache()
+
+
+# --- ricerca nel catalogo locale ------------------------------------------------------------------
+
+func _local() -> Node:
+	return local if local != null else get_node_or_null("/root/LocalCatalog")
+
+
+## Cerca `q` con `filters` (`{colors, kind, costs, text, format}`) nel catalogo locale, `LOCAL_DELAY`
+## dopo l'ultima chiamata; una chiamata più recente sostituisce quella in attesa. Senza filtri
+## attivi (nome corto e nessun altro filtro: il formato da solo non basta) risponde subito vuoto.
+func search_local(q: String, filters: Dictionary) -> void:
+	_local_timer.stop()
+	var f := filters.duplicate()
+	f["name"] = q
+	if not LocalCatalogCore.filters_active(f):
+		local_results.emit(q, [], 0)
+		return
+	_local_q = q
+	_local_filters = f
+	_local_timer.start()
+
+
+func _send_local() -> void:
+	var lc := _local()
+	if lc == null:
+		local_results.emit(_local_q, [], 0)
+		return
+	var r: Dictionary = lc.search(_local_filters)
+	local_results.emit(_local_q, Array(r["names"]), int(r["total"]))
 
 
 # --- stampe -------------------------------------------------------------------------------------

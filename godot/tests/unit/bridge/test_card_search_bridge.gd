@@ -175,3 +175,50 @@ func test_printings_failure_not_cached() -> void:
 	var second: Array = await search.printings("Lightning Bolt")
 	assert_eq(second.size(), 6)
 	assert_eq(_reqs(PRINTINGS).size(), 2)
+
+
+# --- ricerca locale (tappa 2) --------------------------------------------------------------------
+
+const LocalCatalogScript := preload("res://src/services/local_catalog.gd")
+const LOCAL_DIR := "user://test_card_search_local"
+
+
+func _local_ready() -> Node:
+	LocalCatalogCore.reset()
+	DirAccess.make_dir_recursive_absolute(LOCAL_DIR)
+	LocalCatalogCore.convert_bulk(ProjectSettings.globalize_path("res://tests/fixtures/scryfall/oracle_cards_sample.json"),
+		ProjectSettings.globalize_path(LOCAL_DIR + "/cards.json.gz"))
+	var lc: Node = LocalCatalogScript.new()
+	lc.offline = true
+	lc.dir = LOCAL_DIR
+	add_child_autofree(lc)
+	lc.ensure()
+	await wait_for_signal(lc.state_changed, 5)
+	await wait_frames(1)
+	return lc
+
+
+func test_search_local_ritardo() -> void:
+	search.local = await _local_ready()
+	search.search_local("bol", {})
+	await wait_seconds(0.05)
+	search.search_local("bolt", {})
+	await wait_for_signal(search.local_results, 2)
+	await wait_seconds(0.3)
+	assert_signal_emit_count(search, "local_results", 1)
+	assert_signal_emitted_with_parameters(search, "local_results", ["bolt", ["Lightning Bolt"], 1])
+
+
+func test_search_local_risultati() -> void:
+	search.local = await _local_ready()
+	search.search_local("", {"kind": "land"})
+	await wait_for_signal(search.local_results, 2)
+	assert_signal_emitted_with_parameters(search, "local_results", ["", ["Forest"], 1])
+
+
+func test_search_local_non_attivo() -> void:
+	search.local = await _local_ready()
+	search.search_local("", {})
+	assert_signal_emitted_with_parameters(search, "local_results", ["", [], 0])
+	search.search_local("x", {"format": "modern"})
+	assert_signal_emit_count(search, "local_results", 2)

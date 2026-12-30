@@ -98,6 +98,21 @@ fn to_str(v: Option<Variant>) -> String {
     v.map(|v| v.to_string()).unwrap_or_default()
 }
 
+fn filters_of(filters: &VarDictionary) -> Filters {
+    let costs = filters
+        .get("costs")
+        .map(|v| array_items(&v).iter().filter_map(|x| x.try_to::<i64>().ok()).map(|n| n.clamp(0, 7) as u8).collect())
+        .unwrap_or_default();
+    Filters {
+        name: to_str(filters.get("name")),
+        colors: to_strings(filters.get("colors")),
+        kind: to_str(filters.get("kind")),
+        costs,
+        text: to_str(filters.get("text")),
+        format: to_str(filters.get("format")),
+    }
+}
+
 #[derive(GodotClass)]
 #[class(base = RefCounted, init)]
 pub struct LocalCatalogCore {
@@ -149,18 +164,7 @@ impl LocalCatalogCore {
     /// `{names: PackedStringArray, total: int}`; vuota se il catalogo non è pronto.
     #[func]
     fn search(filters: VarDictionary) -> VarDictionary {
-        let costs = filters
-            .get("costs")
-            .map(|v| array_items(&v).iter().filter_map(|x| x.try_to::<i64>().ok()).map(|n| n.clamp(0, 7) as u8).collect())
-            .unwrap_or_default();
-        let f = Filters {
-            name: to_str(filters.get("name")),
-            colors: to_strings(filters.get("colors")),
-            kind: to_str(filters.get("kind")),
-            costs,
-            text: to_str(filters.get("text")),
-            format: to_str(filters.get("format")),
-        };
+        let f = filters_of(&filters);
         let catalog = shared().catalog.clone();
         let r = catalog.map(|c| c.search(&f)).unwrap_or_default();
         let names: PackedStringArray = r.names.iter().map(|n| GString::from(n.as_str())).collect();
@@ -168,6 +172,12 @@ impl LocalCatalogCore {
         d.set("names", &names.to_variant());
         d.set("total", r.total as i64);
         d
+    }
+
+    /// true se i filtri chiedono una ricerca (il formato da solo non basta).
+    #[func]
+    fn filters_active(filters: VarDictionary) -> bool {
+        filters_of(&filters).is_active()
     }
 
     #[func]

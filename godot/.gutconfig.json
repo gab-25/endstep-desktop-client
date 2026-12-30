@@ -1,4 +1,7 @@
 {
-  "dirs": ["res://tests/unit"],
-  "include_subdirs": true
+  "dirs": [
+    "res://tests/unit"
+  ],
+  "include_subdirs": true,
+  "pre_run_script": "res://tests/helpers/pre_run_hook.gd"
 }
