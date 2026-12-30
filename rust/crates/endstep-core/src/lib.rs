@@ -1,3 +1,4 @@
+pub mod catalog;
 pub mod decks;
 pub mod game;
 pub mod json;

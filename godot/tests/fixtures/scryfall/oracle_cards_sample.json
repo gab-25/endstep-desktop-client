@@ -1,0 +1,333 @@
+[
+ {
+  "object": "card",
+  "name": "Llanowar Elves",
+  "layout": "normal",
+  "games": [
+   "paper",
+   "mtgo"
+  ],
+  "mana_cost": "{G}",
+  "cmc": 1.0,
+  "type_line": "Creature — Elf Druid",
+  "oracle_text": "{T}: Add {G}.",
+  "colors": [
+   "G"
+  ],
+  "color_identity": [
+   "G"
+  ],
+  "legalities": {
+   "standard": "not_legal",
+   "pioneer": "not_legal",
+   "modern": "legal",
+   "legacy": "legal",
+   "vintage": "legal",
+   "pauper": "legal",
+   "commander": "legal",
+   "duel": "legal",
+   "oldschool": "not_legal"
+  }
+ },
+ {
+  "object": "card",
+  "name": "Lightning Bolt",
+  "layout": "normal",
+  "games": [
+   "paper",
+   "mtgo"
+  ],
+  "mana_cost": "{R}",
+  "cmc": 1.0,
+  "type_line": "Instant",
+  "oracle_text": "Lightning Bolt deals 3 damage to any target.",
+  "colors": [
+   "R"
+  ],
+  "legalities": {
+   "standard": "not_legal",
+   "pioneer": "not_legal",
+   "modern": "legal",
+   "legacy": "legal",
+   "vintage": "legal",
+   "pauper": "legal",
+   "commander": "legal",
+   "duel": "legal",
+   "oldschool": "not_legal"
+  }
+ },
+ {
+  "object": "card",
+  "name": "Delver of Secrets // Insectile Aberration",
+  "layout": "transform",
+  "games": [
+   "paper",
+   "mtgo",
+   "arena"
+  ],
+  "cmc": 1.0,
+  "type_line": "Creature — Human Wizard // Creature — Human Insect",
+  "legalities": {
+   "standard": "not_legal",
+   "pioneer": "legal",
+   "modern": "legal",
+   "legacy": "legal",
+   "vintage": "legal",
+   "pauper": "legal",
+   "commander": "legal",
+   "duel": "legal",
+   "oldschool": "not_legal"
+  },
+  "card_faces": [
+   {
+    "object": "card_face",
+    "name": "Delver of Secrets",
+    "mana_cost": "{U}",
+    "type_line": "Creature — Human Wizard",
+    "oracle_text": "At the beginning of your upkeep, look at the top card of your library. You may reveal that card. If an instant or sorcery card is revealed this way, transform Delver of Secrets.",
+    "colors": [
+     "U"
+    ]
+   },
+   {
+    "object": "card_face",
+    "name": "Insectile Aberration",
+    "mana_cost": "",
+    "type_line": "Creature — Human Insect",
+    "oracle_text": "Flying",
+    "colors": [
+     "U"
+    ]
+   }
+  ]
+ },
+ {
+  "object": "card",
+  "name": "Fire // Ice",
+  "layout": "split",
+  "games": [
+   "paper",
+   "mtgo"
+  ],
+  "mana_cost": "{1}{R} // {1}{U}",
+  "cmc": 4.0,
+  "type_line": "Instant // Instant",
+  "colors": [
+   "R",
+   "U"
+  ],
+  "legalities": {
+   "standard": "not_legal",
+   "pioneer": "not_legal",
+   "modern": "legal",
+   "legacy": "legal",
+   "vintage": "legal",
+   "pauper": "not_legal",
+   "commander": "legal",
+   "duel": "legal",
+   "oldschool": "not_legal"
+  },
+  "card_faces": [
+   {
+    "object": "card_face",
+    "name": "Fire",
+    "mana_cost": "{1}{R}",
+    "type_line": "Instant",
+    "oracle_text": "Fire deals 2 damage divided as you choose among one or two targets."
+   },
+   {
+    "object": "card_face",
+    "name": "Ice",
+    "mana_cost": "{1}{U}",
+    "type_line": "Instant",
+    "oracle_text": "Tap target permanent.\nDraw a card."
+   }
+  ]
+ },
+ {
+  "object": "card",
+  "name": "Forest",
+  "layout": "normal",
+  "games": [
+   "paper",
+   "mtgo",
+   "arena"
+  ],
+  "mana_cost": "",
+  "cmc": 0.0,
+  "type_line": "Basic Land — Forest",
+  "oracle_text": "({T}: Add {G}.)",
+  "colors": [],
+  "legalities": {
+   "standard": "legal",
+   "pioneer": "legal",
+   "modern": "legal",
+   "legacy": "legal",
+   "vintage": "legal",
+   "pauper": "legal",
+   "commander": "legal",
+   "duel": "legal",
+   "oldschool": "not_legal"
+  }
+ },
+ {
+  "object": "card",
+  "name": "Ornithopter",
+  "layout": "normal",
+  "games": [
+   "paper",
+   "mtgo"
+  ],
+  "mana_cost": "{0}",
+  "cmc": 0.0,
+  "type_line": "Artifact Creature — Thopter",
+  "oracle_text": "Flying",
+  "colors": [],
+  "legalities": {
+   "standard": "not_legal",
+   "pioneer": "legal",
+   "modern": "legal",
+   "legacy": "legal",
+   "vintage": "legal",
+   "pauper": "legal",
+   "commander": "legal",
+   "duel": "legal",
+   "oldschool": "not_legal"
+  }
+ },
+ {
+  "object": "card",
+  "name": "Emrakul, the Aeons Torn",
+  "layout": "normal",
+  "games": [
+   "paper",
+   "mtgo"
+  ],
+  "mana_cost": "{15}",
+  "cmc": 15.0,
+  "type_line": "Legendary Creature — Eldrazi",
+  "oracle_text": "This spell can't be countered.\nWhen you cast this spell, take an extra turn after this one.\nFlying, protection from spells that are one or more colors, annihilator 6",
+  "colors": [],
+  "legalities": {
+   "standard": "not_legal",
+   "pioneer": "not_legal",
+   "modern": "not_legal",
+   "legacy": "banned",
+   "vintage": "legal",
+   "pauper": "not_legal",
+   "commander": "legal",
+   "duel": "banned",
+   "oldschool": "not_legal"
+  }
+ },
+ {
+  "object": "card",
+  "name": "Black Lotus",
+  "layout": "normal",
+  "games": [
+   "paper"
+  ],
+  "mana_cost": "{0}",
+  "cmc": 0.0,
+  "type_line": "Artifact",
+  "oracle_text": "{T}, Sacrifice Black Lotus: Add three mana of any one color.",
+  "colors": [],
+  "legalities": {
+   "standard": "not_legal",
+   "pioneer": "not_legal",
+   "modern": "not_legal",
+   "legacy": "banned",
+   "vintage": "restricted",
+   "pauper": "not_legal",
+   "commander": "banned",
+   "duel": "banned",
+   "oldschool": "not_legal"
+  }
+ },
+ {
+  "object": "card",
+  "name": "Goblin",
+  "layout": "token",
+  "games": [
+   "paper"
+  ],
+  "cmc": 0.0,
+  "type_line": "Token Creature — Goblin",
+  "oracle_text": "",
+  "colors": [
+   "R"
+  ],
+  "legalities": {
+   "standard": "not_legal",
+   "pioneer": "not_legal",
+   "modern": "not_legal",
+   "legacy": "not_legal",
+   "vintage": "not_legal",
+   "pauper": "not_legal",
+   "commander": "not_legal",
+   "duel": "not_legal",
+   "oldschool": "not_legal"
+  }
+ },
+ {
+  "object": "card",
+  "name": "Lightning Bolt // Lightning Bolt",
+  "layout": "art_series",
+  "games": [
+   "paper"
+  ],
+  "cmc": 0.0,
+  "type_line": "Card // Card",
+  "colors": [],
+  "legalities": {
+   "standard": "not_legal",
+   "pioneer": "not_legal",
+   "modern": "not_legal",
+   "legacy": "not_legal",
+   "vintage": "not_legal",
+   "pauper": "not_legal",
+   "commander": "not_legal",
+   "duel": "not_legal",
+   "oldschool": "not_legal"
+  },
+  "card_faces": [
+   {
+    "object": "card_face",
+    "name": "Lightning Bolt",
+    "type_line": "Card",
+    "oracle_text": ""
+   },
+   {
+    "object": "card_face",
+    "name": "Lightning Bolt",
+    "type_line": "Card",
+    "oracle_text": ""
+   }
+  ]
+ },
+ {
+  "object": "card",
+  "name": "A-Lightning Bolt",
+  "layout": "normal",
+  "games": [
+   "arena"
+  ],
+  "cmc": 1.0,
+  "type_line": "Instant",
+  "oracle_text": "A-Lightning Bolt deals 3 damage to any target.",
+  "colors": [
+   "R"
+  ],
+  "legalities": {
+   "standard": "not_legal",
+   "pioneer": "not_legal",
+   "modern": "not_legal",
+   "legacy": "not_legal",
+   "vintage": "not_legal",
+   "pauper": "not_legal",
+   "commander": "not_legal",
+   "duel": "not_legal",
+   "oldschool": "not_legal"
+  }
+ }
+]
