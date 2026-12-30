@@ -466,7 +466,7 @@ func _shape(v: Variant) -> Variant:
 	if v is Dictionary:
 		var out := {}
 		for k in v:
-			out[k] = "<redacted>" if Redact.SECRET_KEYS.has(str(k).to_lower()) else _shape(v[k])
+			out[k] = "<redacted>" if Redact.secret_keys().has(str(k).to_lower()) else _shape(v[k])
 		return out
 	if v is Array:
 		return [_shape(v[0])] if v.size() > 0 else []

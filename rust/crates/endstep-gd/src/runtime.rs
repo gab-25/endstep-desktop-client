@@ -114,6 +114,16 @@ pub fn resolve_later(value: Variant) -> Signal {
     signal
 }
 
+/// Libera gli oggetti Godot tenuti dal registro (gestori e operazioni in attesa) prima che il
+/// motore si spenga.
+pub fn release_godot_objects() {
+    let handlers = HANDLERS.with(|h| std::mem::take(&mut *h.borrow_mut()));
+    drop(handlers);
+    let later = LATER.with(|l| std::mem::take(&mut *l.borrow_mut()));
+    drop(later);
+    OPERATIONS.with(|c| c.set(0));
+}
+
 /// Esegue `f` intercettando i panic: li scrive nel log e restituisce `None`.
 pub fn guarded<T>(what: &str, f: impl FnOnce() -> T) -> Option<T> {
     match std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)) {

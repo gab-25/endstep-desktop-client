@@ -18,6 +18,11 @@ thread_local! {
     static CACHE: RefCell<Cache<VarDictionary>> = RefCell::new(Cache::default());
 }
 
+/// Svuota la cache prima che il motore si spenga (contiene `Dictionary` di Godot).
+pub fn release_godot_objects() {
+    CACHE.with(|c| c.borrow_mut().clear());
+}
+
 fn result_dict(r: &LegalityResult) -> VarDictionary {
     let mut d = VarDictionary::new();
     d.set("format", r.format.as_str());
