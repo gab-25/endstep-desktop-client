@@ -37,6 +37,7 @@ func before_each() -> void:
 
 func after_each() -> void:
 	_rm_cache()
+	LocalCatalogCore.reset()
 
 
 func _rm_cache() -> void:

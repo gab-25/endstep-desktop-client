@@ -45,6 +45,8 @@ var save_delay := SAVE_DELAY
 ## l'editor crea i suoi.
 var search: Node = null
 var legality: Node = null
+## Iniettabile (test): catalogo carte locale; se null l'autoload `LocalCatalog`.
+var local: Node = null
 
 var deck_id := ""
 var return_to: Dictionary = {}
@@ -141,8 +143,12 @@ func _ready() -> void:
 		legality.verdict.connect(_on_verdict)
 	if decks != null and decks.has_signal("formats_changed"):
 		decks.formats_changed.connect(_on_formats_changed)
+	local = _autoload(local, "LocalCatalog")
 	_build_search()
 	_build_dialogs()
+	# Carica il catalogo locale (e la prima volta lo scarica) per i filtri della ricerca.
+	if local != null and local.has_method("ensure"):
+		local.ensure()
 	DeckToasts.of(shell, decks)
 	_render()
 
@@ -926,6 +932,7 @@ func _build_search() -> void:
 	_search_panel = CardSearchPanel.new()
 	_search_panel.search = search
 	_search_panel.catalog = catalog
+	_search_panel.local = local
 	_search_panel.draft = _draft
 	_search_slot.add_child(_search_panel)
 	_search_slot.visible = true

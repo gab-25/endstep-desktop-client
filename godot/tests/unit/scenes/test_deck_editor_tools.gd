@@ -479,3 +479,34 @@ func test_return_to_table_with_issues_open() -> void:
 	# Senza tavolo il bottone non c'è.
 	var e2: DeckEditor = await _editor()
 	assert_false(e2.back_button().visible)
+
+
+## Come `LocalCatalog`: conta le `ensure()`; mai pronto.
+class EnsureLocal extends Node:
+	signal state_changed(state: String)
+	var ensures := 0
+	func ensure() -> void:
+		ensures += 1
+	func state() -> String:
+		return "unavailable"
+	func is_ready() -> bool:
+		return false
+	func search(_f: Dictionary) -> Dictionary:
+		return {"names": PackedStringArray(), "total": 0}
+
+
+func test_apertura_avvia_catalogo_locale() -> void:
+	var lc := EnsureLocal.new()
+	add_child_autofree(lc)
+	var e := DeckEditor.new()
+	e.decks = decks
+	e.catalog = catalog
+	e.shell = shell
+	e.search = search
+	e.legality = legality
+	e.local = lc
+	add_child_autofree(e)
+	await e.open("d1", {})
+	await wait_process_frames(2)
+	assert_eq(lc.ensures, 1, "il deck editor apre il catalogo locale")
+	assert_eq(e.search_panel().local, lc)
