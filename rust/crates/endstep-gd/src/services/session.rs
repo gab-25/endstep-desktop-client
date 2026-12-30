@@ -70,8 +70,8 @@ impl SessionCore {
 
     /// Attesa prima del tentativo `attempt` di recupero dopo 4401.
     #[func]
-    fn reauth_wait(backoff: VarArray, attempt: i64) -> f64 {
-        let b: Vec<f64> = backoff.iter_shared().filter_map(|v| v.try_to::<f64>().ok()).collect();
+    fn reauth_wait(backoff: Variant, attempt: i64) -> f64 {
+        let b: Vec<f64> = crate::convert::array_items(&backoff).iter().filter_map(|v| v.try_to::<f64>().ok()).collect();
         reauth_wait(&b, attempt.max(0) as usize)
     }
 

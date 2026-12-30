@@ -1,6 +1,8 @@
 class_name DeckImport
 extends RefCounted
 ## Import di un deck da link e controllo dei nomi prima di applicare un import (mappa API, U5 e U7).
+## L'import da link è nel core Rust (`DeckImportCore`); il controllo dei nomi resta qui perché
+## interroga l'autoload `CardCatalog`.
 ##
 ## - Da link: `POST /api/decks/import-link {url}` (gateway, cookie) → `{text, label, name?}`; il
 ##   testo passa da `DeckText.parse`. Errori `{code, error}` (`unsupported_site`, `fetch_blocked`):
@@ -10,9 +12,9 @@ extends RefCounted
 ## - Nomi: `unknown_names` chiede i dati a `CardCatalog` (`cards/batch`, U7) e restituisce i nomi che
 ##   il server dice di non conoscere, da mostrare prima di applicare (Review Focus 3).
 
-const IMPORT_FAILED := "The import failed."
-const CAME_EMPTY := "The %s deck came through empty."
-const UNCHECKED := "Some card names could not be checked."
+static var IMPORT_FAILED: String = DeckImportCore.import_failed()
+static var CAME_EMPTY: String = DeckImportCore.came_empty()
+static var UNCHECKED: String = DeckImportCore.unchecked()
 ## Attesa massima delle risposte di `CardCatalog`.
 const INFO_TIMEOUT := 10.0
 
@@ -47,55 +49,18 @@ func _catalog() -> Node:
 
 ## Deck letto da un link: la forma di `DeckText.parse` più `error` ("" se riuscito), `code` (del
 ## server, per esempio "unsupported_site") e `label` (il sito, per esempio "Moxfield"). `name` è
-## quello del sito se c'è. Si usa con `await`.
+## quello del sito se c'è. Si usa con `await`. La richiesta e la lettura sono nel core Rust.
 func from_link(url: String) -> Dictionary:
-	var out := DeckText.parse("")
-	out["error"] = ""
-	out["code"] = ""
-	out["label"] = ""
-	var u := url.strip_edges()
 	var client := _api()
-	if u == "" or client == null:
-		out["error"] = tr(IMPORT_FAILED) if u == "" else tr("Not signed in.")
+	if url.strip_edges() != "" and client == null:
+		var out := DeckText.parse("")
+		out["error"] = tr("Not signed in.")
+		out["code"] = ""
+		out["label"] = ""
 		return out
-	var r: ApiResult = await client.request(HTTPClient.METHOD_POST, "/api/decks/import-link", {"url": u})
-	if not r.ok:
-		out["error"] = _error_text(r)
-		var d: Dictionary = r.data if r.data is Dictionary else {}
-		if d.get("code") is String:
-			out["code"] = d["code"]
-		return out
-	if not (r.data is Dictionary and r.data.get("text") is String):
-		out["error"] = tr(IMPORT_FAILED)
-		return out
-	var label := str(r.data["label"]) if r.data.get("label") is String else ""
-	if label == "":
-		label = DeckText.link_source(u)
-	var parsed := DeckText.parse(r.data["text"])
-	for k in parsed:
-		out[k] = parsed[k]
-	out["label"] = label
-	var site_name := ""
-	if r.data.get("name") is String:
-		site_name = RegEx.create_from_string("[\\r\\n]+").sub(r.data["name"], " ", true).strip_edges()
-	if site_name != "":
-		out["name"] = site_name
-	if out["main"].is_empty() and out["sideboard"].is_empty() and out["commanders"].is_empty():
-		out["error"] = tr(CAME_EMPTY) % label
-	return out
-
-
-## Testo dell'errore come `pe` del sito: `error` (o `message`) del server com'è, tranne i testi
-## "Failed query…"; altrimenti "The import failed.". Rete assente: il testo di `ApiErrors`.
-func _error_text(r: ApiResult) -> String:
-	if r.error == "network":
-		return ApiErrors.describe(tr("Import"), r)
-	var d: Dictionary = r.data if r.data is Dictionary else {}
-	for key in ["error", "message"]:
-		var v: Variant = d.get(key)
-		if v is String and v != "":
-			return tr(IMPORT_FAILED) if v.begins_with("Failed query") else v
-	return tr(IMPORT_FAILED)
+	if client == null:
+		client = ApiClient.new()
+	return await DeckImportCore.start_from_link(client, url)
 
 
 ## Nomi che `cards/batch` non conosce, nell'ordine dato e senza doppioni. I nomi non controllabili

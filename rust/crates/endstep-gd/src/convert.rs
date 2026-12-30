@@ -115,3 +115,18 @@ pub fn dictionary_to_json(d: &VarDictionary) -> Value {
     }
     Value::Object(map)
 }
+
+/// Elementi di un array, tipizzato o no, senza convertirlo: un parametro `VarArray` di gdext va
+/// in panic se GDScript passa un `Array[Deck]`. `[]` se `v` non è un array.
+pub fn array_items(v: &Variant) -> Vec<Variant> {
+    if v.get_type() != VariantType::ARRAY {
+        return Vec::new();
+    }
+    let n = v.call("size", &[]).try_to::<i64>().unwrap_or(0);
+    (0..n).map(|i| v.call("get", &[i.to_variant()])).collect()
+}
+
+/// Valori JSON degli elementi di un array, tipizzato o no.
+pub fn array_values(v: &Variant) -> Vec<Value> {
+    array_items(v).iter().map(variant_to_json).collect()
+}

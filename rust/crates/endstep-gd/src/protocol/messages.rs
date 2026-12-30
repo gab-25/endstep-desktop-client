@@ -1,7 +1,7 @@
 //! `MessagesCore`: nucleo di `Messages` (la facciata `messages.gd` resta per il default
 //! `resume = {}` di `hello`).
 
-use crate::convert::{dictionary_to_json, json_to_variant, variant_to_json};
+use crate::convert::{dictionary_to_json, json_to_variant};
 use endstep_core::protocol::messages;
 use godot::prelude::*;
 
@@ -70,8 +70,8 @@ impl MessagesCore {
     }
 
     #[func]
-    fn lists_interest(lists: VarArray) -> VarDictionary {
-        dict(messages::lists_interest(&variant_to_json(&lists.to_variant())))
+    fn lists_interest(lists: Variant) -> VarDictionary {
+        dict(messages::lists_interest(&serde_json::Value::Array(crate::convert::array_values(&lists))))
     }
 
     #[func]
