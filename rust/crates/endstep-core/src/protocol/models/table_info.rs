@@ -38,10 +38,10 @@ impl TableInfo {
             deck_format: object_field(d, "deckFormat"),
             ..Default::default()
         };
-        if t.visibility.is_empty() {
-            if let Value::Bool(p) = field(d, "is_private") {
-                t.visibility = if *p { "private" } else { "public" }.into();
-            }
+        if t.visibility.is_empty()
+            && let Value::Bool(p) = field(d, "is_private")
+        {
+            t.visibility = if *p { "private" } else { "public" }.into();
         }
         if let Value::Array(list) = field(d, "ready") {
             for u in list {
@@ -66,17 +66,16 @@ impl TableInfo {
             }
         }
         if let Value::Array(bots) = field(&t.config, "botSeats").clone() {
-            let mut next = t.seats.iter().map(|s| s.index + 1).max().unwrap_or(0).max(0);
-            for b in bots.iter().filter(|b| b.is_object()) {
+            let first = t.seats.iter().map(|s| s.index + 1).max().unwrap_or(0).max(0);
+            for (i, b) in bots.iter().filter(|b| b.is_object()).enumerate() {
                 t.seats.push(SeatInfo {
                     raw: b.clone(),
-                    index: next,
+                    index: first + i as i64,
                     is_bot: true,
                     user_id: str_field(b, "id"),
                     deck_id: str_field(b, "deckId"),
                     ..Default::default()
                 });
-                next += 1;
             }
         }
         t
