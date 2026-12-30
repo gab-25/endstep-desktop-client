@@ -43,3 +43,31 @@ func test_cards_are_parsed() -> void:
 	assert_eq(c.power, 2)
 	assert_true(c.tapped)
 	assert_eq(c.types, ["Land"])
+
+
+func test_nested_dictionaries_are_the_same_objects() -> void:
+	var d := _load()
+	d["players"][0]["hand"] = [{"id": 1, "name": "Island", "types": ["Land"], "counters": {"p1p1": 1}}]
+	var gs := GameState.from_dict(d)
+	assert_same(gs.raw, d)
+	assert_same(gs.players[0].raw, d["players"][0])
+	var c: Card = gs.players[0].hand[0]
+	assert_same(c.raw, d["players"][0]["hand"][0])
+	assert_same(c.types, d["players"][0]["hand"][0]["types"])
+	assert_same(c.counters, d["players"][0]["hand"][0]["counters"])
+
+
+func test_card_helpers_and_defaults() -> void:
+	assert_eq(Card.to_int("12"), 12)
+	assert_eq(Card.to_int("x", 7), 7)
+	assert_eq(Card.to_int(3.9), 3)
+	assert_eq(Card.to_str(null), "")
+	assert_eq(Card.to_str(3), "3")
+	var c := Card.new()
+	assert_eq(c.counters, {})
+	assert_eq(c.types, [])
+	c.name = "Forest"
+	assert_eq(c.name, "Forest")
+	var typed: Array[Card] = Card.list_from([{"id": 1}, 2, {"id": 3}])
+	assert_eq(typed.size(), 2)
+	assert_null(GameState.new().pending_action)
