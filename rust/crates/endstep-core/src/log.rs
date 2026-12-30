@@ -59,11 +59,11 @@ impl Logger {
 
 pub fn format_line(date: &str, time: &str, level: &str, msg: &str, data: Option<&Value>) -> String {
     let mut line = format!("{date} {time} [{level}] {}", redact::text(msg));
-    if let Some(d) = data {
-        if !d.is_null() {
-            line.push(' ');
-            line.push_str(&serde_json::to_string(&redact::value(d)).unwrap_or_default());
-        }
+    if let Some(d) = data
+        && !d.is_null()
+    {
+        line.push(' ');
+        line.push_str(&serde_json::to_string(&redact::value(d)).unwrap_or_default());
     }
     line
 }
