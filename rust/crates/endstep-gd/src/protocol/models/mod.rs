@@ -7,6 +7,7 @@ pub mod deck;
 pub mod deck_card;
 pub mod seat_info;
 pub mod game_state;
+pub mod match_listing;
 pub mod pending_action;
 pub mod player_state;
 pub mod table_info;
