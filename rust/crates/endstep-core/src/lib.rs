@@ -1,4 +1,5 @@
 pub mod decks;
+pub mod game;
 pub mod json;
 pub mod log;
 pub mod net;

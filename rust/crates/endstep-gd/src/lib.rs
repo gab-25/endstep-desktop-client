@@ -5,6 +5,7 @@ use godot::prelude::*;
 pub mod convert;
 pub mod core;
 pub mod decks;
+pub mod game;
 pub mod net;
 pub mod protocol;
 pub mod runtime;
