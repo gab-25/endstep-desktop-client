@@ -2,7 +2,9 @@ class_name DeckDraft
 extends RefCounted
 ## Copia modificabile di un `Deck` per l'editor (Task 17): carte di main e sideboard, attributi
 ## del deck, pile e statistiche. Classe pura, senza scena né rete: i dati delle carte (costo, tipo,
-## colori e rarità, mappa API U7) arrivano da `info`, di solito `CardCatalog.info`.
+## colori e rarità, mappa API U7) arrivano da `info`, di solito `CardCatalog.info`. Pile, curva e
+## conteggi si calcolano nel core Rust (`DeckDraftCore`); qui restano le modifiche sul posto degli
+## oggetti `Deck`/`DeckCard` che l'editor mostra.
 ##
 ## Ogni modifica vera emette `changed()` e mette `dirty` a true; chi salva lo rimette a false.
 ## La copertina fa eccezione: passa da `PATCH` (`Decks.set_cover`), non dal `PUT`, e non rende il
@@ -232,130 +234,33 @@ func set_format(bucket: String, format_id: String) -> void:
 
 # --- pile e statistiche ---
 
-## Gruppi del main: `[{key, label, cards: Array[DeckCard]}]`, solo quelli non vuoti.
+## Gruppi del main: `[{key, label, cards: Array[DeckCard]}]`, solo quelli non vuoti (calcolati nel
+## core Rust, con gli stessi oggetti carta).
 func groups(by: String) -> Array:
-	var kind := _group_kind(by)
-	var order: Array = []
-	match kind:
-		"cost":
-			for k in COST_KEYS:
-				order.append([k, COST_LABELS.get(k, k + " mana")])
-		"type":
-			order = TYPE_GROUPS
-		"color":
-			order = COLOR_GROUPS
-		"rarity":
-			order = RARITY_GROUPS
-		_:
-			order = [["all", "All cards"]]
-	var buckets := {}
-	for c in _deck.main:
-		var k := "all" if kind == "none" else group_key(_info(c.name), kind)
-		if not buckets.has(k):
-			buckets[k] = [] as Array[DeckCard]
-		buckets[k].append(c)
-	var out: Array = []
-	for o in order + [UNRESOLVED]:
-		if not buckets.has(o[0]):
-			continue
-		var list: Array[DeckCard] = buckets[o[0]]
-		list.sort_custom(_by_cost_then_name)
-		out.append({"key": o[0], "label": o[1], "cards": list})
-	return out
+	return DeckDraftCore.groups(_deck.main, by, info)
 
 
 ## Chiave del gruppo di una carta (`kind` già normalizzato); "unresolved" senza dati.
 static func group_key(card: Dictionary, kind: String) -> String:
-	if card.is_empty():
-		return UNRESOLVED[0]
-	var t := str(card.get("typeLine", ""))
-	match kind:
-		"cost":
-			if is_land(card):
-				return "land"
-			var mv := int(floor(float(card.get("cmc", 0) if card.get("cmc") != null else 0)))
-			return "5+" if mv >= 5 else str(maxi(0, mv))
-		"type":
-			for pair in [["Creature", "creature"], ["Planeswalker", "planeswalker"]]:
-				if pair[0] in t:
-					return pair[1]
-			if is_land(card):
-				return "land"
-			for pair in [["Instant", "instant"], ["Sorcery", "sorcery"], ["Battle", "battle"],
-					["Artifact", "artifact"], ["Enchantment", "enchantment"]]:
-				if pair[0] in t:
-					return pair[1]
-			return "other"
-		"color":
-			if is_land(card):
-				return "land"
-			var cols: Array = card.get("colors") if card.get("colors") is Array else []
-			return "multi" if cols.size() > 1 else ("colorless" if cols.is_empty() else str(cols[0]))
-		"rarity":
-			var r := str(card.get("rarity", "")).to_lower()
-			return r if r in ["mythic", "rare", "uncommon", "common"] else "other"
-	return "all"
+	return DeckDraftCore.group_key(card, kind)
 
 
 static func is_land(card: Dictionary) -> bool:
-	return RegEx.create_from_string("\\bLand\\b").search(str(card.get("typeLine", ""))) != null
-
-
-## Raggruppamento normalizzato ("cost", "type", "color", "rarity", "none").
-static func _group_kind(by: String) -> String:
-	match by:
-		"cost", "cmc":
-			return "cost"
-		"color", "colour":
-			return "color"
-		"type", "rarity":
-			return by
-	return "none"
+	return DeckDraftCore.is_land(card)
 
 
 ## Curva di mana del main senza le terre: `{"0", "1", "2", "3", "4", "5+"}` -> copie.
 func curve() -> Dictionary:
-	var out := {"0": 0, "1": 0, "2": 0, "3": 0, "4": 0, "5+": 0}
-	for c in _deck.main:
-		var k := group_key(_info(c.name), "cost")
-		if out.has(k):
-			out[k] += c.count
-	return out
+	return DeckDraftCore.curve(_deck.main, info)
 
 
 ## Copie del main per tipo: `{Creatures, Spells, Lands}` (Spells = le altre magie). Le carte
 ## senza dati non si contano.
 func type_counts() -> Dictionary:
-	var out := {"Creatures": 0, "Spells": 0, "Lands": 0}
-	for c in _deck.main:
-		var i := _info(c.name)
-		if i.is_empty():
-			continue
-		if "Creature" in str(i.get("typeLine", "")):
-			out["Creatures"] += c.count
-		elif is_land(i):
-			out["Lands"] += c.count
-		else:
-			out["Spells"] += c.count
-	return out
+	return DeckDraftCore.type_counts(_deck.main, info)
 
 
 # --- interni ---
-
-func _info(card_name: String) -> Dictionary:
-	if not info.is_valid():
-		return {}
-	var v: Variant = info.call(card_name)
-	return v if v is Dictionary else {}
-
-
-func _by_cost_then_name(a: DeckCard, b: DeckCard) -> bool:
-	var ca := float(_info(a.name).get("cmc", 0) if _info(a.name).get("cmc") != null else 0)
-	var cb := float(_info(b.name).get("cmc", 0) if _info(b.name).get("cmc") != null else 0)
-	if ca != cb:
-		return ca < cb
-	return a.name.naturalnocasecmp_to(b.name) < 0
-
 
 func _list(zone: String) -> Array[DeckCard]:
 	match zone:
