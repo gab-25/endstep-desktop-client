@@ -1,5 +1,4 @@
-use super::gstr;
-use crate::convert::dictionary_to_json;
+use super::{int_of, str_of, true_of};
 use endstep_core::protocol::models as core;
 use godot::prelude::*;
 
@@ -78,33 +77,30 @@ pub fn variant_to_str(v: &Variant) -> GString {
 
 impl Card {
     pub fn build(d: VarDictionary) -> Gd<Card> {
-        let c = core::Card::from_value(&dictionary_to_json(&d));
         let counters = match d.get("counters") {
             Some(v) if matches!(v.get_type(), VariantType::DICTIONARY | VariantType::ARRAY) => v,
             _ => VarDictionary::new().to_variant(),
         };
-        let types = array_field(&d, "types");
-        let subtypes = array_field(&d, "subtypes");
         Gd::from_init_fn(|_| Card {
-            id: c.id,
-            name: gstr(&c.name),
-            zone: gstr(&c.zone),
-            owner_id: gstr(&c.owner_id),
-            controller_id: gstr(&c.controller_id),
-            tapped: c.tapped,
-            face_down: c.face_down,
-            is_token: c.is_token,
-            power: c.power,
-            toughness: c.toughness,
-            damage: c.damage,
-            types,
-            subtypes,
+            id: int_of(&d, "id"),
+            name: str_of(&d, "name"),
+            zone: str_of(&d, "zone"),
+            owner_id: str_of(&d, "ownerId"),
+            controller_id: str_of(&d, "controllerId"),
+            tapped: true_of(&d, "tapped"),
+            face_down: true_of(&d, "faceDown"),
+            is_token: true_of(&d, "isToken"),
+            power: int_of(&d, "power"),
+            toughness: int_of(&d, "toughness"),
+            damage: int_of(&d, "damage"),
+            types: array_field(&d, "types"),
+            subtypes: array_field(&d, "subtypes"),
             counters,
-            mana_cost: gstr(&c.mana_cost),
-            oracle_text: gstr(&c.oracle_text),
-            set_code: gstr(&c.set_code),
-            collector_number: gstr(&c.collector_number),
-            summoning_sick: c.summoning_sick,
+            mana_cost: str_of(&d, "manaCost"),
+            oracle_text: str_of(&d, "oracleText"),
+            set_code: str_of(&d, "selectedSetCode"),
+            collector_number: str_of(&d, "selectedCollectorNumber"),
+            summoning_sick: true_of(&d, "hasSummoningSickness"),
             raw: d,
         })
     }

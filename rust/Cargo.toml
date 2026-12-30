@@ -10,3 +10,11 @@ license = "GPL-3.0-only"
 [workspace.dependencies]
 serde_json = { version = "1", features = ["preserve_order"] }
 tokio = { version = "1", features = ["rt-multi-thread", "time", "sync", "macros", "net"] }
+
+# I test GUT usano la build di sviluppo: senza ottimizzazioni gdext e serde sono molto più lenti
+# del GDScript che sostituiscono. Dipendenze ottimizzate del tutto, il nostro codice un poco.
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 3

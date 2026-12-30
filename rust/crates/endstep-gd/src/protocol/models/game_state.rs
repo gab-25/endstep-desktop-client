@@ -1,9 +1,7 @@
 use super::card::Card;
-use super::gstr;
+use super::{int_of, str_of};
 use super::pending_action::PendingAction;
 use super::player_state::PlayerState;
-use crate::convert::dictionary_to_json;
-use endstep_core::protocol::models as core;
 use godot::prelude::*;
 
 /// Stato completo di una partita (sostituisce `game_state.gd`). Gli oggetti annidati tengono
@@ -36,30 +34,32 @@ pub struct GameState {
 }
 
 impl GameState {
+    /// `None` senza `gameId` o senza l'array `players`, come `game_state.gd`.
     pub fn build(d: VarDictionary) -> Option<Gd<GameState>> {
-        let g = core::GameState::from_value(&dictionary_to_json(&d))?;
+        let list = d.get("players").filter(|p| p.get_type() == VariantType::ARRAY)?;
+        if !d.contains_key("gameId") {
+            return None;
+        }
         let mut players = Array::new();
-        if let Some(list) = d.get("players").and_then(|v| v.try_to::<VarArray>().ok()) {
-            for p in list.iter_shared() {
-                if let Ok(pd) = p.try_to::<VarDictionary>() {
-                    players.push(&PlayerState::build(pd));
-                }
+        for p in crate::convert::array_items(&list) {
+            if let Ok(pd) = p.try_to::<VarDictionary>() {
+                players.push(&PlayerState::build(pd));
             }
         }
         let stack = Card::build_list(d.get("stack"));
         let pending_action =
             d.get("pendingAction").and_then(|v| v.try_to::<VarDictionary>().ok()).map(PendingAction::build);
         Some(Gd::from_init_fn(|_| GameState {
-            game_id: gstr(&g.game_id),
-            phase: gstr(&g.phase),
-            step: gstr(&g.step),
-            turn_number: g.turn_number,
-            active_player_id: gstr(&g.active_player_id),
-            priority_player_id: gstr(&g.priority_player_id),
+            game_id: str_of(&d, "gameId"),
+            phase: str_of(&d, "phase"),
+            step: str_of(&d, "step"),
+            turn_number: int_of(&d, "turnNumber"),
+            active_player_id: str_of(&d, "activePlayerId"),
+            priority_player_id: str_of(&d, "priorityPlayerId"),
             players,
             stack,
             pending_action,
-            sequence_number: g.sequence_number,
+            sequence_number: int_of(&d, "sequenceNumber"),
             raw: d,
         }))
     }

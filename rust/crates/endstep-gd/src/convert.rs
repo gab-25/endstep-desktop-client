@@ -6,29 +6,82 @@
 use godot::prelude::*;
 use serde_json::{Map, Number, Value};
 
+/// `Value` → `Variant` con una sola chiamata al motore: il valore si codifica nel formato binario
+/// di Godot e lo decodifica `bytes_to_var` (nativo). Visitare l'albero con le API di gdext costava
+/// migliaia di chiamate FFI per uno stato di partita.
 pub fn json_to_variant(v: &Value) -> Variant {
-    match v {
-        Value::Null => Variant::nil(),
-        Value::Bool(b) => b.to_variant(),
-        Value::Number(n) => number_to_variant(n),
-        Value::String(s) => s.to_variant(),
-        Value::Array(items) => {
-            let mut arr = VarArray::new();
-            for item in items {
-                arr.push(&json_to_variant(item));
-            }
-            arr.to_variant()
+    let mut buf = Vec::with_capacity(256);
+    encode(v, &mut buf);
+    godot::global::bytes_to_var(&PackedByteArray::from(buf.as_slice()))
+}
+
+/// Formato binario di Godot 4 (`marshalls.cpp`) per i tipi JSON.
+fn encode(v: &Value, out: &mut Vec<u8>) {
+    const NIL: u32 = 0;
+    const BOOL: u32 = 1;
+    const INT: u32 = 2;
+    const FLOAT: u32 = 3;
+    const STRING: u32 = 4;
+    const DICTIONARY: u32 = 27;
+    const ARRAY: u32 = 28;
+    const FLAG_64: u32 = 1 << 16;
+    let put32 = |out: &mut Vec<u8>, x: u32| out.extend_from_slice(&x.to_le_bytes());
+    let int = |out: &mut Vec<u8>, i: i64| {
+        if i32::try_from(i).is_ok() {
+            out.extend_from_slice(&INT.to_le_bytes());
+            out.extend_from_slice(&(i as i32).to_le_bytes());
+        } else {
+            out.extend_from_slice(&(INT | FLAG_64).to_le_bytes());
+            out.extend_from_slice(&i.to_le_bytes());
         }
-        Value::Object(map) => json_object_to_dictionary(map).to_variant(),
+    };
+    match v {
+        Value::Null => put32(out, NIL),
+        Value::Bool(b) => {
+            put32(out, BOOL);
+            put32(out, u32::from(*b));
+        }
+        Value::Number(n) => {
+            if let Some(i) = n.as_i64() {
+                int(out, i);
+            } else {
+                let f = n.as_f64().unwrap_or(0.0);
+                if f.is_finite() && f.fract() == 0.0 && f.abs() <= endstep_core::json::MAX_SAFE {
+                    int(out, f as i64);
+                } else {
+                    put32(out, FLOAT | FLAG_64);
+                    out.extend_from_slice(&f.to_le_bytes());
+                }
+            }
+        }
+        Value::String(s) => {
+            put32(out, STRING);
+            put32(out, s.len() as u32);
+            out.extend_from_slice(s.as_bytes());
+            while !out.len().is_multiple_of(4) {
+                out.push(0);
+            }
+        }
+        Value::Array(items) => {
+            put32(out, ARRAY);
+            put32(out, items.len() as u32);
+            for item in items {
+                encode(item, out);
+            }
+        }
+        Value::Object(map) => {
+            put32(out, DICTIONARY);
+            put32(out, map.len() as u32);
+            for (k, val) in map {
+                encode(&Value::String(k.clone()), out);
+                encode(val, out);
+            }
+        }
     }
 }
 
 pub fn json_object_to_dictionary(map: &Map<String, Value>) -> VarDictionary {
-    let mut dict = VarDictionary::new();
-    for (k, val) in map {
-        dict.set(&k.to_variant(), &json_to_variant(val));
-    }
-    dict
+    json_to_variant(&Value::Object(map.clone())).try_to::<VarDictionary>().unwrap_or_default()
 }
 
 /// `Dictionary` da un valore JSON: vuoto se il valore non è un oggetto.
@@ -39,26 +92,8 @@ pub fn json_to_dictionary(v: &Value) -> VarDictionary {
     }
 }
 
-fn number_to_variant(n: &Number) -> Variant {
-    if let Some(i) = n.as_i64() {
-        return i.to_variant();
-    }
-    if let Some(u) = n.as_u64() {
-        // Oltre i64::MAX: come Godot, resta un float.
-        return (u as f64).to_variant();
-    }
-    let f = n.as_f64().unwrap_or(0.0);
-    float_to_variant(f)
-}
-
-fn float_to_variant(f: f64) -> Variant {
-    if f.is_finite() && f.fract() == 0.0 && f.abs() <= endstep_core::json::MAX_SAFE {
-        (f as i64).to_variant()
-    } else {
-        f.to_variant()
-    }
-}
-
+/// `Variant` → `Value`, visitando l'albero (misurato più veloce di `JSON.stringify` nativo più
+/// serde). Va evitata sui percorsi caldi con stati interi: lì si lavora sui tipi Godot.
 pub fn variant_to_json(v: &Variant) -> Value {
     match v.get_type() {
         VariantType::NIL => Value::Null,
@@ -71,11 +106,15 @@ pub fn variant_to_json(v: &Variant) -> Value {
         VariantType::STRING | VariantType::STRING_NAME | VariantType::NODE_PATH => {
             Value::String(v.to_string())
         }
-        VariantType::DICTIONARY => dictionary_to_json(&v.to::<VarDictionary>()),
-        VariantType::ARRAY => {
-            let arr = v.to::<VarArray>();
-            Value::Array(arr.iter_shared().map(|item| variant_to_json(&item)).collect())
+        VariantType::DICTIONARY => {
+            let d = v.to::<VarDictionary>();
+            let mut map = Map::new();
+            for (k, val) in d.iter_shared() {
+                map.insert(k.to_string(), variant_to_json(&val));
+            }
+            Value::Object(map)
         }
+        VariantType::ARRAY => array_items(v).iter().map(variant_to_json).collect::<Vec<_>>().into(),
         VariantType::PACKED_BYTE_ARRAY => {
             let bytes = v.to::<PackedByteArray>();
             Value::Array(bytes.as_slice().iter().map(|b| Value::from(*b)).collect())
@@ -109,11 +148,7 @@ fn float_json(f: f64) -> Value {
 }
 
 pub fn dictionary_to_json(d: &VarDictionary) -> Value {
-    let mut map = Map::new();
-    for (k, val) in d.iter_shared() {
-        map.insert(k.to_string(), variant_to_json(&val));
-    }
-    Value::Object(map)
+    variant_to_json(&d.to_variant())
 }
 
 /// Elementi di un array, tipizzato o no, senza convertirlo: un parametro `VarArray` di gdext va

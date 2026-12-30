@@ -1,7 +1,5 @@
 use super::card::Card;
-use super::gstr;
-use crate::convert::dictionary_to_json;
-use endstep_core::protocol::models as core;
+use super::{int_of, str_of};
 use godot::prelude::*;
 
 /// Giocatore nello stato della partita (sostituisce `player_state.gd`).
@@ -32,17 +30,16 @@ pub struct PlayerState {
 
 impl PlayerState {
     pub fn build(d: VarDictionary) -> Gd<PlayerState> {
-        let p = core::PlayerState::from_value(&dictionary_to_json(&d));
         let hand = Card::build_list(d.get("hand"));
         let battlefield = Card::build_list(d.get("battlefield"));
         let graveyard = Card::build_list(d.get("graveyard"));
         let exile = Card::build_list(d.get("exile"));
         Gd::from_init_fn(|_| PlayerState {
-            id: gstr(&p.id),
-            name: gstr(&p.name),
-            life: p.life,
-            library_size: p.library_size,
-            hand_size: p.hand_size,
+            id: str_of(&d, "id"),
+            name: str_of(&d, "name"),
+            life: int_of(&d, "life"),
+            library_size: int_of(&d, "librarySize"),
+            hand_size: int_of(&d, "handSize"),
             hand,
             battlefield,
             graveyard,
