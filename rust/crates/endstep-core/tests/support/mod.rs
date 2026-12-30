@@ -51,3 +51,19 @@ pub fn tmp_dir(name: &str) -> std::path::PathBuf {
     std::fs::create_dir_all(&d).unwrap();
     d
 }
+
+/// Impostazioni in memoria per i test di `SettingsStore`.
+#[derive(Default)]
+pub struct MemSettings {
+    pub values: std::collections::HashMap<(String, String), serde_json::Value>,
+}
+
+impl endstep_core::settings::SettingsStore for MemSettings {
+    fn get(&self, section: &str, key: &str) -> Option<serde_json::Value> {
+        self.values.get(&(section.to_string(), key.to_string())).cloned()
+    }
+
+    fn set(&mut self, section: &str, key: &str, value: serde_json::Value) {
+        self.values.insert((section.to_string(), key.to_string()), value);
+    }
+}

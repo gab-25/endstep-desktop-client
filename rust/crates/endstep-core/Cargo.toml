@@ -9,5 +9,6 @@ license.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
 regex = "1"
+flate2 = "1"
 uuid = { version = "1", features = ["v4"] }
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
