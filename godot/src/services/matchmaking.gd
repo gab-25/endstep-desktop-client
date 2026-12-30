@@ -125,33 +125,7 @@ func _ready() -> void:
 ## vero oggi): senza ladder ogni `stakes` diventa "either".
 static func queue_body(selection: Array, stakes: String, length: String, rating_range: int,
 		ladder: bool = true) -> Dictionary:
-	var formats: Array = []
-	var intents: Array = []
-	var ranges := {}
-	var decks := {}
-	var gap := 0 if rating_range <= 0 else clampi(rating_range, GAP_MIN, GAP_MAX)
-	for e in selection:
-		if not (e is Dictionary):
-			continue
-		var f := str(e.get("format_id", ""))
-		if f == "" or f in formats:
-			continue
-		formats.append(f)
-		var ranked: bool = e.get("ranked") == true
-		var s := str(e.get("stakes", stakes))
-		var l := str(e.get("length", length))
-		if not ladder:
-			s = "either"
-		elif not ranked:
-			s = "casual"
-		intents.append({"format": f, "stakes": s, "length": l})
-		if gap > 0 and ranked and s != "casual":
-			ranges[f] = gap
-		var d := str(e.get("deck_id", ""))
-		if d != "":
-			decks[f] = d
-	return {"formats": formats, "stakes": stakes if ladder else "either", "length": length,
-		"intents": intents, "ratingRange": ranges, "decks": decks}
+	return MatchmakingCore.queue_body(selection, stakes, length, rating_range, ladder)
 
 
 ## Entra in coda con un solo `POST /api/queue`. true se ora si cerca (o la partita è già
@@ -341,22 +315,7 @@ func _on_list_updated(list: String) -> void:
 ## non ancora annunciato, con la scadenza più lontana. true se ne ha annunciato uno.
 func _check_mine(tables: Array) -> bool:
 	var me := str((session.user as Dictionary).get("id", ""))
-	if me == "":
-		return false
-	var now_ms := _now() * 1000.0
-	var best: Dictionary = {}
-	for d in tables:
-		if not (d is Dictionary) or d.get("status") != "waiting":
-			continue
-		if not _is_num(d.get("readyDeadlineAt")) or float(d["readyDeadlineAt"]) <= now_ms:
-			continue
-		var id := str(d.get("id", ""))
-		if id == "" or _opened.has(id) or not (d.get("seats") is Array):
-			continue
-		if not d["seats"].any(func(s): return s is Dictionary and str(s.get("user_id", "")) == me):
-			continue
-		if best.is_empty() or float(d["readyDeadlineAt"]) > float(best["readyDeadlineAt"]):
-			best = d
+	var best := MatchmakingCore.best_mine(tables, me, _now() * 1000.0, _opened.keys())
 	if best.is_empty():
 		return false
 	var cfg: Dictionary = best["config"] if best.get("config") is Dictionary else {}
@@ -462,11 +421,7 @@ func _bind_socket(s: EndstepSocket) -> void:
 
 
 static func _duration(secs: int) -> String:
-	if secs < 60:
-		return TranslationServer.translate("%ds") % secs
-	if secs < 3600:
-		return TranslationServer.translate("%dm %02ds") % [secs / 60, secs % 60]
-	return TranslationServer.translate("%dh %02dm") % [secs / 3600, (secs % 3600) / 60]
+	return MatchmakingCore.duration(secs)
 
 
 static func _is_num(v: Variant) -> bool:

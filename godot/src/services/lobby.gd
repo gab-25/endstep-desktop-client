@@ -331,13 +331,12 @@ func _fetch_list(l: String) -> void:
 
 ## false se la risposta non ha la forma attesa: l'elenco resta quello di prima.
 func _apply(l: String, data: Variant) -> bool:
+	# Forma accettata di ogni risposta: nel core Rust (`LobbyCore.list_source`).
+	var src: Variant = LobbyCore.list_source(l, data)
+	if src == null:
+		return false
 	match l:
 		"lobbies", "lobbiesMine":
-			var src: Variant = data
-			if data is Dictionary and data.get("lobbies") is Array:
-				src = data["lobbies"]
-			if not (src is Array):
-				return false
 			var out: Array[TableInfo] = []
 			for e in src:
 				if e is Dictionary:
@@ -347,25 +346,14 @@ func _apply(l: String, data: Variant) -> bool:
 			else:
 				my_tables = out
 		"spectatable":
-			if not (data is Dictionary and data.get("games") is Array):
-				return false
-			live_matches = _matches(data["games"])
+			live_matches = _matches(src)
 		"activeMatches":
-			if not (data is Array):
-				return false
-			my_matches = _matches(data)
+			my_matches = _matches(src)
 		"activeDrafts":
-			var src: Variant = data
-			if data is Dictionary and data.get("drafts") is Array:
-				src = data["drafts"]
-			if not (src is Array):
-				return false
 			active_drafts = src
 		"queue":
-			if not (data is Dictionary and data.get("rows") is Array):
-				return false
-			queue_entries = data["rows"]
-			queue_info = data
+			queue_entries = src["rows"]
+			queue_info = src
 	return true
 
 
