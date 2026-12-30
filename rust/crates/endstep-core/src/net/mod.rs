@@ -3,6 +3,7 @@ pub mod api_errors;
 pub mod cell_api;
 pub mod client;
 pub mod cookie_jar;
+pub mod game_socket;
 pub mod http;
 pub mod socket;
 pub mod ws;

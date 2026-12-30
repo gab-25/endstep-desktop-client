@@ -88,12 +88,8 @@ func test_send_action_returns_false_when_not_open() -> void:
 	assert_signal_emitted(sock, "action_error")
 
 
-func test_handshake_sends_origin() -> void:
-	sock.origin = "https://endstep.cc"
-	sock.open(server.origin(), "/play/forge-a-k-2/ws", "tkt-1")
-	var headers: PackedStringArray = sock._peer.handshake_headers
-	assert_has(headers, "Origin: https://endstep.cc")
-
+## Origin, User-Agent e Cookie dell'handshake: endstep-core/tests/game_socket.rs
+## (open_url_headers_and_attach).
 
 
 func test_game_over_followed_by_close_is_delivered() -> void:

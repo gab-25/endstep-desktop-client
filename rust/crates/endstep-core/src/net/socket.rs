@@ -71,12 +71,13 @@ pub enum SocketEvent {
     FatalClose { code: i64, reason: String },
 }
 
+/// Azione di una macchina dei socket; `E` è il tipo dei suoi segnali.
 #[derive(Debug, Clone, PartialEq)]
-pub enum Action {
+pub enum Action<E = SocketEvent> {
     Open { peer: u64, url: String, headers: Vec<(String, String)> },
     Send { peer: u64, text: String },
     Drop { peer: u64 },
-    Emit(SocketEvent),
+    Emit(E),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

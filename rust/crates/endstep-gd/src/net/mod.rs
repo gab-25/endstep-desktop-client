@@ -4,6 +4,7 @@ pub mod api_result;
 pub mod cell_api;
 pub mod cookie_jar;
 pub mod endstep_socket;
+pub mod game_socket;
 pub mod socket_io;
 
 use endstep_core::net::http::ReqwestTransport;
