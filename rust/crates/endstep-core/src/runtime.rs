@@ -19,6 +19,8 @@ pub enum EventPayload {
     Api(Box<crate::net::api_client::ApiOutcome>),
     /// Il cookie jar è cambiato da una richiesta del core.
     JarChanged,
+    /// Evento di una connessione WebSocket (`peer` = id della connessione).
+    Ws { peer: u64, event: crate::net::ws::WsEvent },
     /// Solo per i test.
     Test(String),
 }

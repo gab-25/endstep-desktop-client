@@ -150,7 +150,7 @@ func test_close_4429_long_backoff() -> void:
 	assert_true(await _wait_state("ready"))
 	cell.drop_all(4429)
 	assert_true(await _wait_state("reconnecting"))
-	assert_gt(sock._retry_wait, 50.0)
+	assert_gt(sock.retry_wait(), 50.0)
 	await get_tree().create_timer(0.5).timeout
 	assert_eq(sock.state, "reconnecting")
 	assert_eq(gateway.count_of("HELLO"), 1)
@@ -205,12 +205,8 @@ func test_unknown_type_is_forwarded() -> void:
 	assert_signal_emitted_with_parameters(sock, "message", ["BRAND_NEW", {"x": 1}])
 
 
-func test_handshake_sends_origin_of_base_url() -> void:
-	# Il gateway reale risponde 403 all'handshake senza Origin (verifica go/no-go, Task 8).
-	sock.connect_gateway(CookieJar.new())
-	var headers: PackedStringArray = sock._peer.handshake_headers
-	assert_has(headers, "Origin: " + gateway.origin())
-	assert_has(headers, "User-Agent: EndstepDesktop/9.9")
+## Origin, User-Agent e Cookie dell'handshake: endstep-core/tests/endstep_socket.rs
+## (gateway_url_and_headers).
 
 
 func _wait_hello(server: FakeWsServer, n: int, secs: float = 5.0) -> bool:
