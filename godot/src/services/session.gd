@@ -1,5 +1,7 @@
 extends Node
-## Autoload `Session`: stato di accesso, jar dei cookie su disco e socket principale.
+## Autoload `Session`: stato di accesso, jar dei cookie su disco e socket principale. Resta
+## GDScript per il raccordo di nodi, segnali e timer; le decisioni (messaggi d'errore, ban,
+## attese) sono nel core Rust (`SessionCore`), le richieste in `ApiClient`.
 ## Senza `class_name` (il nome è quello dell'autoload); i test istanziano lo script direttamente.
 
 signal signed_in(user: Dictionary)
@@ -21,11 +23,11 @@ const LEAVING_CLIENT_SECS := 35.0
 ## Attesa massima delle scritture di `leaving` prima del `POST /api/auth/logout`.
 const LOGOUT_WAIT := 3.0
 
-## Testi d'errore dell'accesso (si traducono con TranslationServer quando si usano).
-const MSG_WRONG := "Wrong username or password."
-const MSG_BANNED := "This account has been banned."
-const MSG_NETWORK := "Can't reach Endstep. Check your connection and try again."
-const MSG_OTHER := "Login failed. Try again in a moment."
+## Testi d'errore dell'accesso (li sceglie e traduce `SessionCore.login_message`).
+static var MSG_WRONG: String = SessionCore.msg_wrong()
+static var MSG_BANNED: String = SessionCore.msg_banned()
+static var MSG_NETWORK: String = SessionCore.msg_network()
+static var MSG_OTHER: String = SessionCore.msg_other()
 
 var api: ApiClient
 var socket: EndstepSocket
@@ -81,8 +83,9 @@ func restore() -> bool:
 			# Rete, 5xx o JSON non valido sul refresh: la sessione non è revocata, il jar resta.
 			_use_jar(CookieJar.new(), false)
 			return false
-	if r.ok and r.data is Dictionary and r.data.get("user") is Dictionary:
-		_enter(r.data["user"]) # i cookie rinnovati sono già su disco (_on_jar_changed)
+	var u := SessionCore.user_from(r)
+	if not u.is_empty():
+		_enter(u) # i cookie rinnovati sono già su disco (_on_jar_changed)
 		return true
 	if r.status == 401 or r.status == 403:
 		_forget_jar() # cookie scaduti o revocati
@@ -157,54 +160,17 @@ func _fire_logout(c: ApiClient) -> void:
 
 
 func _finish_login(r: ApiResult, remember: bool) -> LoginResult:
-	if r.ok and r.data is Dictionary and r.data.get("user") is Dictionary:
+	var u := SessionCore.user_from(r)
+	if not u.is_empty():
 		_remember = remember
 		if remember:
 			api.jar.save(jar_path)
 		else:
 			_delete_jar_file()
-		_enter(r.data["user"])
+		_enter(u)
 		return LoginResult.success()
 	_use_jar(CookieJar.new(), false)
-	return LoginResult.failure(_error_message(r))
-
-
-static func _error_message(r: ApiResult) -> String:
-	if r.error == "network":
-		return TranslationServer.translate(MSG_NETWORK)
-	if r.status == 401:
-		return TranslationServer.translate(MSG_WRONG)
-	if r.status == 403 and _looks_banned(r.data):
-		var reason := _ban_reason(r.data)
-		var banned := TranslationServer.translate(MSG_BANNED)
-		return banned if reason == "" else banned + " " + reason
-	return TranslationServer.translate(MSG_OTHER)
-
-
-static func _looks_banned(data: Variant) -> bool:
-	if data is Dictionary and data.get("banned") == true:
-		return true
-	return _contains_ban_notice(data)
-
-
-static func _contains_ban_notice(v: Variant) -> bool:
-	if v is String:
-		return v.contains("ban-notice")
-	if v is Dictionary:
-		for k in v:
-			if _contains_ban_notice(v[k]):
-				return true
-	elif v is Array:
-		for x in v:
-			if _contains_ban_notice(x):
-				return true
-	return false
-
-
-static func _ban_reason(data: Variant) -> String:
-	if data is Dictionary and data.get("reason") is String:
-		return data["reason"].strip_edges()
-	return ""
+	return LoginResult.failure(SessionCore.login_message(r))
 
 
 func _enter(u: Dictionary) -> void:
@@ -251,7 +217,7 @@ func _on_unauthorized() -> void:
 	var attempt := 0
 	if _unauth_streak > 1:
 		# Refresh riuscito ma di nuovo 4401: si aspetta prima di riprovare.
-		await get_tree().create_timer(float(reauth_backoff[mini(_unauth_streak - 2, reauth_backoff.size() - 1)])).timeout
+		await get_tree().create_timer(SessionCore.reauth_wait(reauth_backoff, _unauth_streak - 2)).timeout
 	while not user.is_empty() and sock != null and socket == sock:
 		var ok := await refresh()
 		if user.is_empty() or socket != sock:
@@ -263,7 +229,7 @@ func _on_unauthorized() -> void:
 			_leave()
 			break
 		# Rete o 5xx: il jar resta, si riprova più tardi.
-		var wait := float(reauth_backoff[mini(attempt, reauth_backoff.size() - 1)])
+		var wait := SessionCore.reauth_wait(reauth_backoff, attempt)
 		attempt += 1
 		await get_tree().create_timer(wait).timeout
 	if _recovering == sock:

@@ -7,6 +7,7 @@ pub mod core;
 pub mod net;
 pub mod protocol;
 pub mod runtime;
+pub mod services;
 pub mod settings;
 
 struct EndstepExtension;
