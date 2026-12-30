@@ -1,6 +1,7 @@
 //! Trasporto HTTP del core: un trait (fake nei test) e l'implementazione con reqwest + rustls.
 
 use std::future::Future;
+use std::path::Path;
 use std::pin::Pin;
 use std::time::Duration;
 
@@ -82,9 +83,23 @@ pub enum NetError {
 }
 
 pub type SendFuture<'a> = Pin<Box<dyn Future<Output = Result<HttpResponse, NetError>> + Send + 'a>>;
+pub type DownloadFuture<'a> = Pin<Box<dyn Future<Output = Result<u16, NetError>> + Send + 'a>>;
 
 pub trait Transport: Send + Sync {
     fn send(&self, req: HttpRequest) -> SendFuture<'_>;
+
+    /// Scarica il corpo della risposta in `dest` (solo con stato 200) e restituisce lo stato.
+    /// Il default passa da `send` (corpo in memoria, va bene per i fake); `ReqwestTransport`
+    /// scrive a pezzi senza tenere il corpo in memoria.
+    fn download<'a>(&'a self, req: HttpRequest, dest: &'a Path) -> DownloadFuture<'a> {
+        Box::pin(async move {
+            let resp = self.send(req).await?;
+            if resp.status == 200 {
+                std::fs::write(dest, &resp.body).map_err(|_| NetError::Network)?;
+            }
+            Ok(resp.status)
+        })
+    }
 }
 
 /// reqwest con rustls: niente redirect seguiti e niente cookie store (i cookie li gestisce
@@ -124,6 +139,32 @@ impl Transport for ReqwestTransport {
                 .collect();
             let body = resp.bytes().await.map_err(|_| NetError::Network)?.to_vec();
             Ok(HttpResponse { status, headers, body })
+        })
+    }
+
+    fn download<'a>(&'a self, req: HttpRequest, dest: &'a Path) -> DownloadFuture<'a> {
+        Box::pin(async move {
+            use std::io::Write;
+            let mut b = self.client.get(&req.url);
+            for (k, v) in &req.headers {
+                b = b.header(k, v);
+            }
+            let mut resp = b.send().await.map_err(|_| NetError::Network)?;
+            let status = resp.status().as_u16();
+            if status != 200 {
+                return Ok(status);
+            }
+            let mut f = std::io::BufWriter::new(std::fs::File::create(dest).map_err(|_| NetError::Network)?);
+            // Niente timeout totale (il file è grande): si rinuncia se un pezzo tarda più di 60 s.
+            while let Some(chunk) = tokio::time::timeout(Duration::from_secs(60), resp.chunk())
+                .await
+                .map_err(|_| NetError::Network)?
+                .map_err(|_| NetError::Network)?
+            {
+                f.write_all(&chunk).map_err(|_| NetError::Network)?;
+            }
+            f.flush().map_err(|_| NetError::Network)?;
+            Ok(status)
         })
     }
 }
