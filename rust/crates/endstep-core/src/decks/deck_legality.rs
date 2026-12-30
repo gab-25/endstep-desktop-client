@@ -16,6 +16,9 @@ pub const CACHE_SECS: f64 = 60.0;
 pub const SITE_FORMATS: [&str; 7] = ["Standard", "Pioneer", "Modern", "Legacy", "Vintage", "Pauper", "Premodern"];
 pub const MAX_NAME: usize = 200;
 pub const CACHE_MAX: usize = 32;
+/// Copie al massimo per carta nel corpo (un nome per copia): oltre, un conteggio assurdo
+/// esaurirebbe la memoria; il server rifiuta comunque deck così.
+pub const MAX_COPIES: i64 = 10_000;
 
 /// Richiesta fotografata: chiave della cache, formato del verdetto, corpo, deck vuoto.
 #[derive(Debug, Clone, PartialEq)]
@@ -52,7 +55,7 @@ fn cut(n: &str) -> String {
 }
 
 fn copies(cards: &[DeckCard]) -> Vec<String> {
-    cards.iter().flat_map(|c| std::iter::repeat_n(cut(&c.name), c.count.max(0) as usize)).collect()
+    cards.iter().flat_map(|c| std::iter::repeat_n(cut(&c.name), c.count.clamp(0, MAX_COPIES) as usize)).collect()
 }
 
 pub fn request_for(deck: &Deck, format_id: &str) -> Request {

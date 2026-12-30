@@ -136,13 +136,15 @@ impl CardCatalogCore {
         let (id, signal) = new_operation(move |_| {
             read.lock().unwrap_or_else(|e| e.into_inner()).take().map(|b| PackedByteArray::from(b.as_slice()).to_variant()).unwrap_or_default()
         });
-        with_runtime(|rt| {
-            let tx = rt.sender();
-            rt.spawn(async move {
+        let tx = with_runtime(|rt| rt.sender());
+        crate::runtime::spawn_operation(
+            id,
+            async move {
                 *slot.lock().unwrap_or_else(|e| e.into_inner()) = core::download(&url).await;
                 tx.send(id, EventPayload::OperationDone(serde_json::Value::Null));
-            });
-        });
+            },
+            EventPayload::OperationDone(serde_json::Value::Null),
+        );
         signal
     }
 }

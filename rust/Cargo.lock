@@ -281,6 +281,7 @@ name = "endstep-gd"
 version = "0.1.0"
 dependencies = [
  "endstep-core",
+ "futures-util",
  "godot",
  "serde_json",
  "tokio",

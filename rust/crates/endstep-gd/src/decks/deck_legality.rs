@@ -116,13 +116,15 @@ impl DeckLegalityCore {
             };
             result_dict(&core::to_result(&own, by.as_ref())).to_variant()
         });
-        with_runtime(|rt| {
-            let tx = rt.sender();
-            rt.spawn(async move {
+        let tx = with_runtime(|rt| rt.sender());
+        crate::runtime::spawn_operation(
+            id,
+            async move {
                 let by = core::validate(&client, &req).await;
                 tx.send(id, EventPayload::OperationDone(by.unwrap_or_default()));
-            });
-        });
+            },
+            EventPayload::OperationDone(serde_json::Value::Null),
+        );
         signal
     }
 

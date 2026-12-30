@@ -144,13 +144,15 @@ impl CellApiCore {
         let sock = self.socket_creds();
         let (path, route_key, body) = (path.to_string(), route_key.to_string(), body_of(&body));
         let (id, signal) = api_operation(self.api.as_ref().map(|a| a.instance_id()));
-        with_runtime(|rt| {
-            let tx = rt.sender();
-            rt.spawn(async move {
+        let tx = with_runtime(|rt| rt.sender());
+        crate::runtime::spawn_operation(
+            id,
+            async move {
                 let out = cells.request(Method::from_godot(method), &path, body, &route_key, &sock).await;
                 tx.send(id, EventPayload::Api(Box::new(out)));
-            });
-        });
+            },
+            EventPayload::Api(Box::new(endstep_core::net::api_client::ApiOutcome { error: "network".into(), ..Default::default() })),
+        );
         signal
     }
 
@@ -165,13 +167,15 @@ impl CellApiCore {
         };
         let body = body_of(&body);
         let (id, signal) = api_operation(Some(api.instance_id()));
-        with_runtime(|rt| {
-            let tx = rt.sender();
-            rt.spawn(async move {
+        let tx = with_runtime(|rt| rt.sender());
+        crate::runtime::spawn_operation(
+            id,
+            async move {
                 let out = core::queue_request(&client, cells_core.as_deref(), Method::from_godot(method), body, &sock).await;
                 tx.send(id, EventPayload::Api(Box::new(out)));
-            });
-        });
+            },
+            EventPayload::Api(Box::new(endstep_core::net::api_client::ApiOutcome { error: "network".into(), ..Default::default() })),
+        );
         signal
     }
 }

@@ -107,7 +107,7 @@ fn lines(text: &str) -> Vec<&str> {
 
 fn add(list: &mut Vec<DeckCard>, card: &DeckCard) {
     if let Some(c) = list.iter_mut().find(|c| c.name == card.name) {
-        c.count += card.count;
+        c.count = c.count.saturating_add(card.count);
         if c.printing().is_empty() && !card.printing().is_empty() {
             c.set_printing(&card.printing());
         }
@@ -119,7 +119,7 @@ fn add(list: &mut Vec<DeckCard>, card: &DeckCard) {
 }
 
 fn total(list: &[DeckCard]) -> i64 {
-    list.iter().map(|c| c.count).sum()
+    list.iter().fold(0i64, |n, c| n.saturating_add(c.count))
 }
 
 fn commander_block(b: &[DeckCard]) -> bool {

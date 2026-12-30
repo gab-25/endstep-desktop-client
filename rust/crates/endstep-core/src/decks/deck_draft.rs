@@ -183,7 +183,7 @@ pub fn curve(main: &[(String, i64)], info: &dyn Fn(&str) -> Value) -> Value {
     for (name, count) in main {
         let k = group_key(&info(name), "cost");
         if let Some(v) = out.get_mut(&k) {
-            *v = json!(v.as_i64().unwrap_or(0) + count);
+            *v = json!(v.as_i64().unwrap_or(0).saturating_add(*count));
         }
     }
     out
@@ -198,11 +198,11 @@ pub fn type_counts(main: &[(String, i64)], info: &dyn Fn(&str) -> Value) -> Valu
             continue;
         }
         if i.get("typeLine").map(to_str).unwrap_or_default().contains("Creature") {
-            cr += count;
+            cr = i64::saturating_add(cr, *count);
         } else if is_land(&i) {
-            la += count;
+            la = i64::saturating_add(la, *count);
         } else {
-            sp += count;
+            sp = i64::saturating_add(sp, *count);
         }
     }
     json!({"Creatures": cr, "Spells": sp, "Lands": la})

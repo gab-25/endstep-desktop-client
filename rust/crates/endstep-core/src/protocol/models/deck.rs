@@ -70,7 +70,7 @@ impl Deck {
             "sideboard" => &self.sideboard,
             _ => return 0,
         };
-        list.iter().map(|c| c.count).sum()
+        list.iter().fold(0i64, |n, c| n.saturating_add(c.count))
     }
 
     /// Corpo di `POST /api/decks` e `PUT /api/decks/{id}`; `folderId` solo se in una cartella.

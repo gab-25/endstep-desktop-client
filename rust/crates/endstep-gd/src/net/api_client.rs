@@ -116,13 +116,15 @@ impl ApiClientCore {
         let (path, bearer, body) = (path.to_string(), bearer.to_string(), body_of(&body));
         core.begin();
         let (id, signal) = api_operation(Some(self.base().instance_id()));
-        with_runtime(|rt| {
-            let tx = rt.sender();
-            rt.spawn(async move {
+        let tx = with_runtime(|rt| rt.sender());
+        crate::runtime::spawn_operation(
+            id,
+            async move {
                 let outcome = core.request_counted(Method::from_godot(method), &path, body, &bearer).await;
                 tx.send(id, EventPayload::Api(Box::new(outcome)));
-            });
-        });
+            },
+            EventPayload::Api(Box::new(endstep_core::net::api_client::ApiOutcome { error: "network".into(), ..Default::default() })),
+        );
         signal
     }
 }

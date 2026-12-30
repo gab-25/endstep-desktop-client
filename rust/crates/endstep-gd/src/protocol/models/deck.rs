@@ -106,7 +106,7 @@ impl Deck {
             "sideboard" => &self.sideboard,
             _ => return 0,
         };
-        list.iter_shared().map(|c| c.bind().count).sum()
+        list.iter_shared().fold(0i64, |n, c| n.saturating_add(c.bind().count))
     }
 
     /// Corpo completo di `POST /api/decks` e `PUT /api/decks/{id}`.

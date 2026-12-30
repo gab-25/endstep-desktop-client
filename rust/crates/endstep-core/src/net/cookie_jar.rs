@@ -295,7 +295,7 @@ fn parse_http_date(s: &str) -> Option<f64> {
         let y: i64 = year.parse().ok()?;
         year = format!("{}{year}", if y >= 70 { "19" } else { "20" });
     }
-    let m = MONTHS.iter().position(|x| mon.len() >= 3 && mon[..3].eq_ignore_ascii_case(x))?;
+    let m = MONTHS.iter().position(|x| mon.get(..3).is_some_and(|p| p.eq_ignore_ascii_case(x)))?;
     let hms: Vec<&str> = time.split(':').collect();
     if hms.len() != 3 {
         return None;

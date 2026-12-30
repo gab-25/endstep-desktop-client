@@ -138,3 +138,11 @@ fn load_undecryptable_or_wrong_key_deletes_file() {
     assert!(!path.exists());
     assert!(CookieJar::load(&dir.join("missing.jar"), &[1u8; 32], NOW).is_empty());
 }
+
+#[test]
+fn non_ascii_expires_does_not_panic() {
+    let j = jar_with("https://endstep.cc/", &["Set-Cookie: sid=abc; Path=/; Expires=Wed, 21 O\u{FFFD} 2015 07:28:00 GMT"]);
+    assert_eq!(j.header_for("https://endstep.cc/", NOW), "sid=abc", "data illeggibile: cookie di sessione");
+    let k = jar_with("https://endstep.cc/", &["Set-Cookie: sid=abc; Path=/; Expires=Wed, 21-Öc-2015 07:28:00 GMT"]);
+    assert_eq!(k.header_for("https://endstep.cc/", NOW), "sid=abc");
+}

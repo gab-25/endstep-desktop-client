@@ -118,10 +118,15 @@ impl Client {
         out
     }
 
-    /// Come `request`, chiudendo il conteggio aperto da `begin`.
+    /// Come `request`, chiudendo il conteggio aperto da `begin` (anche se il task va in panic).
     pub async fn request_counted(&self, method: Method, path: &str, body: Body, bearer: &str) -> ApiOutcome {
-        let out = self.request(method, path, body, bearer).await;
-        self.in_flight.fetch_sub(1, Ordering::SeqCst);
-        out
+        struct Done<'a>(&'a AtomicI64);
+        impl Drop for Done<'_> {
+            fn drop(&mut self) {
+                self.0.fetch_sub(1, Ordering::SeqCst);
+            }
+        }
+        let _done = Done(&self.in_flight);
+        self.request(method, path, body, bearer).await
     }
 }

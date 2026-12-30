@@ -69,14 +69,16 @@ impl CardSearchCore {
             }
             d.to_variant()
         });
-        with_runtime(|rt| {
-            let tx = rt.sender();
-            rt.spawn(async move {
+        let tx = with_runtime(|rt| rt.sender());
+        crate::runtime::spawn_operation(
+            id,
+            async move {
                 let r = core::fetch_names(&client, &q).await;
                 *slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(r);
                 tx.send(id, EventPayload::OperationDone(serde_json::Value::Null));
-            });
-        });
+            },
+            EventPayload::OperationDone(serde_json::Value::Null),
+        );
         signal
     }
 
@@ -123,14 +125,16 @@ impl CardSearchCore {
             d.set("error", r.err().map(|o| error_text("Printings", &o)).unwrap_or_default().as_str());
             d.to_variant()
         });
-        with_runtime(|rt| {
-            let tx = rt.sender();
-            rt.spawn(async move {
+        let tx = with_runtime(|rt| rt.sender());
+        crate::runtime::spawn_operation(
+            id,
+            async move {
                 let r = printings().load_page(&client, &name, page).await;
                 *slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(r);
                 tx.send(id, EventPayload::OperationDone(serde_json::Value::Null));
-            });
-        });
+            },
+            EventPayload::OperationDone(serde_json::Value::Null),
+        );
         signal
     }
 

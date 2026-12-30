@@ -88,7 +88,8 @@ pub fn new_operation(map: impl FnOnce(EventPayload) -> Variant + 'static) -> (Ta
     OPERATIONS.with(|c| c.set(c.get() + 1));
     let id = register_target(Box::new(move |payload| {
         if let (Some(map), Some(mut op)) = (map.take(), held.take()) {
-            let value = map(payload);
+            // Un panic nella conversione non deve lasciare l'`await` sospeso: si emette `null`.
+            let value = guarded("operation", move || map(payload)).unwrap_or_default();
             OPERATIONS.with(|c| c.set(c.get().saturating_sub(1)));
             op.emit_signal("done", &[value]);
         }
@@ -112,6 +113,28 @@ pub fn resolve_later(value: Variant) -> Signal {
     OPERATIONS.with(|c| c.set(c.get() + 1));
     LATER.with(|l| l.borrow_mut().push((op, value)));
     signal
+}
+
+/// Avvia un task del core per l'operazione `id`. Se il task va in panic, l'operazione riceve
+/// comunque `fallback` (l'`await` in GDScript riprende) e il panic finisce nel log.
+pub fn spawn_operation<F>(id: TargetId, fut: F, fallback: EventPayload)
+where
+    F: std::future::Future<Output = ()> + Send + 'static,
+{
+    use futures_util::FutureExt;
+    with_runtime(|rt| {
+        let tx = rt.sender();
+        rt.spawn(async move {
+            if std::panic::AssertUnwindSafe(fut).catch_unwind().await.is_err() {
+                endstep_core::log::error("panic in un task del core", None);
+                tx.send(id, fallback);
+            }
+        });
+    });
+}
+
+thread_local! {
+    static TEST_CALLS: Cell<i64> = const { Cell::new(0) };
 }
 
 /// Libera gli oggetti Godot tenuti dal registro (gestori e operazioni in attesa) prima che il
@@ -160,7 +183,8 @@ fn drain() {
     for (id, payload) in events {
         let handler = HANDLERS.with(|h| h.borrow_mut().remove(&id));
         let Some(mut handler) = handler else { continue };
-        let keep = guarded("event", || handler(payload)).unwrap_or(false);
+        // Un panic non toglie il gestore: un socket resterebbe sordo per sempre.
+        let keep = guarded("event", || handler(payload)).unwrap_or(true);
         if keep {
             HANDLERS.with(|h| {
                 h.borrow_mut().entry(id).or_insert(handler);
@@ -252,6 +276,42 @@ impl EndstepRuntime {
             Ok(v) => json_to_variant(&v),
             Err(_) => Variant::nil(),
         }
+    }
+
+    /// Solo per i test: un task che va in panic; l'`await` riprende con `null`.
+    #[func]
+    fn debug_panic_async(&self) -> Signal {
+        let (id, signal) = new_json_operation();
+        spawn_operation(id, async { panic!("prova") }, EventPayload::OperationDone(serde_json::Value::Null));
+        signal
+    }
+
+    /// Solo per i test: un'operazione la cui conversione va in panic; l'`await` riprende con `null`.
+    #[func]
+    fn debug_map_panic(&self) -> Signal {
+        let (id, signal) = new_operation(|_| -> Variant { panic!("prova") });
+        with_runtime(|rt| rt.sender().send(id, EventPayload::OperationDone(serde_json::Value::Null)));
+        signal
+    }
+
+    /// Solo per i test: un gestore che va in panic a ogni evento e conta le chiamate.
+    #[func]
+    fn debug_panicking_target(&self) -> i64 {
+        TEST_CALLS.with(|c| c.set(0));
+        register_target(Box::new(|_| {
+            TEST_CALLS.with(|c| c.set(c.get() + 1));
+            panic!("prova");
+        })) as i64
+    }
+
+    #[func]
+    fn debug_send_test(&self, id: i64) {
+        with_runtime(|rt| rt.sender().send(id as TargetId, EventPayload::Test(String::new())));
+    }
+
+    #[func]
+    fn debug_target_calls(&self) -> i64 {
+        TEST_CALLS.with(|c| c.get())
     }
 
     /// Solo per i test: un panic intercettato restituisce `null`.

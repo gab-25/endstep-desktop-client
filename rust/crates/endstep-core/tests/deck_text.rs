@@ -190,3 +190,10 @@ fn link_sources() {
     assert_eq!(link_source("https://user@moxfield.com:443/x"), "moxfield");
     assert_eq!(link_source(""), "");
 }
+
+#[test]
+fn huge_counts_do_not_overflow() {
+    let big = i64::MAX.to_string();
+    let r = parse(&format!("{big} Island\n{big} Island\n"));
+    assert_eq!(r.main[0].count, i64::MAX);
+}

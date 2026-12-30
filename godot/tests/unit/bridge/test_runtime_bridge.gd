@@ -36,3 +36,25 @@ func test_panic_becomes_error() -> void:
 	assert_null(Runtime.debug_panic())
 	assert_engine_error("panic")
 	assert_engine_error("endstep-core: panic in debug_panic")
+
+
+func test_operation_resolves_when_task_panics() -> void:
+	var v = await Runtime.debug_panic_async()
+	assert_null(v, "il task va in panic: l'await riprende con null")
+	assert_eq(Runtime.debug_pending_operations(), 0)
+	assert_engine_error("panic")
+
+
+func test_operation_resolves_when_map_panics() -> void:
+	var v = await Runtime.debug_map_panic()
+	assert_null(v, "la conversione del risultato va in panic: l'await riprende con null")
+	assert_engine_error_count(2, "il panic di gdext e la riga del log")
+
+
+func test_target_survives_handler_panic() -> void:
+	var id: int = Runtime.debug_panicking_target()
+	Runtime.debug_send_test(id)
+	Runtime.debug_send_test(id)
+	await wait_process_frames(3)
+	assert_eq(Runtime.debug_target_calls(), 2, "il gestore resta registrato dopo un panic")
+	assert_engine_error_count(4, "due panic, due messaggi ciascuno")

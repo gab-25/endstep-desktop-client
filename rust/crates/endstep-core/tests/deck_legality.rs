@@ -98,3 +98,9 @@ async fn validate_and_fallback() {
     assert_eq!(validate(&client, &req).await, None);
     assert_eq!(t.requests().len(), 1);
 }
+
+#[test]
+fn absurd_counts_are_capped() {
+    let d = Deck { main: vec![card("Island", i64::MAX)], ..Default::default() };
+    assert_eq!(request_for(&d, "").body["mainboard"].as_array().unwrap().len(), 10_000);
+}
