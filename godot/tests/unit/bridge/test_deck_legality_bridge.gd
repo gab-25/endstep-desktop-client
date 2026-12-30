@@ -182,12 +182,12 @@ func test_validate_cached_for_a_minute() -> void:
 ## e oltre `CACHE_MAX` escono i più vecchi.
 func test_cache_drops_expired_and_is_bounded() -> void:
 	for i in DeckLegality.CACHE_MAX + 5:
-		legality._cache_put("k%d" % i, {"legal": true})
+		DeckLegalityCore.cache_put("k%d" % i, {"legal": true}, now)
 		now += 0.5
 	assert_eq(DeckLegality.cache_size(), DeckLegality.CACHE_MAX)
-	assert_false(DeckLegality._cache.has("k0"), "il più vecchio esce")
+	assert_true(DeckLegalityCore.cached("k0", now).is_empty(), "il più vecchio esce")
 	now += DeckLegality.CACHE_SECS
-	legality._cache_put("fresh", {"legal": true})
+	DeckLegalityCore.cache_put("fresh", {"legal": true}, now)
 	assert_eq(DeckLegality.cache_size(), 1, "gli scaduti escono")
 
 

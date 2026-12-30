@@ -11,17 +11,18 @@ extends Node
 ##   filtro si applica qui.
 ## - Stampe: `GET /api/cards/printings?name=` (U3), prima pagina come il sito, in cache per la
 ##   sessione; `more_printings` chiede la pagina dopo solo se il server dice `hasMore`.
+## Richieste, filtro e cache sono nel core Rust (`CardSearchCore`); qui restano i ritardi e
+## l'attesa dei dati di `CardCatalog`.
 
 signal suggestions(q: String, names: Array)
 signal results(q: String, names: Array)
 ## Autocompletamento o ricerca non riusciti (il testo del sito è `SEARCH_ERROR`).
 signal failed(q: String, message: String)
-signal _printings_done(card_name: String)
 
 const AUTOCOMPLETE_DELAY := 0.25
 const MIN_CHARS := 2
 const MAX_SUGGESTIONS := 12
-const SEARCH_ERROR := "Search unavailable — check your connection and try again."
+static var SEARCH_ERROR: String = CardSearchCore.search_error()
 ## Colori del filtro: W, U, B, R, G e C (incolore).
 const COLORLESS := "C"
 ## Attesa massima dei colori da `CardCatalog` prima di dare i risultati.
@@ -39,10 +40,6 @@ var _search_timer: Timer
 var _search_q := ""
 var _search_colors: Array = []
 var _search_seq := 0
-## Condivisa tra le istanze (ogni apertura dell'editor ne crea una), come la `Map` a livello di
-## modulo di `scryfall` del sito: vale per tutta la sessione; una risposta vuota non resta.
-static var _printings: Dictionary = {} # nome -> {items: Array, page: int, has_more: bool}
-var _printings_wait: Dictionary = {} # nome -> true con la richiesta in volo
 
 
 func _init() -> void:
@@ -99,18 +96,11 @@ func _fetch_names(q: String) -> Variant:
 	var client := _api()
 	if client == null:
 		return null
-	var r: ApiResult = await client.request(HTTPClient.METHOD_GET,
-			"/api/cards/autocomplete?q=" + _encode(q))
-	if not (r.ok and r.data is Dictionary):
-		last_error = ApiErrors.describe(tr("Search"), r)
+	var res: Dictionary = await CardSearchCore.start_fetch_names(client, q)
+	if res["names"] == null:
+		last_error = res["error"]
 		return null
-	var out: Array = []
-	var data: Variant = r.data.get("data")
-	if data is Array:
-		for n in data:
-			if n is String and n != "":
-				out.append(n)
-	return out
+	return res["names"]
 
 
 # --- ricerca con filtro ---------------------------------------------------------------------------
@@ -166,98 +156,50 @@ func _info(card_name: String) -> Dictionary:
 ## true se la carta ha almeno uno dei colori del filtro; "C" vale per le carte senza colori.
 ## Senza dati (`info` vuoto) false.
 static func matches_colors(info: Dictionary, colors: Array) -> bool:
-	if colors.is_empty():
-		return true
-	if info.is_empty():
-		return false
-	var own: Array = info.get("colors") if info.get("colors") is Array else []
-	if own.is_empty():
-		return colors.has(COLORLESS)
-	for c in own:
-		if colors.has(str(c).to_upper()):
-			return true
-	return false
+	return CardSearchCore.matches_colors(info, colors)
 
 
 ## Svuota la cache delle stampe (test).
 static func clear_cache() -> void:
-	_printings.clear()
+	CardSearchCore.clear_cache()
 
 
 # --- stampe -------------------------------------------------------------------------------------
 
 ## Stampe di una carta `{id, set, set_name, collector_number, printing, image}` (`printing` =
 ## "set:numero" come `DeckCard.printing`), dalla cache della sessione se già chieste. [] se la
-## richiesta fallisce (non si mette in cache, `last_error` ha il motivo).
+## richiesta fallisce (non si mette in cache, `last_error` ha il motivo). La cache è nel core e
+## condivisa tra le istanze; richieste uguali in volo insieme ne fanno una sola.
 func printings(card_name: String) -> Array:
-	if _printings.has(card_name):
-		return _printings[card_name]["items"].duplicate(true)
-	if not await _load_page(card_name, 1) or not _printings.has(card_name):
+	var cached: Variant = CardSearchCore.cached_printings(card_name)
+	if cached != null:
+		return cached
+	if not await _load_page(card_name, 1):
 		return []
-	return _printings[card_name]["items"].duplicate(true)
+	cached = CardSearchCore.cached_printings(card_name)
+	return cached if cached != null else []
 
 
 ## true se il server ha altre stampe oltre quelle in cache.
 func has_more_printings(card_name: String) -> bool:
-	return _printings.has(card_name) and _printings[card_name]["has_more"]
+	return CardSearchCore.has_more_printings(card_name)
 
 
 ## Pagina successiva delle stampe (come "load more" del sito), aggiunta alla cache senza doppioni.
 func more_printings(card_name: String) -> Array:
 	if not has_more_printings(card_name):
 		return await printings(card_name)
-	await _load_page(card_name, int(_printings[card_name]["page"]) + 1)
-	return _printings[card_name]["items"].duplicate(true) if _printings.has(card_name) else []
+	await _load_page(card_name, CardSearchCore.printings_page(card_name) + 1)
+	var cached: Variant = CardSearchCore.cached_printings(card_name)
+	return cached if cached != null else []
 
 
 func _load_page(card_name: String, page: int) -> bool:
-	if _printings_wait.has(card_name):
-		while _printings_wait.has(card_name):
-			await _printings_done
-		return _printings.has(card_name) and int(_printings[card_name]["page"]) >= page
 	var client := _api()
 	if client == null:
 		last_error = tr("Not signed in.")
 		return false
-	_printings_wait[card_name] = true
-	var path := "/api/cards/printings?name=" + _encode(card_name)
-	if page > 1:
-		path += "&page=%d" % page
-	var r: ApiResult = await client.request(HTTPClient.METHOD_GET, path)
-	_printings_wait.erase(card_name)
-	var ok := r.ok and r.data is Dictionary and r.data.get("printings") is Array
-	if ok:
-		var entry: Dictionary = _printings.get(card_name, {"items": [], "page": 0, "has_more": false})
-		var seen := {}
-		for p in entry["items"]:
-			seen[p["printing"]] = true
-		for p in r.data["printings"]:
-			if not p is Dictionary:
-				continue
-			var item := _printing(p)
-			if item["set"] == "" or item["collector_number"] == "" or seen.has(item["printing"]):
-				continue
-			seen[item["printing"]] = true
-			entry["items"].append(item)
-		entry["page"] = page
-		entry["has_more"] = r.data.get("hasMore") == true
-		if not (entry["items"] as Array).is_empty():
-			_printings[card_name] = entry
-	else:
-		last_error = ApiErrors.describe(tr("Printings"), r)
-	_printings_done.emit(card_name)
-	return ok
-
-
-static func _printing(p: Dictionary) -> Dictionary:
-	var set_code := Card.to_str(p.get("set")).to_lower()
-	var number := Card.to_str(p.get("collectorNumber"))
-	return {"id": Card.to_str(p.get("scryfallId")), "set": set_code,
-		"set_name": Card.to_str(p.get("setName")), "collector_number": number,
-		"printing": "%s:%s" % [set_code, number], "image": Card.to_str(p.get("normal"))}
-
-
-## Come encodeURIComponent del sito.
-static func _encode(s: String) -> String:
-	return s.uri_encode().replace("%21", "!").replace("%27", "'").replace("%28", "(") \
-			.replace("%29", ")").replace("%2A", "*")
+	var res: Dictionary = await CardSearchCore.start_load_page(client, card_name, page)
+	if not res["ok"]:
+		last_error = res["error"]
+	return res["ok"]
