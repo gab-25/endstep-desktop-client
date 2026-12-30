@@ -381,9 +381,9 @@ func test_index_persists_between_instances() -> void:
 	await _load_one(cat, "A")
 	var cat2 := _make_catalog()
 	cat2._ensure_index()
-	assert_true(cat2._index.has("id-a-normal.jpg"))
-	assert_eq(cat2._total, _jpeg().size())
-	assert_gt(int(cat2._index["id-a-normal.jpg"]["u"]), 0)
+	assert_false(cat2._disk.disk_entry("id-a-normal.jpg").is_empty())
+	assert_eq(cat2._disk.disk_total(), _jpeg().size())
+	assert_gt(int(cat2._disk.disk_entry("id-a-normal.jpg")["u"]), 0)
 
 
 func test_download_cap_of_four() -> void:

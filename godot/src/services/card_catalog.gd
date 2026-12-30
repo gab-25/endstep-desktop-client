@@ -56,11 +56,9 @@ var _img_fail: Dictionary = {} # chiave file -> istante
 var _downloading: Dictionary = {} # chiave file -> [{name, size}]
 var _dl_queue: Array = [] # {key, url}
 var _dl_active := 0
-var _index: Dictionary = {} # nome file -> {u: numero d'uso, s: byte}
-var _total := 0
-var _use_seq := 0
+## Indice delle immagini su disco (nel core Rust: uso e byte per file, le meno usate escono).
+var _disk := CardCatalogCore.new()
 var _index_loaded := false
-var _index_dirty := false
 var _placeholder: Texture2D
 var _back: Texture2D
 
@@ -235,30 +233,20 @@ func _wait_api() -> void:
 
 func _fetch(batch: Array) -> void:
 	var client := _api()
-	# Forma canonica richiesta dal server: nomi ordinati e unici, encodeURIComponent (' come %27).
-	var sorted_names := {}
-	for n in batch:
-		sorted_names[str(n)] = true
-	var names: Array = sorted_names.keys()
-	names.sort()
-	var parts := PackedStringArray()
-	for n in names:
-		parts.append("name=" + _encode_component(n))
-	var r: ApiResult = await client.request(HTTPClient.METHOD_GET, "/api/public/v1/cards/batch?" + "&".join(parts))
+	# Forma canonica richiesta dal server (nomi ordinati e unici, ' come %27) e lettura della
+	# risposta: nel core Rust.
+	var r: ApiResult = await client.request(HTTPClient.METHOD_GET, CardCatalogCore.batch_path(batch))
 	var now := _now()
 	var found := {}
-	var answered := false # risposta valida: i nomi mancanti sono sconosciuti al server
-	if r.ok and r.data is Dictionary and r.data.get("cards") is Array:
-		answered = true
-		for e in r.data["cards"]:
-			if not (e is Dictionary and e.get("card") is Dictionary):
-				continue
-			var nm := str(e.get("name", e["card"].get("name", "")))
-			_info[nm] = e["card"]
-			_info_time[nm] = _wall()
-			found[nm] = true
-	elif r.ok:
+	var ans := CardCatalogCore.parse_batch(r)
+	var answered: bool = ans["answered"] # risposta valida: i nomi mancanti sono sconosciuti al server
+	if ans["unexpected"]:
 		Log.warn("risposta del catalogo carte inattesa")
+	for pair in ans["found"]:
+		var nm: String = pair[0]
+		_info[nm] = pair[1]
+		_info_time[nm] = _wall()
+		found[nm] = true
 	if not found.is_empty():
 		_save_info()
 	for n in batch:
@@ -280,10 +268,9 @@ func _fetch(batch: Array) -> void:
 ## "A // B" sconosciuto: si chiede "A" una volta (nel giro di _pump in corso). false se non è un
 ## nome doppio, se "A" è già noto come assente o se è già stato fatto.
 func _try_front_face(full: String) -> bool:
-	var i := full.find(" // ")
-	if i <= 0 or _split_pending.has(full):
+	if _split_pending.has(full):
 		return false
-	var front := full.substr(0, i).strip_edges()
+	var front := CardCatalogCore.front_face(full)
 	if front == "" or _absent.has(front):
 		return false
 	_split_pending[full] = true
@@ -319,12 +306,6 @@ func _settle_split(front: String, found: bool, answered: bool, now: float) -> vo
 			_drop_wanted(full)
 	if found:
 		_save_info()
-
-
-## Come encodeURIComponent di JavaScript, tranne ' che resta %27.
-static func _encode_component(s: String) -> String:
-	return s.uri_encode().replace("%21", "!").replace("%28", "(").replace("%29", ")") \
-			.replace("%2A", "*")
 
 
 func _resume_wanted(card_name: String) -> void:
@@ -368,20 +349,7 @@ func _start_download_url(card_name: String, size: String, key: String, url: Stri
 
 
 func _url_allowed(url: String) -> bool:
-	var rest := ""
-	if url.begins_with("https://"):
-		rest = url.substr(8)
-	elif not require_https and url.begins_with("http://"):
-		rest = url.substr(7)
-	else:
-		return false
-	var end := rest.length()
-	for ch in ["/", "?", "#"]:
-		var i := rest.find(ch)
-		if i >= 0:
-			end = mini(end, i)
-	var authority := rest.substr(0, end)
-	return not authority.contains("@") and allowed_hosts.has(authority)
+	return CardCatalogCore.url_allowed(url, allowed_hosts, require_https)
 
 
 func _pump_downloads() -> void:
@@ -392,21 +360,11 @@ func _pump_downloads() -> void:
 
 
 func _download(key: String, url: String) -> void:
-	var http := HTTPRequest.new()
-	http.timeout = 30.0
-	http.max_redirects = 0 # un redirect aggirerebbe allowed_hosts
-	http.body_size_limit = 8 * 1024 * 1024
-	add_child(http)
-	var ok := false
-	var body := PackedByteArray()
-	if http.request(url, PackedStringArray(["User-Agent: EndstepDesktop"])) == OK:
-		var res: Array = await http.request_completed
-		if res[0] == HTTPRequest.RESULT_SUCCESS and res[1] == 200:
-			body = res[3]
-			ok = true
-	http.queue_free()
+	# Nel core Rust: niente redirect (aggirerebbero allowed_hosts), 30 s, al massimo 8 MiB.
+	var got: Variant = await CardCatalogCore.start_download(url)
+	var body: PackedByteArray = got if got is PackedByteArray else PackedByteArray()
 	var img: Image = null
-	if ok:
+	if got != null:
 		img = _decode(body)
 	var waiters: Array = _downloading.get(key, [])
 	_downloading.erase(key)
@@ -450,121 +408,42 @@ func _ensure_info() -> void:
 	if _info_loaded:
 		return
 	_info_loaded = true
-	var f := FileAccess.open(cache_dir.path_join(INFO_FILE), FileAccess.READ)
-	if f == null:
-		return
-	var d = JsonUtil.parse(f.get_as_text())
-	if not (d is Dictionary) or Card.to_int(d.get("v"), -1) != INFO_VERSION or not (d.get("cards") is Dictionary):
-		return
-	var now := _wall()
-	for nm in d["cards"]:
-		var e: Variant = d["cards"][nm]
-		if not (e is Dictionary and e.get("card") is Dictionary and (e.get("t") is float or e.get("t") is int)):
-			continue
-		var t := float(e["t"])
-		if now - t > info_ttl_secs or t > now + 86400.0:
-			continue
-		if not _info.has(nm):
-			_info[nm] = e["card"]
-			_info_time[nm] = t
+	for e in CardCatalogCore.load_info(cache_dir.path_join(INFO_FILE), _wall(), info_ttl_secs):
+		if not _info.has(e[0]):
+			_info[e[0]] = e[1]
+			_info_time[e[0]] = e[2]
 
 
 ## Riscrive il file con le voci non scadute (scrittura su file temporaneo e rinomina).
 func _save_info() -> void:
-	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(cache_dir))
 	var now := _wall()
-	var cards := {}
+	var entries: Array = []
 	for nm in _info:
-		var t := float(_info_time.get(nm, now))
-		if now - t <= info_ttl_secs:
-			cards[nm] = {"t": t, "card": _info[nm]}
-	var path := cache_dir.path_join(INFO_FILE)
-	var tmp := path + ".tmp"
-	var f := FileAccess.open(tmp, FileAccess.WRITE)
-	if f == null:
-		return
-	f.store_string(JSON.stringify({"v": INFO_VERSION, "cards": cards}))
-	f.close()
-	DirAccess.rename_absolute(tmp, path)
+		entries.append([nm, _info[nm], float(_info_time.get(nm, now))])
+	CardCatalogCore.save_info(cache_dir.path_join(INFO_FILE), entries, now, info_ttl_secs)
 
 
-# --- cache su disco ------------------------------------------------------------------------
+# --- cache su disco (indice nel core Rust) ---------------------------------------------------
 
 func _ensure_index() -> void:
 	if _index_loaded:
 		return
 	_index_loaded = true
-	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(cache_dir))
-	var saved := {}
-	var f := FileAccess.open(cache_dir.path_join("index.json"), FileAccess.READ)
-	if f != null:
-		var d = JsonUtil.parse(f.get_as_text())
-		if d is Dictionary:
-			saved = d
-	# Unica scansione completa: allinea l'indice ai file presenti.
-	_total = 0
-	for name in DirAccess.get_files_at(cache_dir):
-		if not name.ends_with(".jpg"):
-			continue
-		var fh := FileAccess.open(cache_dir.path_join(name), FileAccess.READ)
-		if fh == null:
-			continue
-		var u := 0
-		if saved.get(name) is Dictionary:
-			u = int(saved[name].get("u", 0))
-		var sz := int(fh.get_length())
-		_index[name] = {"u": u, "s": sz}
-		_total += sz
-		_use_seq = maxi(_use_seq, u)
+	_disk.open_disk(cache_dir)
 
 
 func _touch(file: String) -> void:
 	_ensure_index()
-	_use_seq += 1
-	if _index.has(file):
-		_index[file]["u"] = _use_seq
-		_index_dirty = true
+	_disk.disk_touch(file)
 
 
 func _store(file: String, body: PackedByteArray) -> void:
 	_ensure_index()
-	var f := FileAccess.open(cache_dir.path_join(file), FileAccess.WRITE)
-	if f == null:
-		return
-	f.store_buffer(body)
-	f.close()
-	if _index.has(file):
-		_total -= int(_index[file]["s"])
-	_use_seq += 1
-	_index[file] = {"u": _use_seq, "s": body.size()}
-	_total += body.size()
-	_index_dirty = true
-	_evict(file)
-	_save_index()
-
-
-## Elimina le meno usate finché il totale rientra nel limite; non tocca `keep` (appena scritto).
-func _evict(keep: String) -> void:
-	while _total > max_bytes:
-		var oldest := ""
-		for k in _index:
-			if k != keep and (oldest == "" or _index[k]["u"] < _index[oldest]["u"]):
-				oldest = k
-		if oldest == "":
-			break
-		DirAccess.remove_absolute(cache_dir.path_join(oldest))
-		_total -= int(_index[oldest]["s"])
-		_index.erase(oldest)
-		_index_dirty = true
+	_disk.disk_store(file, body, max_bytes)
 
 
 func _save_index() -> void:
-	if not _index_dirty:
-		return
-	var f := FileAccess.open(cache_dir.path_join("index.json"), FileAccess.WRITE)
-	if f != null:
-		f.store_string(JSON.stringify(_index))
-		_index_dirty = false
+	_disk.disk_save()
 
 
 # --- immagini procedurali ----------------------------------------------------------------------
