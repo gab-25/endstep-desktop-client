@@ -11,7 +11,7 @@ pub const LOG_INFO_TYPES: [&str; 3] = ["GAME_OVER", "ERROR", "ACTION_ERROR"];
 
 /// Involucro sul filo: `{"type": ..., "payload": {...}}`.
 pub fn encode(kind: &str, payload: &Value) -> String {
-    json!({"type": kind, "payload": payload}).to_string()
+    json::stringify(&json!({"type": kind, "payload": payload}))
 }
 
 /// Serializza il risultato di un builder.

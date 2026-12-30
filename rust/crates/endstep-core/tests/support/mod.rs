@@ -67,3 +67,74 @@ impl endstep_core::settings::SettingsStore for MemSettings {
         self.values.insert((section.to_string(), key.to_string()), value);
     }
 }
+
+use endstep_core::net::http::{HttpRequest, HttpResponse, NetError, Transport};
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::Arc;
+
+/// Risposta programmata di `FakeTransport`.
+#[derive(Clone)]
+pub enum FakeReply {
+    Ok(HttpResponse),
+    Network,
+    /// Non risponde mai (per i timeout).
+    Hang,
+}
+
+pub fn json_reply(status: u16, body: &str) -> FakeReply {
+    FakeReply::Ok(HttpResponse {
+        status,
+        headers: vec![("Content-Type".into(), "application/json".into())],
+        body: body.as_bytes().to_vec(),
+    })
+}
+
+/// Trasporto finto: risponde per percorso (senza query) e registra le richieste.
+#[derive(Default, Clone)]
+pub struct FakeTransport {
+    pub routes: Arc<Mutex<std::collections::HashMap<String, std::collections::VecDeque<FakeReply>>>>,
+    pub requests: Arc<Mutex<Vec<HttpRequest>>>,
+}
+
+impl FakeTransport {
+    pub fn route(&self, path: &str, reply: FakeReply) {
+        self.routes.lock().unwrap().entry(path.to_string()).or_default().push_back(reply);
+    }
+
+    pub fn requests(&self) -> Vec<HttpRequest> {
+        self.requests.lock().unwrap().clone()
+    }
+}
+
+fn path_of(url: &str) -> String {
+    let rest = url.split_once("://").map(|(_, r)| r).unwrap_or(url);
+    let path = rest.find('/').map(|i| &rest[i..]).unwrap_or("/");
+    path.split(['?', '#']).next().unwrap_or("/").to_string()
+}
+
+impl Transport for FakeTransport {
+    fn send(&self, req: HttpRequest) -> Pin<Box<dyn Future<Output = Result<HttpResponse, NetError>> + Send + '_>> {
+        let path = path_of(&req.url);
+        self.requests.lock().unwrap().push(req);
+        let reply = {
+            let mut routes = self.routes.lock().unwrap();
+            match routes.get_mut(&path) {
+                Some(q) if q.len() > 1 => q.pop_front(),
+                Some(q) => q.front().cloned(),
+                None => None,
+            }
+        };
+        Box::pin(async move {
+            match reply {
+                Some(FakeReply::Ok(r)) => Ok(r),
+                Some(FakeReply::Hang) => {
+                    std::future::pending::<()>().await;
+                    Err(NetError::Network)
+                }
+                Some(FakeReply::Network) => Err(NetError::Network),
+                None => Ok(HttpResponse { status: 404, headers: vec![], body: b"not found".to_vec() }),
+            }
+        })
+    }
+}

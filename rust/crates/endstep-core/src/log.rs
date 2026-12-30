@@ -63,7 +63,7 @@ pub fn format_line(date: &str, time: &str, level: &str, msg: &str, data: Option<
         && !d.is_null()
     {
         line.push(' ');
-        line.push_str(&serde_json::to_string(&redact::value(d)).unwrap_or_default());
+        line.push_str(&crate::json::stringify(&redact::value(d)));
     }
     line
 }

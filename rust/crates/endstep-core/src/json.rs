@@ -26,3 +26,20 @@ pub fn normalize(v: Value) -> Value {
         other => other,
     }
 }
+
+/// Come `JSON.stringify` di Godot (default `sort_keys = true`): compatto, chiavi in ordine.
+pub fn stringify(v: &Value) -> String {
+    sorted(v).to_string()
+}
+
+fn sorted(v: &Value) -> Value {
+    match v {
+        Value::Object(map) => {
+            let mut keys: Vec<&String> = map.keys().collect();
+            keys.sort();
+            Value::Object(keys.into_iter().map(|k| (k.clone(), sorted(&map[k]))).collect())
+        }
+        Value::Array(items) => Value::Array(items.iter().map(sorted).collect()),
+        other => other.clone(),
+    }
+}

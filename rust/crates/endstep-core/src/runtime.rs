@@ -15,6 +15,8 @@ pub type TargetId = u64;
 pub enum EventPayload {
     /// Risultato di un'operazione asincrona (`await` lato GDScript).
     OperationDone(Value),
+    /// Esito di una richiesta REST.
+    Api(Box<crate::net::api_client::ApiOutcome>),
     /// Solo per i test.
     Test(String),
 }
