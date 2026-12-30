@@ -43,3 +43,11 @@ pub fn fixture(path: &str) -> String {
 pub fn fixture_bytes(path: &str) -> Vec<u8> {
     std::fs::read(fixture_path(path)).expect("fixture")
 }
+
+/// Cartella vuota dentro `target/tmp` (mai fuori dal progetto).
+pub fn tmp_dir(name: &str) -> std::path::PathBuf {
+    let d = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    d
+}

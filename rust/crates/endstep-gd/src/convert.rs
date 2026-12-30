@@ -1,7 +1,7 @@
 //! Conversioni tra `serde_json::Value` (il "Dictionary" del core) e `Variant`.
 //!
-//! Regola dei numeri, la stessa di `json_util.gd`: un float con parte decimale nulla e
-//! nell'intervallo di `i64` diventa `int`.
+//! Regola dei numeri, la stessa di `json_util.gd`: un float con parte decimale nulla e modulo
+//! entro 2^53 diventa `int`.
 
 use godot::prelude::*;
 use serde_json::{Map, Number, Value};
@@ -52,7 +52,7 @@ fn number_to_variant(n: &Number) -> Variant {
 }
 
 fn float_to_variant(f: f64) -> Variant {
-    if f.is_finite() && f.fract() == 0.0 && f >= i64::MIN as f64 && f < i64::MAX as f64 {
+    if f.is_finite() && f.fract() == 0.0 && f.abs() <= endstep_core::json::MAX_SAFE {
         (f as i64).to_variant()
     } else {
         f.to_variant()

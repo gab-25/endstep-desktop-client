@@ -6,7 +6,7 @@ use support::FakeClock;
 
 fn config() -> RuntimeConfig {
     RuntimeConfig {
-        user_dir: std::env::temp_dir(),
+        user_dir: std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")),
         jar_key: [0u8; 32],
         base_url: "https://endstep.cc".into(),
         user_agent: "EndstepDesktop/test".into(),
