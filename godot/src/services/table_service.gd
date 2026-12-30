@@ -74,7 +74,6 @@ var _busy := false
 var _typing := {} # user_id -> {username, at}
 var _poll: Timer
 
-static var _code_re := _compile(CODE_RE)
 
 
 func _ready() -> void:
@@ -104,13 +103,7 @@ func _exit_tree() -> void:
 ## Nome predefinito del sito: "{utente}'s {gioco} table" ("pod" per draft e sealed), "vs Bot"
 ## → "{utente}'s practice table".
 static func default_name(kind: String, username: String) -> String:
-	if kind == "vs_bot":
-		return "%s's practice table" % (username if username != "" else "Solo")
-	var labels := {"constructed": "Constructed", "commander": "Commander", "draft": "Draft",
-		"sealed": "Sealed", "momir": "Momir Basic", "forgetful_fish": "Forgetful Fish",
-		"freeplay": "Freeplay"}
-	return "%s's %s %s" % [username if username != "" else "Open", labels.get(kind, kind),
-		"pod" if kind in ["draft", "sealed"] else "table"]
+	return TableServiceCore.default_name(kind, username)
 
 
 ## `POST /lobbies {name, config, isPrivate:true}` con `config` (per esempio quella ricordata,
@@ -191,16 +184,7 @@ func join_by_code(code: String) -> bool:
 
 ## Codice d'invito da un codice o da un link (estrae `join/<codice>`, maiuscolo); "" se non valido.
 static func normalize_code(text: String) -> String:
-	var t := text.strip_edges()
-	var i := t.find("join/")
-	if i >= 0:
-		t = t.substr(i + 5)
-		for sep in ["/", "?", "#"]:
-			var j := t.find(sep)
-			if j >= 0:
-				t = t.substr(0, j)
-	t = t.to_upper()
-	return t if _code_re.search(t) != null else ""
+	return TableServiceCore.normalize_code(text)
 
 
 ## Link d'invito del tavolo (U13); "" senza codice, per `vsBot` e per `blindPairing`.
@@ -666,8 +650,7 @@ func _matched_notice(kind: String, data: Variant) -> String:
 
 
 static func _warning(p: Dictionary) -> String:
-	var w: Variant = p.get("matchmakingWarning")
-	return str(w).strip_edges() if w is String else ""
+	return TableServiceCore.warning(p)
 
 
 ## Come il sito: 404 con il suo testo, altrimenti il testo del server (403/409) o
@@ -686,50 +669,20 @@ static func _server_text(r: ApiResult, fallback: String) -> String:
 
 ## Messaggio d'errore del sito per il campo cambiato (TableView: "Failed to …").
 func _update_error(changes: Dictionary) -> String:
-	var by_key := [
-		["name", "Failed to rename the table"], ["visibility", "Failed to update visibility"],
-		["gamesPerMatch", "Failed to update match length"], ["podSize", "Failed to set pod size"],
-		["timeBankSeconds", "Failed to update clock"],
-		["allowSpectators", "Failed to update spectator setting"],
-		["rollbackEnabled", "Failed to update rewind setting"],
-		["cheatsEnabled", "Failed to update cheats setting"],
-		["format", "Failed to change format"], ["formatId", "Failed to update format"],
-		["freeMulligans", "Failed to update mulligan rule"],
-		["dandanMulligan", "Failed to update mulligan rule"],
-		["startingLife", "Failed to update game rule"],
-		["commanderDamageToLose", "Failed to update game rule"],
-		["sharedDeckId", "Failed to set shared deck"], ["botSeats", "Failed to update bot seats"],
-	]
-	if changes.has("vsBot"):
-		return tr("Failed to add the bot") if changes["vsBot"] == true else tr("Failed to remove the bot")
-	for e in by_key:
-		if changes.has(e[0]):
-			return tr(e[1])
-	return tr("Failed to update game rule")
+	return TableServiceCore.update_error(changes)
 
 
 ## I bot sono posti in `botSeats` (pod con più di 2 giocatori, draft e sealed), non `vsBot`.
 func _uses_bot_seats() -> bool:
-	var fmt := str(table.config.get("format", ""))
-	return int(table.config.get("podSize", 2)) > 2 or fmt in ["booster", "sealed", "draft"]
+	return TableServiceCore.uses_bot_seats(table.config)
 
 
 func _is_ffa_pod() -> bool:
-	var fmt := str(table.config.get("format", ""))
-	return int(table.config.get("podSize", 2)) > 2 and not (fmt in ["booster", "sealed", "draft"])
+	return TableServiceCore.is_ffa_pod(table.config)
 
 
 func _bot_seats_body() -> Array:
-	var out: Array = []
-	var ffa := _is_ffa_pod()
-	if table.config.get("botSeats") is Array:
-		for b in table.config["botSeats"]:
-			if b is Dictionary and b.get("id") is String:
-				var e := {"id": b["id"]}
-				if ffa:
-					e["deckId"] = str(b.get("deckId", "")) if b.get("deckId") != null else ""
-				out.append(e)
-	return out
+	return TableServiceCore.bot_seats_body(table.config)
 
 
 func _load_chat(d: Dictionary) -> void:
@@ -816,8 +769,3 @@ func _trim_chat() -> void:
 	while chat_log.size() > CHAT_KEEP:
 		chat_log.remove_at(0)
 
-
-static func _compile(pattern: String) -> RegEx:
-	var re := RegEx.new()
-	re.compile(pattern)
-	return re
