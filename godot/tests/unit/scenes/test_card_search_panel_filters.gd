@@ -187,3 +187,13 @@ func test_nessun_filtro_niente_ricerca() -> void:
 	await _settle()
 	assert_eq(panel.shown_names(), [])
 	assert_eq(panel.note_text(), tr("Click a card to add it, or drag it onto a pile or the sideboard. Right-click a card in the deck to change its printing."))
+
+
+func test_risposta_server_tardiva_ignorata() -> void:
+	_make("loading")
+	panel.set_query("bolt")
+	local.set_state("ready")
+	await _settle()
+	assert_eq(panel.shown_names(), ["Lightning Bolt"])
+	search.results.emit("bolt", ["Bolt Bend", "Lightning Bolt"])
+	assert_eq(panel.shown_names(), ["Lightning Bolt"], "in locale le risposte del server si ignorano")

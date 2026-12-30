@@ -454,7 +454,8 @@ func add_card(card_name: String) -> void:
 # --- risultati ----------------------------------------------------------------------------------
 
 func _on_results(q: String, names: Array) -> void:
-	if q != _query:
+	# In locale una risposta del server partita prima che il catalogo fosse pronto non conta più.
+	if q != _query or _local_mode:
 		return
 	_waiting = false
 	_names = names.duplicate()

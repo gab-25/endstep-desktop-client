@@ -64,3 +64,10 @@ func test_ricerca() -> void:
 	await wait_frames(1)
 	var r: Dictionary = lc.search({"kind": "land"})
 	assert_eq(Array(r["names"]), ["Forest"])
+
+
+func test_autoload_offline_sotto_gut() -> void:
+	# Anche lanciando un solo file (senza l'hook di .gutconfig.json) i test non scaricano.
+	var auto: Node = get_tree().root.get_node("LocalCatalog")
+	assert_true(auto.offline)
+	assert_ne(auto.dir, "user://cache/catalog")

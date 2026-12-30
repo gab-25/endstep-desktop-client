@@ -168,3 +168,16 @@ async fn jsonl_download_uri() {
     assert_eq!(update(&d, &t, &FakeClock::new(0.0), false).await, UpdateOutcome::Updated);
     assert_eq!(Catalog::load(&d.cards_path()).unwrap().cards.len(), 8);
 }
+
+#[tokio::test]
+async fn catalogo_vuoto_rifiutato() {
+    for body in [&b"[]"[..], &br#"{"object":"error","status":500}"#[..]] {
+        let t = FakeTransport::default();
+        t.route(API, meta("2026-12-01T10:00:00.000+00:00", "https://data.scryfall.io/oracle-cards/x.json"));
+        t.route(FILE, bulk(body.to_vec()));
+        let d = CatalogDir { dir: tmp_dir("upd-empty") };
+        assert!(matches!(update(&d, &t, &FakeClock::new(0.0), false).await, UpdateOutcome::Failed(_)));
+        assert!(!d.cards_path().exists());
+        assert!(!d.state_path().exists());
+    }
+}

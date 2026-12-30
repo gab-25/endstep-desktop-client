@@ -223,3 +223,11 @@ func test_search_local_non_attivo() -> void:
 	assert_signal_emitted_with_parameters(search, "local_results", ["", [], 0])
 	search.search_local("x", {"format": "modern"})
 	assert_signal_emit_count(search, "local_results", 2)
+
+
+func test_search_local_annulla_ricerca_server() -> void:
+	search.local = await _local_ready()
+	search.search("bolt", [])
+	search.search_local("bolt", {})
+	await wait_seconds(CardSearch.AUTOCOMPLETE_DELAY + 0.2)
+	assert_eq(_reqs(AC).size(), 0, "la ricerca dal server in attesa non parte più")

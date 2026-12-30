@@ -186,6 +186,9 @@ func _local() -> Node:
 ## attivi (nome corto e nessun altro filtro: il formato da solo non basta) risponde subito vuoto.
 func search_local(q: String, filters: Dictionary) -> void:
 	_local_timer.stop()
+	# Una ricerca dal server in attesa o in volo non serve più.
+	_search_timer.stop()
+	_search_seq += 1
 	var f := filters.duplicate()
 	f["name"] = q
 	if not LocalCatalogCore.filters_active(f):

@@ -10,10 +10,21 @@ extends Node
 signal state_changed(state: String)
 
 ## Iniettabili (test). `offline`: niente rete, solo il file già su disco.
-var dir := "user://cache/catalog"
+const DEFAULT_DIR := "user://cache/catalog"
+
+var dir := DEFAULT_DIR
 var offline := false
 
 var _opening := false
+
+
+func _ready() -> void:
+	# Sotto GUT (anche lanciando un solo file, senza l'hook di .gutconfig.json) niente rete e niente
+	# cache vera: nessun test deve scaricare da Scryfall.
+	if Array(OS.get_cmdline_args()).any(func(a: String) -> bool: return a.ends_with("gut_cmdln.gd")):
+		offline = true
+		if dir == DEFAULT_DIR:
+			dir = "user://test_catalog_absent"
 
 
 func state() -> String:

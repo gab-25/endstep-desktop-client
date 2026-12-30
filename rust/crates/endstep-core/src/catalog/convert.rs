@@ -128,8 +128,8 @@ fn read_cards(mut reader: impl BufRead) -> Result<Vec<CatalogCard>, CatalogError
     }
 }
 
-/// Converte `src` (JSON o gzip) in `dest`; restituisce le carte tenute. Su errore `dest` non
-/// viene toccato.
+/// Converte `src` (JSON o gzip) in `dest`; restituisce le carte tenute. Su errore (anche nessuna
+/// carta tenuta) `dest` non viene toccato.
 pub fn convert_bulk(src: &Path, dest: &Path) -> Result<usize, CatalogError> {
     let f = File::open(src).map_err(|_| CatalogError::Io)?;
     let mut r = BufReader::with_capacity(1 << 16, f);
@@ -140,6 +140,10 @@ pub fn convert_bulk(src: &Path, dest: &Path) -> Result<usize, CatalogError> {
         read_cards(r)?
     };
     let n = cards.len();
+    // Un bulk senza carte (array vuoto, oggetto d'errore) non è un catalogo: il vecchio resta.
+    if n == 0 {
+        return Err(CatalogError::Format);
+    }
     Catalog { cards }.save(dest)?;
     Ok(n)
 }

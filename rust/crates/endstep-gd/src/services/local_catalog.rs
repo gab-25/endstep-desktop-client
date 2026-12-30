@@ -6,7 +6,7 @@ use crate::convert::array_items;
 use crate::runtime::{new_operation, with_runtime};
 use endstep_core::catalog::{Catalog, CatalogDir, Filters, UpdateOutcome, convert_bulk, scryfall_format, update};
 use endstep_core::net::http::ReqwestTransport;
-use endstep_core::runtime::{EventPayload, SystemClock, TargetId};
+use endstep_core::runtime::{EventPayload, EventSender, SystemClock, TargetId};
 use godot::prelude::*;
 use serde_json::Value;
 use std::path::PathBuf;
@@ -75,7 +75,9 @@ async fn open(dir: CatalogDir, online: bool, generation: u64) {
     }
 }
 
-fn finish(generation: u64) {
+/// Fine dell'apertura: gira su un worker tokio, quindi usa il mittente preso sul thread
+/// principale (`with_runtime` da qui potrebbe ricreare il runtime durante l'uscita).
+fn finish(generation: u64, tx: &EventSender) {
     let (waiters, state) = {
         let mut s = shared();
         if s.generation == generation && s.catalog.is_none() {
@@ -84,7 +86,6 @@ fn finish(generation: u64) {
         s.running = false;
         (std::mem::take(&mut s.waiters), s.state)
     };
-    let tx = with_runtime(|rt| rt.sender());
     for id in waiters {
         tx.send(id, EventPayload::OperationDone(Value::String(state.to_string())));
     }
@@ -149,12 +150,13 @@ impl LocalCatalogCore {
         };
         let dir = CatalogDir { dir: PathBuf::from(dir.to_string()) };
         with_runtime(|rt| {
+            let tx = rt.sender();
             rt.spawn(async move {
                 use futures_util::FutureExt;
                 if std::panic::AssertUnwindSafe(open(dir, online, generation)).catch_unwind().await.is_err() {
                     endstep_core::log::error("panic nell'apertura del catalogo locale", None);
                 }
-                finish(generation);
+                finish(generation, &tx);
             })
         });
         signal
