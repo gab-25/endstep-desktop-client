@@ -33,3 +33,6 @@ src-tauri/gen/
 godot/.godot/
 # godot-wry (opzionale, compilato da scripts/get-godot.sh --with-wry)
 godot/addons/godot_wry/
+
+# Core Rust: librerie costruite da scripts/build-rust.sh
+godot/bin/

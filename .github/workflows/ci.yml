@@ -34,13 +34,38 @@ jobs:
       - run: cargo test --manifest-path src-tauri/Cargo.toml
       - run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
 
+  rust-core:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+
+      - run: bash scripts/cargo.sh test
+      - run: bash scripts/cargo.sh clippy --all-targets -- -D warnings
+
   godot-tests:
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v7
 
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+
       - name: Scarica Godot e GUT
         run: bash scripts/get-godot.sh
+
+      - name: Costruisce il core Rust
+        run: bash scripts/build-rust.sh
 
       - name: Importa il progetto
         run: bash scripts/godot.sh --headless --import

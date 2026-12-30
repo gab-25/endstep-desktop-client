@@ -9,6 +9,7 @@ run/main_scene="res://scenes/main.tscn"
 
 [autoload]
 
+Runtime="*res://src/core/runtime.gd"
 Session="*res://src/services/session.gd"
 Settings="*res://src/services/settings.gd"
 Sfx="*res://src/services/sfx.gd"

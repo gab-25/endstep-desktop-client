@@ -80,16 +80,21 @@ Run it from the repository root, directly on the host (the Godot binary is self-
 
 ```bash
 bash scripts/get-godot.sh   # once: downloads the pinned Godot binary into tools/ and GUT into godot/addons/gut
+bash scripts/build-rust.sh  # builds the Rust core (rust/) into godot/bin/; again after every change in rust/
 bash scripts/godot.sh       # starts the client
 ```
 
+The client logic (models, protocol, network, services) is moving to a Rust core in `rust/`: `endstep-core` is plain Rust, tested with `cargo test`; `endstep-gd` exposes it to Godot through [godot-rust](https://godot-rust.github.io) (gdext, built against the Godot 4.7 API, which loads on 4.8). The screens stay in GDScript. Building it needs Rust 1.94 or later; `scripts/cargo.sh` runs cargo on that workspace with the crate cache in `tools/cargo-home/`.
+
 `scripts/godot.sh` keeps Godot's user data (session, card image cache, logs, screenshots) inside `tools/xdg/`, which is git-ignored, instead of `~/.local`. Logs are in `tools/xdg/data/godot/app_userdata/Endstep/logs/`.
 
-Run the tests (GUT) headless:
+Run the tests:
 
 ```bash
+bash scripts/test-all.sh    # everything: Rust build, cargo test, clippy, Godot import, GUT
+bash scripts/cargo.sh test -p endstep-core                  # Rust core only
 bash scripts/godot.sh --headless --audio-driver Dummy -s addons/gut/gut_cmdln.gd -gexit
-# one file: add -gselect=test_match_service
+# one GUT file: add -gselect=test_match_service
 ```
 
 In game, besides the mouse:
