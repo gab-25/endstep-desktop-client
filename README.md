@@ -70,8 +70,11 @@ The `godot/` folder holds a native rewrite of the client in [Godot](https://godo
 What works today:
 
 - Sign-in with email/username and password, or as a guest. Discord-only accounts need to set a password on endstep.cc first.
-- A provisional home: pick one of your decks and start a private practice game against the bot, or open a `.esreplay` file.
-- Full games against the bot (1v1 and multiplayer layouts, every decision type, animations and sounds), the replay player, and spectating.
+- A top bar with the site's sections (Play, Decks, History and the rest), the online counter and the account menu. Sections that are not built yet show a placeholder.
+- Play: "Find a match" with the public queue (pinned formats, a deck per format, stakes, length and rating range), "Open a table" for every game the site offers, "Play vs bot", invite codes, and the live "What's happening now" panel (tables, queue, live games, yours).
+- The table lobby: seats, options for the host (game, format, match length, players, clock, spectators, rewind, who can find the table), bots, the invite link, deck choice with its legality, table talk, and "Begin". A match found by the queue, or started at a table, opens the game from any screen.
+- The deck builder: your decks and folders (move, reorder, rename, duplicate, set format, change cover, delete with Undo), and the editor with stacks, gallery and list views, card search, printings, live legality, companion and commanders, and import and export (a pasted list or a link from Moxfield, Archidekt, MTGGoldfish and other sites; plain text, MTGA and MTGO exports). Edits save on their own, like on the site.
+- Full games (1v1 and multiplayer layouts, every decision type, animations and sounds), the replay player, and spectating. To open a `.esreplay` file use History, or "Open a replay…" in the account menu.
 
 Run it from the repository root, directly on the host (the Godot binary is self-contained):
 
@@ -101,7 +104,14 @@ In game, besides the mouse:
 | L | Open or close the full phase ladder (click a step to set a stop: orange = your turn, blue = opponent's turn) |
 | Ctrl+Z | Undo, when the server allows it |
 
-Development tools in `godot/tools/` (run with `bash scripts/godot.sh -s tools/<name>.gd`): `smoke_go_nogo.gd` (guest end-to-end check against the live server), `play_bot_game.gd` (guest plays scripted games vs the bot and downloads anonymized replays), and screenshot tools (`decision_snapshot.gd`, `game_screen_snapshot.gd`, `replay_screen_snapshot.gd`) that need a display. Live tools only use guest accounts and private tables against the bot.
+Development tools in `godot/tools/` (run with `bash scripts/godot.sh -s tools/<name>.gd`):
+
+- `smoke_go_nogo.gd`: guest end-to-end check against the live server (one action in a game against the bot).
+- `smoke_lobby.gd`: guest check of the lobby, tables and decks against the live server, through the client's own services: deck and folder changes (printing, cover, legality, delete with Undo), a private table with options, visibility, a bot and table talk, then a game that is conceded. It never joins the public queue, and it closes everything it opens. Add `-- --import-link` to also try one deck import from a link. Run it headless: `bash scripts/godot.sh --headless --audio-driver Dummy -s tools/smoke_lobby.gd`.
+- `play_bot_game.gd`: the guest plays scripted games against the bot and downloads anonymized replays.
+- Screenshot tools that need a display: `screen_snapshot.gd` (any screen of the client with fake data and no network: `-- --screen=<id> [--size=1280x720]`, the ids are listed at the top of the file), `decision_snapshot.gd`, `game_screen_snapshot.gd`, `replay_screen_snapshot.gd`.
+
+Live tools only use guest accounts they create themselves and private tables, with the bot.
 
 ## License
 
