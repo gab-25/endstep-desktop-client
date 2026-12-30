@@ -146,6 +146,6 @@ impl Card {
 
     #[func]
     fn is_hidden(&self) -> bool {
-        self.name.to_string() == core::HIDDEN || (self.face_down && self.name.is_empty())
+        self.name == core::HIDDEN || (self.face_down && self.name.is_empty())
     }
 }
