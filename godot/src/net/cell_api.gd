@@ -26,6 +26,7 @@ const MAX_TTL_MS := 300000
 const RENEW_MARGIN_MS := 5000
 const MAX_ROUTES := 64
 const MAX_CREDS := 8
+const QUEUE_ROUTE := "queue:self"
 const ROUTE_PREFIXES := {"/matches/": "match", "/lobbies/": "lobby", "/drafts/": "draft",
 	"/tournaments/": "tournament"}
 
@@ -134,6 +135,25 @@ func request(method: int, path: String, body: Variant = null, route_key: String 
 	if creating:
 		_bind_created(target, again)
 	return again
+
+
+## La coda (`/api/queue`, U9), come `ke` del sito: sul gateway con il cookie; con `queue:self`
+## legata a una cell, sulla cell. Su 421 `CELL_MISDIRECTED` si lega la chiave e si ripete una volta
+## sulla cell. Unico punto per POST, DELETE e GET della coda (Matchmaking e l'elenco di Lobby).
+## `cells` null: solo il gateway.
+static func queue_request(api: ApiClient, cells: CellApi, method: int, body: Variant = null) -> ApiResult:
+	if cells != null and cells.cell_for(QUEUE_ROUTE) != "":
+		return await cells.request(method, "/queue", body, QUEUE_ROUTE)
+	var r: ApiResult = await api.request(method, "/api/queue", body)
+	if cells == null or r.status != 421 or not (r.data is Dictionary) \
+			or str(r.data.get("code", "")) != "CELL_MISDIRECTED":
+		return r
+	var cell := str(r.data.get("cell", ""))
+	cells.bind(QUEUE_ROUTE, cell)
+	if cells.cell_for(QUEUE_ROUTE) != cell:
+		return r # cell non valida: nessuna ripetizione
+	Log.info("CellApi: 421 CELL_MISDIRECTED sulla coda", {"cell": cell})
+	return await cells.request(method, "/queue", body, QUEUE_ROUTE)
 
 
 ## Chiamata alla cell `cell` con un suo bearer. Errore `cell_auth` se il bearer non si ottiene.

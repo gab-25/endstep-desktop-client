@@ -279,3 +279,94 @@ func test_limited_tables_hidden_by_default() -> void:
 	p2.now_panel().show_tab("tables")
 	assert_eq(p2.now_panel().empty_text(), "No constructed tables open.")
 	assert_eq(p2.now_panel().hidden_text(), "1 limited table not shown")
+
+
+func _open_tables(ids: Array) -> Array[TableInfo]:
+	var out: Array = []
+	for id in ids:
+		out.append({"id": id, "name": "%s's table" % id, "status": "waiting", "host_user_id": "h-" + id,
+			"is_private": false, "visibility": "public", "gamesPerMatch": 1, "stakes": "casual",
+			"config": {"format": "constructed", "formatId": "Pauper", "podSize": 2},
+			"seats": [{"seat_number": 0, "user_id": "h-" + id, "username": id}]})
+	return Fakes.tables_of(out)
+
+
+func _paged_titles() -> Array:
+	return _now().rows().filter(func(r: NowPanel.NowRow) -> bool: return r.key.begins_with("t-")) \
+		.map(func(r: NowPanel.NowRow) -> String: return r.title_text())
+
+
+## Fix finale (P1): pagine da 8 righe come il sito ("8 of 12 tables", "Show 4 more", "Show
+## fewer"), che tornano alla prima quando cambia la ricerca.
+func test_tables_paginate_like_site() -> void:
+	var n := _now()
+	n.pointer_inside = func() -> bool: return false
+	n.show_tab("tables")
+	var ids: Array = []
+	for i in 12:
+		ids.append("p%02d" % i)
+	lobby.tables = _open_tables(ids)
+	lobby.list_updated.emit("lobbies")
+	assert_eq(_paged_titles().size(), 8)
+	assert_eq(n.more_text(), "8 of 12 tables")
+	assert_eq(n.more_button().text, "Show 4 more")
+	assert_not_null(_row("player_a's practice table"), "\"Your table\" resta fuori dalle pagine")
+	n.more_button().pressed.emit()
+	assert_eq(_paged_titles().size(), 12)
+	assert_eq(n.more_text(), "12 of 12 tables")
+	assert_eq(n.more_button().text, "Show fewer")
+	n.more_button().pressed.emit()
+	assert_eq(_paged_titles().size(), 8)
+	n.more_button().pressed.emit()
+	n.search_edit().text_changed.emit("p0")
+	assert_eq(_paged_titles().size(), 8, "una nuova ricerca torna alla prima pagina")
+	assert_eq(n.more_text(), "8 of 10 tables")
+	n.search_edit().text_changed.emit("p11")
+	assert_eq(n.more_text(), "", "una pagina sola: niente riga")
+	# Coda e Live: stessi testi del sito.
+	n.search_edit().text_changed.emit("")
+	n.show_tab("queue")
+	assert_eq(n.more_text(), "", "7 in coda: una pagina")
+
+
+## Fix finale (P1): con il puntatore sull'elenco le righe restano ferme; le nuove aspettano in
+## "N new tables" con "Show", la sparita resta spenta ("Full"), così un clic su "Join" non cade
+## sul tavolo arrivato sotto il cursore. Uscendo dall'elenco si aggiorna.
+func test_rows_hold_still_under_pointer() -> void:
+	var n := _now()
+	var inside := [false]
+	n.pointer_inside = func() -> bool: return inside[0]
+	n.show_tab("tables")
+	lobby.tables = _open_tables(["a", "b", "c"])
+	lobby.list_updated.emit("lobbies")
+	assert_eq(_paged_titles(), ["a's table", "b's table", "c's table"])
+	inside[0] = true
+	n._process(0.0)
+	lobby.tables = _open_tables(["x", "y", "a", "c"])
+	lobby.list_updated.emit("lobbies")
+	assert_eq(_paged_titles(), ["a's table", "b's table", "c's table"], "righe ferme")
+	assert_eq(n.waiting_text(), "2 new tables")
+	var gone := _row("b's table")
+	assert_eq(gone.action_button().text, "Full")
+	assert_true(gone.action_button().disabled)
+	assert_false(_row("a's table").action_button().disabled)
+	# "Show": l'elenco nuovo, le righe nuove evidenziate.
+	n.waiting_button().pressed.emit()
+	assert_eq(_paged_titles(), ["x's table", "y's table", "a's table", "c's table"])
+	assert_eq(n.waiting_text(), "")
+	# Di nuovo fermo; un tavolo nuovo aspetta, poi il puntatore esce e l'elenco si aggiorna.
+	lobby.tables = _open_tables(["z", "x", "y", "a", "c"])
+	lobby.list_updated.emit("lobbies")
+	assert_eq(n.waiting_text(), "1 new table")
+	assert_eq(_paged_titles().size(), 4)
+	inside[0] = false
+	n._process(0.0)
+	assert_eq(_paged_titles(), ["z's table", "x's table", "y's table", "a's table", "c's table"])
+	assert_eq(n.waiting_text(), "")
+
+
+## La riga delle righe nuove e quella delle pagine non scendono sotto gli 11 px.
+func test_paging_rows_text_size() -> void:
+	var n := _now()
+	for c in [n.waiting_button(), n.more_button()]:
+		assert_true((c as Button).get_theme_font_size("font_size") >= 11)

@@ -24,6 +24,14 @@ extends VBoxContainer
 ## Finché l'utente non sceglie una scheda si apre Yours se c'è qualcosa di proprio, altrimenti
 ## Tables (come il sito). La ricerca filtra la scheda aperta per giocatore, formato e nome del
 ## tavolo.
+##
+## Tables, In queue e Live come il sito (`Bx`, `Rx`, `RS`, `LS` di main):
+## - pagine da `PAGE` righe ("8 of 12 tables" con "Show 4 more" / "Show fewer"), che tornano alla
+##   prima a ogni cambio di ricerca o di filtro;
+## - con il puntatore o il fuoco sull'elenco le righe restano ferme: le nuove aspettano nella riga
+##   "N new tables" con "Show", quelle sparite restano spente (un tavolo "Full"). Così un clic su
+##   "Join" non finisce sul tavolo arrivato sotto il cursore. Uscendo dall'elenco, o con "Show",
+##   l'elenco si aggiorna e le righe nuove si vedono evidenziate.
 
 signal tab_changed(id: String)
 
@@ -31,6 +39,10 @@ const TABS := ["tables", "queue", "live", "yours"]
 const TAB_LABELS := {"tables": "Tables", "queue": "In queue", "live": "Live", "yours": "Yours"}
 const BUCKET_LABELS := {"constructed": "Constructed", "commander": "Commander", "draft": "Draft",
 	"sealed": "Sealed", "freeplay": "Freeplay"}
+## Righe per pagina (`TS` del sito; `ES` = 5 vale solo sotto i 720 px di larghezza).
+const PAGE := 8
+## Schede con pagine e righe ferme sotto il puntatore.
+const PAGED := ["tables", "queue", "live"]
 
 var screen: PlayScreen
 
@@ -50,6 +62,28 @@ var _hidden_limited := 0
 var _hidden_row: HBoxContainer
 var _hidden_label: Label
 var _show_all_btn: Button
+## Contenitore dell'elenco (riga delle nuove, righe, pagine): il puntatore sopra ferma le righe.
+var _box: VBoxContainer
+var _waiting_row: HBoxContainer
+var _waiting_label: Label
+var _waiting_btn: Button
+var _more_row: HBoxContainer
+var _more_label: Label
+var _more_btn: Button
+## Righe delle sezioni fuori dalle pagine ("Your table").
+var _extra: VBoxContainer
+## Righe ferme: scheda -> chiavi nell'ordine mostrato (assente se l'elenco non è fermo).
+var _order: Dictionary = {}
+## Ultima riga vista per chiave, per scheda: le sparite restano finché l'elenco è fermo.
+var _seen: Dictionary = {}
+## Righe mostrate per scheda e chiave (ricerca e filtri) a cui valgono.
+var _page: Dictionary = {}
+var _page_key: Dictionary = {}
+var _was_frozen := false
+## Iniettabile (test): true con il puntatore sull'elenco.
+var pointer_inside: Callable = func() -> bool:
+	return _box != null and _box.is_visible_in_tree() \
+		and _box.get_global_rect().has_point(_box.get_global_mouse_position())
 
 
 ## Riga di un elenco: titolo, meta, etichetta, azione (bottone) o nota.
@@ -67,6 +101,13 @@ class NowRow extends PanelContainer:
 		mouse_filter = Control.MOUSE_FILTER_PASS
 		var sb := StyleBoxFlat.new()
 		sb.bg_color = Color(1, 1, 1, 0.03)
+		if item.get("fresh", false):
+			# Riga arrivata con l'ultimo aggiornamento (`es-play-row-fresh`).
+			sb.bg_color = Color(PlayScreen.GOLD, 0.08)
+			sb.border_color = Color(PlayScreen.GOLD, 0.6)
+			sb.border_width_left = 2
+		if item.get("gone", false):
+			modulate.a = 0.55
 		sb.set_corner_radius_all(8)
 		sb.content_margin_left = 12
 		sb.content_margin_right = 10
@@ -278,9 +319,33 @@ func _build() -> void:
 	var box := VBoxContainer.new()
 	box.add_theme_constant_override("separation", 6)
 	m.add_child(box)
+	_box = box
+	_waiting_row = HBoxContainer.new()
+	_waiting_row.add_theme_constant_override("separation", 10)
+	_waiting_row.visible = false
+	box.add_child(_waiting_row)
+	_waiting_label = _meta_label()
+	_waiting_row.add_child(_waiting_label)
+	_waiting_btn = _link_button(tr("Show"))
+	_waiting_btn.pressed.connect(func() -> void:
+		_order.erase(current_tab())
+		refresh())
+	_waiting_row.add_child(_waiting_btn)
 	_list = VBoxContainer.new()
 	_list.add_theme_constant_override("separation", 6)
 	box.add_child(_list)
+	_more_row = HBoxContainer.new()
+	_more_row.add_theme_constant_override("separation", 10)
+	_more_row.visible = false
+	box.add_child(_more_row)
+	_more_label = _meta_label()
+	_more_row.add_child(_more_label)
+	_more_btn = _link_button("")
+	_more_btn.pressed.connect(_on_more)
+	_more_row.add_child(_more_btn)
+	_extra = VBoxContainer.new()
+	_extra.add_theme_constant_override("separation", 6)
+	box.add_child(_extra)
 	_hidden_row = HBoxContainer.new()
 	_hidden_row.add_theme_constant_override("separation", 10)
 	_hidden_row.visible = false
@@ -374,6 +439,47 @@ func show_all_button() -> Button:
 	return _show_all_btn
 
 
+## "3 new tables", "" se la riga è nascosta.
+func waiting_text() -> String:
+	return _waiting_label.text if _waiting_row.visible else ""
+
+
+func waiting_button() -> Button:
+	return _waiting_btn
+
+
+## "8 of 12 tables", "" se la riga delle pagine è nascosta.
+func more_text() -> String:
+	return _more_label.text if _more_row.visible else ""
+
+
+## "Show 4 more" o "Show fewer".
+func more_button() -> Button:
+	return _more_btn
+
+
+func _meta_label() -> Label:
+	var l := Label.new()
+	l.add_theme_font_size_override("font_size", 12)
+	l.add_theme_color_override("font_color", PlayScreen.DIM)
+	return l
+
+
+func _link_button(text: String) -> Button:
+	var b := Button.new()
+	b.text = text
+	b.flat = true
+	b.focus_mode = Control.FOCUS_NONE
+	b.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	b.add_theme_font_override("font", PlayScreen.inter(600))
+	b.add_theme_font_size_override("font_size", 12)
+	for c in ["font_color", "font_hover_color", "font_pressed_color"]:
+		b.add_theme_color_override(c, PlayScreen.GOLD2)
+	for st in ["normal", "hover", "pressed", "focus"]:
+		b.add_theme_stylebox_override(st, StyleBoxEmpty.new())
+	return b
+
+
 # --- dati ----------------------------------------------------------------------------------------
 
 func _lobby_get(prop: String, fallback: Variant) -> Variant:
@@ -453,19 +559,19 @@ static func running(started_iso: String, now: float) -> String:
 		return TranslationServer.translate("just now")
 	var mins := secs / 60
 	if mins < 60:
-		return "%dm" % mins
-	return "%dh %02dm" % [mins / 60, mins % 60]
+		return TranslationServer.translate("%dm") % mins
+	return TranslationServer.translate("%dh %02dm") % [mins / 60, mins % 60]
 
 
 ## Attesa come la colonna "Waiting" della coda (`$S`): "12s", "3 min", "1h 5m".
 static func waited(secs: float) -> String:
 	var n := maxi(0, int(floor(secs)))
 	if n < 60:
-		return "%ds" % n
+		return TranslationServer.translate("%ds") % n
 	var m := n / 60
 	if m < 60:
-		return "%d min" % m
-	return "%dh %dm" % [m / 60, m % 60]
+		return TranslationServer.translate("%d min") % m
+	return TranslationServer.translate("%dh %dm") % [m / 60, m % 60]
 
 
 static func iso_to_unix(s: String) -> float:
@@ -735,15 +841,30 @@ func refresh() -> void:
 	_rows.clear()
 	# Subito, non a fine frame: nessuna riga vecchia resta in giro (nessun bottone di riga chiama
 	# `refresh` mentre emette il suo segnale).
-	for c in _list.get_children():
-		_list.remove_child(c)
-		c.free()
+	for box in [_list, _extra]:
+		for c in box.get_children():
+			box.remove_child(c)
+			c.free()
 	var items := _rebuild_items()
 	var q := _query.strip_edges().to_lower()
 	var shown := items if q == "" else items.filter(func(i: Dictionary) -> bool:
 		return str(i.get("search", "")).to_lower().contains(q))
+	var waiting := 0
+	var total := 0
+	var count := 0
+	var rows_out := shown
+	if tab in PAGED:
+		# I propri tavoli privati ("Your table") stanno fuori dalle pagine, in fondo.
+		var main := shown.filter(func(i: Dictionary) -> bool: return str(i.get("section", "")) == "")
+		var extra := shown.filter(func(i: Dictionary) -> bool: return str(i.get("section", "")) != "")
+		var buf := _buffer(tab, main)
+		waiting = buf["waiting"]
+		var rows: Array = buf["rows"]
+		total = rows.size()
+		count = mini(_page_size(tab), total)
+		rows_out = rows.slice(0, count) + extra
 	var section := ""
-	for i: Dictionary in shown:
+	for i: Dictionary in rows_out:
 		var sec := str(i.get("section", ""))
 		if sec != "" and sec != section:
 			var h := Label.new()
@@ -751,20 +872,143 @@ func refresh() -> void:
 			h.add_theme_font_override("font", PlayScreen.inter(600))
 			h.add_theme_font_size_override("font_size", 12)
 			h.add_theme_color_override("font_color", PlayScreen.DIM)
-			_list.add_child(h)
+			(_extra if sec != "" else _list).add_child(h)
 		section = sec
 		var row := NowRow.new(i)
 		_rows.append(row)
-		_list.add_child(row)
+		# Le sezioni ("Your table") stanno sotto la riga delle pagine.
+		(_extra if sec != "" else _list).add_child(row)
 	_empty_text = ""
 	if shown.is_empty():
 		_empty_text = _empty_for(tab, items.is_empty())
+	_waiting_row.visible = waiting > 0 and not shown.is_empty()
+	_waiting_label.text = _waiting_words(tab, waiting)
+	var can_more := total > count
+	var can_fewer := count > PAGE
+	_more_row.visible = (can_more or can_fewer) and not shown.is_empty()
+	_more_label.text = _page_words(tab, count, total)
+	_more_btn.text = (tr("Show %d more") % mini(PAGE, total - count)) if can_more else tr("Show fewer")
 	_empty.text = _empty_text
 	_empty.visible = _empty_text != ""
 	var hide_n := _hidden_limited if tab == "tables" and not _show_all else 0
 	_hidden_row.visible = hide_n > 0
 	_hidden_label.text = (tr("%d limited table not shown") if hide_n == 1
 		else tr("%d limited tables not shown")) % hide_n
+
+
+## Righe ferme (`Bx` del sito). Elenco non fermo (o appena liberato): l'ordine è quello attuale e
+## le righe che prima non c'erano sono `fresh`. Fermo: l'ordine di prima, le righe sparite restano
+## `gone` (azione spenta, un tavolo "Full") e le nuove si contano in `waiting`.
+func _buffer(tab: String, cur: Array) -> Dictionary:
+	var by := {}
+	for i: Dictionary in cur:
+		by[i["key"]] = i
+	var seen: Dictionary = _seen.get(tab, {})
+	for k in by:
+		seen[k] = by[k]
+	_seen[tab] = seen
+	var prev: Variant = _order.get(tab)
+	if not _frozen() or prev == null:
+		var keys: Array = cur.map(func(i: Dictionary) -> String: return str(i["key"]))
+		var old := {}
+		if prev is Array:
+			for k in prev:
+				old[k] = true
+		_order[tab] = keys
+		for k in seen.keys():
+			if not by.has(k):
+				seen.erase(k)
+		var rows: Array = []
+		for i: Dictionary in cur:
+			if prev is Array and not old.has(i["key"]):
+				var f := i.duplicate()
+				f["fresh"] = true
+				rows.append(f)
+			else:
+				rows.append(i)
+		return {"rows": rows, "waiting": 0}
+	var rows: Array = []
+	var known := {}
+	for k in prev:
+		known[k] = true
+		if by.has(k):
+			rows.append(by[k])
+		elif seen.has(k):
+			var g: Dictionary = seen[k].duplicate()
+			g["gone"] = true
+			g["off"] = true
+			g["fresh"] = false
+			if tab == "tables" and g.has("verb"):
+				g["verb"] = tr("Full")
+				g["gold"] = false
+			rows.append(g)
+	var waiting := 0
+	for k in by:
+		if not known.has(k):
+			waiting += 1
+	return {"rows": rows, "waiting": waiting}
+
+
+## true con il puntatore o il fuoco sull'elenco: le righe restano ferme.
+func _frozen() -> bool:
+	if pointer_inside.call():
+		return true
+	var vp := get_viewport() if is_inside_tree() else null
+	var f: Control = vp.gui_get_focus_owner() if vp != null else null
+	return f != null and _box != null and _box.is_ancestor_of(f)
+
+
+## Righe da mostrare nella scheda: `PAGE`, di più dopo "Show N more"; si torna a `PAGE` quando
+## cambiano ricerca o filtri (`Rx` del sito).
+func _page_size(tab: String) -> int:
+	var key := "%s|%s" % [_query.strip_edges(), _show_all]
+	if _page_key.get(tab) != key:
+		_page_key[tab] = key
+		_page[tab] = PAGE
+	return int(_page.get(tab, PAGE))
+
+
+func _on_more() -> void:
+	var tab := current_tab()
+	if _more_btn.text == tr("Show fewer"):
+		_page[tab] = PAGE
+	else:
+		_page[tab] = _page_size(tab) + PAGE
+	refresh()
+
+
+## Testi interi del sito per tr(): "1 new table", "3 new players", "2 new games".
+func _waiting_words(tab: String, n: int) -> String:
+	match tab:
+		"tables":
+			return (tr("%d new table") if n == 1 else tr("%d new tables")) % n
+		"queue":
+			return (tr("%d new player") if n == 1 else tr("%d new players")) % n
+		"live":
+			return (tr("%d new game") if n == 1 else tr("%d new games")) % n
+	return ""
+
+
+## "8 of 12 tables", "8 of 9 in the queue", "8 of 20 games".
+func _page_words(tab: String, shown_n: int, total: int) -> String:
+	match tab:
+		"tables":
+			return tr("%d of %d tables") % [shown_n, total]
+		"queue":
+			return tr("%d of %d in the queue") % [shown_n, total]
+		"live":
+			return tr("%d of %d games") % [shown_n, total]
+	return ""
+
+
+func _process(_dt: float) -> void:
+	if _list == null or not is_visible_in_tree():
+		return
+	var f := _frozen()
+	if f != _was_frozen:
+		_was_frozen = f
+		if not f:
+			refresh() # uscendo dall'elenco le righe si aggiornano, come il sito
 
 
 func _empty_for(tab: String, none: bool) -> String:

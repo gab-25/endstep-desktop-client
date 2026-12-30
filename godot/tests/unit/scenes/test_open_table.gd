@@ -201,18 +201,26 @@ func test_create_error_without_text_uses_site_message() -> void:
 	assert_eq(_panel().status_text(), "Failed to open table", "testo di pT del sito")
 
 
-## Gioca liberata con la creazione in volo: il servizio (fuori dall'albero) si libera con lei e
-## nessuna lobby si apre (niente servizio orfano legato al socket per tutta la sessione).
-func test_play_freed_mid_create_frees_service() -> void:
+## Fix finale: Gioca liberata con la creazione in volo. La richiesta è già partita: rientrando in
+## Gioca non si può creare un secondo tavolo finché la prima non risponde; poi il servizio si
+## libera da solo e nessuna lobby si apre (il tavolo resta in Yours).
+func test_reentering_play_mid_create_stays_busy() -> void:
 	_panel().tile("constructed").pressed.emit()
 	assert_eq(services.size(), 1)
 	var svc: Node = services[0]
-	assert_true(is_instance_valid(svc))
 	play.get_parent().remove_child(play)
 	play.free()
-	assert_false(is_instance_valid(svc), "liberato con Gioca")
+	play = _make()
+	var o := _panel()
+	assert_true(play.table_busy(), "stato condiviso tra le istanze di Gioca")
+	assert_true(o.tile("constructed").disabled)
+	o.tile("constructed").pressed.emit()
+	assert_eq(services.size(), 1, "nessun secondo tavolo")
 	await wait_process_frames(4)
+	assert_false(is_instance_valid(svc), "finita la risposta, il servizio si libera")
 	assert_eq(shell.tables, [], "nessuna lobby aperta")
+	assert_false(play.table_busy())
+	assert_false(o.tile("constructed").disabled, "le caselle tornano attive")
 
 
 ## Review Focus 1: se nel frattempo si è aperta una partita, il tavolo non si apre sopra.

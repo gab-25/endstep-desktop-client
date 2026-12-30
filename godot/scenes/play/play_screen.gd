@@ -14,7 +14,9 @@ extends Control
 ##
 ## Tavoli: `table_action` crea, entra o entra con un codice con un `TableService` nuovo (fuori
 ## dall'albero) e, a buon fine, lo passa a `Shell.open_table(id, service)`. Una sola azione alla
-## volta per tutta la schermata (`table_busy`): un secondo clic non manda nulla.
+## volta per tutto il client (`table_busy`, condiviso tra le istanze di Gioca): un secondo clic
+## non manda nulla, nemmeno rientrando in Gioca mentre la prima è in volo. Se Gioca si chiude
+## prima della risposta, l'azione finisce da sola: un tavolo creato resta in Yours con "Return".
 
 signal interest_changed()
 ## Un'azione sui tavoli è partita (true) o finita (false).
@@ -72,10 +74,11 @@ var _pages: Dictionary = {}
 var _find: FindMatchPanel
 var _open: OpenTablePanel
 var _now: NowPanel
-var _table_busy := false
-## Servizio dell'azione sui tavoli in volo (fuori dall'albero): se Gioca si libera prima della
-## risposta, si libera con lei (NOTIFICATION_PREDELETE) invece di restare legato al socket.
-var _inflight_service: Node = null
+## Servizio dell'azione sui tavoli in volo (fuori dall'albero), condiviso tra le istanze di Gioca.
+static var _busy_service: Node = null
+signal _table_action_done(result: Array)
+## Esito dell'ultima azione di questa istanza: [ok, servizio].
+var _action_result: Array = []
 
 
 static func cinzel(weight: int = 700, spacing: int = 1) -> FontVariation:
@@ -154,6 +157,8 @@ func _ready() -> void:
 	decks = _autoload(decks, "Decks")
 	catalog = _autoload(catalog, "CardCatalog")
 	_build()
+	if table_busy():
+		_watch_busy()
 	if decks != null and decks.has_method("load_list"):
 		var age: float = decks.list_age() if decks.has_method("list_age") else INF
 		if age > DECKS_STALE_SECS:
@@ -307,7 +312,7 @@ func now_panel() -> NowPanel:
 
 
 func table_busy() -> bool:
-	return _table_busy
+	return is_instance_valid(_busy_service)
 
 
 ## Azione sui tavoli con un `TableService` nuovo: `op` "create" (`arg` = tipo di
@@ -316,25 +321,19 @@ func table_busy() -> bool:
 ## Riuscita: la Shell apre la lobby con il servizio. Restituisce "" oppure il
 ## messaggio d'errore da mostrare; "" senza fare nulla se un'altra azione è in volo.
 func table_action(op: String, arg: String) -> String:
-	if _table_busy or arg == "":
+	if table_busy() or arg == "":
 		return ""
-	_table_busy = true
-	table_busy_changed.emit(true)
 	var svc: Node = make_table_service.call()
-	_inflight_service = svc
-	var ok := false
-	var fallback := tr("Failed to join lobby")
-	match op:
-		"create":
-			fallback = tr("Failed to open table")
-			# Config ricordata per quel tipo di tavolo (`_w` del sito), dalla lobby dell'host.
-			ok = await svc.create(arg, "", true, TableMemory.config_for(arg, TableMemory.read(settings, arg)))
-		"join":
-			ok = await svc.join(arg)
-		"code":
-			ok = await svc.join_by_code(arg)
-	_inflight_service = null
-	_table_busy = false
+	_busy_service = svc
+	table_busy_changed.emit(true)
+	var fallback := tr("Failed to open table") if op == "create" else tr("Failed to join lobby")
+	# Config ricordata per quel tipo di tavolo (`_w` del sito), dalla lobby dell'host.
+	var cfg: Dictionary = TableMemory.config_for(arg, TableMemory.read(settings, arg)) if op == "create" else {}
+	_action_result = []
+	_run_table_action(svc, op, arg, cfg, _on_table_action_done)
+	if _action_result.is_empty():
+		await _table_action_done
+	var ok: bool = _action_result[0]
 	var err := ""
 	var t: Variant = svc.get("table")
 	if ok and t is TableInfo and (t as TableInfo).id != "" and _can_open_table():
@@ -364,12 +363,39 @@ func _can_open_table() -> bool:
 	return true
 
 
-func _notification(what: int) -> void:
-	if what == NOTIFICATION_PREDELETE and _inflight_service != null \
-			and is_instance_valid(_inflight_service) and _inflight_service.get_parent() == null:
-		# La sua coroutine si annulla con lui; un tavolo già creato resta in Yours.
-		_inflight_service.free()
-		_inflight_service = null
+## L'azione sul servizio, legata alla classe e non all'istanza: finisce anche se Gioca si chiude
+## nel frattempo. Poi `done(ok, svc)` se Gioca c'è ancora, altrimenti il servizio si libera (un
+## tavolo già creato resta sul server, in Yours).
+static func _run_table_action(svc: Node, op: String, arg: String, cfg: Dictionary, done: Callable) -> void:
+	var ok := false
+	match op:
+		"create":
+			ok = await svc.create(arg, "", true, cfg)
+		"join":
+			ok = await svc.join(arg)
+		"code":
+			ok = await svc.join_by_code(arg)
+	if _busy_service == svc:
+		_busy_service = null
+	if done.is_valid():
+		done.call(ok, svc)
+	elif is_instance_valid(svc) and svc.get_parent() == null:
+		svc.free()
+
+
+func _on_table_action_done(ok: bool, svc: Node) -> void:
+	_action_result = [ok, svc]
+	_table_action_done.emit(_action_result)
+
+
+## Rientrando in Gioca con un'azione di un'altra istanza in volo: i pannelli si aggiornano quando
+## finisce.
+func _watch_busy() -> void:
+	while is_instance_valid(_busy_service):
+		await get_tree().process_frame
+		if not is_instance_valid(self) or not is_inside_tree():
+			return
+	table_busy_changed.emit(false)
 
 
 ## "Queue" di una riga di "In queue": le scelte di quel giocatore in "Find a match" (non entra in

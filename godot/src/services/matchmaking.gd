@@ -36,12 +36,16 @@ extends Node
 ## `NOTIFICATION queue_matched`, i codici d'errore `ranked_requeue_cooldown` e 429 `server_busy`
 ## con `retryAfterSeconds`, e il fatto che `GET /api/queue` abbia `you:null` dopo l'abbinamento.
 ##
-## Riconnessione: a ogni `ready_changed(true)` durante "searching" si legge `GET /queue` (la
-## verità è il server; stesso instradamento di POST e DELETE) e una volta `GET /api/lobbies/mine`.
-## Un tavolo abbinato apre la partita anche con `you` presente; altrimenti con `you` si resta in
-## coda, con `you:null` si torna a "idle" con "You are no longer in the queue.". Mai un rientro
-## automatico in coda. Mentre si cerca, `lobbiesMine` è nell'interesse di `Lobby` (proprietario
-## "matchmaking"), così il ripiego funziona su qualunque schermata.
+## Riconnessione: a ogni `ready_changed(true)` durante "searching" la verità è il server. Mentre
+## si cerca `lobbiesMine` e `queue` sono nell'interesse di `Lobby` (proprietario "matchmaking"),
+## che dopo la riconnessione li rilegge una volta (`refresh_all`; `queue` con lo stesso
+## instradamento di POST e DELETE): nessuna lettura propria, si decide da `list_updated` quando
+## entrambi sono arrivati dopo la riconnessione. Un tavolo abbinato apre la partita anche con
+## `you` presente; altrimenti con `you` si resta in coda, con `you:null` si torna a "idle" con
+## "You are no longer in the queue.". Mai un rientro automatico in coda.
+##
+## Uscita dall'account (`Session.leaving`) o build obsoleta (4426) durante la ricerca: un solo
+## `DELETE /api/queue` senza attesa (best effort), così il server non abbina chi se ne va.
 ##
 ## "Attesa media": il sito non la ha (`average_wait` resta -1). Si mostra il tempo trascorso da
 ## `searching_since` (da `you.createdAt`) e, come il sito, le partite recenti di
@@ -51,8 +55,7 @@ signal status_changed(status: String)
 signal match_found(found: Dictionary)
 
 const QUEUE_PATH := "/api/queue"
-const MINE_PATH := "/api/lobbies/mine"
-const QUEUE_ROUTE := "queue:self"
+const QUEUE_ROUTE := CellApi.QUEUE_ROUTE
 ## Limiti di `ratingRange` (`ratingRangeBounds` di `GET /api/queue`, U18).
 const GAP_MIN := 25
 const GAP_MAX := 1000
@@ -83,7 +86,9 @@ var _socket: EndstepSocket = null
 var _signed_in := false
 var _opened: Dictionary = {} # lobby_id -> true, tavoli già annunciati
 var _formats: Array = [] # formati dell'ultima richiesta di coda
-var _reconciling := false
+## Elenchi di `Lobby` da ricevere dopo una riconnessione prima di decidere, e da quando.
+var _reconcile_wait: Dictionary = {}
+var _reconcile_mark := 0.0
 ## Cresce a ogni uscita dall'account: gli esiti arrivati dopo si scartano.
 var _gen := 0
 
@@ -107,6 +112,8 @@ func _ready() -> void:
 	session.signed_out.connect(_on_signed_out)
 	if session.has_signal("fatal_close"):
 		session.fatal_close.connect(_on_fatal_close)
+	if session.has_signal("leaving"):
+		session.leaving.connect(_on_leaving)
 	if not (session.user as Dictionary).is_empty():
 		_on_signed_in(session.user)
 
@@ -220,12 +227,13 @@ func _set_idle() -> void:
 	_set_status("idle")
 
 
-## Mentre si cerca, `lobbiesMine` resta nell'interesse di `Lobby` (proprietario "matchmaking"),
-## per il ripiego quando la notifica non arriva; le schermate dichiarano il loro a parte.
+## Mentre si cerca, `lobbiesMine` e `queue` restano nell'interesse di `Lobby` (proprietario
+## "matchmaking"): il ripiego quando la notifica non arriva e la riconciliazione dopo una
+## riconnessione; le schermate dichiarano il loro a parte.
 func _declare_interest() -> void:
 	if lobby == null or not lobby.has_method("set_interest"):
 		return
-	var lists: Array = ["lobbiesMine"] if status in ["searching", "cancelling"] else []
+	var lists: Array = ["lobbiesMine", "queue"] if status in ["searching", "cancelling"] else []
 	lobby.set_interest(lists, "matchmaking")
 
 
@@ -252,22 +260,10 @@ func _join_failed(r: ApiResult) -> void:
 	_set_idle()
 
 
-## Coda sul gateway con il cookie; con `queue:self` legata a una cell, sulla cell. Su 421
-## `CELL_MISDIRECTED` si lega la chiave e si ripete una volta sulla cell (come `ke` del sito).
+## Coda instradata (`CellApi.queue_request`, lo stesso punto della lettura di `Lobby`).
 func _queue_request(method: int, body: Variant = null) -> ApiResult:
 	var cells: CellApi = session.cell_api if session != null else null
-	if cells != null and cells.cell_for(QUEUE_ROUTE) != "":
-		return await cells.request(method, "/queue", body, QUEUE_ROUTE)
-	var r: ApiResult = await session.api.request(method, QUEUE_PATH, body)
-	if cells == null or r.status != 421 or not (r.data is Dictionary) \
-			or str(r.data.get("code", "")) != "CELL_MISDIRECTED":
-		return r
-	var cell := str(r.data.get("cell", ""))
-	cells.bind(QUEUE_ROUTE, cell)
-	if cells.cell_for(QUEUE_ROUTE) != cell:
-		return r # cell non valida: nessuna ripetizione
-	Log.info("Matchmaking: 421 CELL_MISDIRECTED sulla coda", {"cell": cell})
-	return await cells.request(method, "/queue", body, QUEUE_ROUTE)
+	return await CellApi.queue_request(session.api, cells, method, body)
 
 
 # --- partita trovata ---
@@ -324,12 +320,21 @@ func _socket_cell() -> String:
 
 
 func _on_list_updated(list: String) -> void:
-	if list != "lobbiesMine" or not _signed_in or lobby == null:
+	if not _signed_in or lobby == null:
 		return
-	var raws: Array = []
-	for t in lobby.my_tables:
-		raws.append((t as TableInfo).raw)
-	_check_mine(raws)
+	if list == "lobbiesMine":
+		var raws: Array = []
+		for t in lobby.my_tables:
+			raws.append((t as TableInfo).raw)
+		_check_mine(raws)
+	if not _reconcile_wait.has(list):
+		return
+	# Solo una lettura partita dopo la riconnessione vale.
+	if lobby.has_method("loaded_after") and not lobby.loaded_after(list, _reconcile_mark):
+		return
+	_reconcile_wait.erase(list)
+	if _reconcile_wait.is_empty():
+		_finish_reconcile()
 
 
 ## Ripiego del sito (`ox`): il tavolo `waiting` con `readyDeadlineAt` futuro e un posto proprio,
@@ -370,37 +375,44 @@ func _on_ready_changed(is_ready: bool) -> void:
 		_reconcile()
 
 
-## Dopo una riconnessione: lo stato della coda è quello del server. Si legge `GET /queue`
-## (instradata come le altre chiamate di coda) e sempre una volta `GET /api/lobbies/mine`: la
-## notifica può essersi persa con il socket giù, e il server può tenere la riga in coda fino a
-## "Begin" (non osservato), quindi il tavolo abbinato si cerca anche con `you` presente.
+## Dopo una riconnessione: si aspettano `queue` e `lobbiesMine` riletti da `Lobby` (la notifica
+## può essersi persa con il socket giù, e il server può tenere la riga in coda fino a "Begin": il
+## tavolo abbinato si cerca anche con `you` presente, in `_on_list_updated`).
 func _reconcile() -> void:
-	if _reconciling:
+	if lobby == null:
 		return
-	_reconciling = true
-	var gen := _gen
-	var r := await _queue_request(HTTPClient.METHOD_GET)
-	if gen != _gen:
-		return
-	var mine: ApiResult = await session.api.request(HTTPClient.METHOD_GET, MINE_PATH)
-	if gen != _gen:
-		return
-	_reconciling = false
+	_reconcile_mark = float(lobby.now()) if lobby.has_method("now") else 0.0
+	_reconcile_wait = {"queue": true, "lobbiesMine": true}
+	if lobby.has_method("refresh_all"):
+		lobby.refresh_all()
+
+
+func _finish_reconcile() -> void:
 	if status != "searching":
 		return
-	var tables: Variant = mine.data
-	if tables is Dictionary and tables.get("lobbies") is Array:
-		tables = tables["lobbies"]
-	if mine.ok and tables is Array and _check_mine(tables):
+	var info: Variant = lobby.get("queue_info")
+	if not (info is Dictionary) or (info as Dictionary).is_empty():
 		return
-	if not r.ok or not (r.data is Dictionary):
-		Log.warn("Matchmaking: coda non riletta (HTTP %d, %s)" % [r.status, r.error])
-		return
-	if r.data.get("you") is Dictionary:
-		_start_searching(r.data["you"])
+	if info.get("you") is Dictionary:
+		_start_searching(info["you"])
 		return
 	last_error = tr("You are no longer in the queue.")
 	_set_idle()
+
+
+## Uscita volontaria dall'account durante la ricerca: un `DELETE` con il client di chi esce
+## (o sulla cell legata, con il suo bearer), senza attesa né ripetizione.
+func _on_leaving(client: ApiClient) -> void:
+	if _signed_in and status in ["joining", "searching"]:
+		_send_leave(client)
+
+
+func _send_leave(client: ApiClient) -> void:
+	var cells: CellApi = session.cell_api if session != null else null
+	if cells != null and cells.cell_for(QUEUE_ROUTE) != "":
+		cells.request(HTTPClient.METHOD_DELETE, "/queue", null, QUEUE_ROUTE)
+	elif client != null:
+		client.request(HTTPClient.METHOD_DELETE, QUEUE_PATH)
 
 
 func _on_signed_in(_user: Dictionary) -> void:
@@ -416,7 +428,7 @@ func _on_signed_out() -> void:
 func _reset() -> void:
 	_gen += 1
 	_signed_in = false
-	_reconciling = false
+	_reconcile_wait = {}
 	_bind_socket(null)
 	_opened.clear()
 	_formats = []
@@ -427,8 +439,13 @@ func _reset() -> void:
 	_set_idle()
 
 
-func _on_fatal_close(_code: int, _reason: String) -> void:
+func _on_fatal_close(code: int, _reason: String) -> void:
 	_bind_socket(null)
+	# Build obsoleta: la sessione è ancora valida, ma il client non può più giocare. Si esce dalla
+	# coda una volta (best effort). Con 4403 la sessione è già chiusa.
+	if code == 4426 and _signed_in and status in ["joining", "searching"] and session != null:
+		_send_leave(session.api)
+		_set_idle()
 
 
 func _bind_socket(s: EndstepSocket) -> void:
@@ -446,10 +463,10 @@ func _bind_socket(s: EndstepSocket) -> void:
 
 static func _duration(secs: int) -> String:
 	if secs < 60:
-		return "%ds" % secs
+		return TranslationServer.translate("%ds") % secs
 	if secs < 3600:
-		return "%dm %02ds" % [secs / 60, secs % 60]
-	return "%dh %02dm" % [secs / 3600, (secs % 3600) / 60]
+		return TranslationServer.translate("%dm %02ds") % [secs / 60, secs % 60]
+	return TranslationServer.translate("%dh %02dm") % [secs / 3600, (secs % 3600) / 60]
 
 
 static func _is_num(v: Variant) -> bool:

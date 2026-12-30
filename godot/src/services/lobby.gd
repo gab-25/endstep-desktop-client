@@ -29,7 +29,9 @@ extends Node
 ## - A finestra minimizzata non parte nessuna rilettura: quelle scadute partono al ripristino; una
 ##   scadenza delle cifre da minimizzato salta un intervallo senza richiesta (come il sito, che non
 ##   rilegge in background e non rilegge al ritorno).
-## - Tutti gli elenchi stanno sul gateway con il cookie (`Session.api`), mai sulla cell (U10).
+## - Tutti gli elenchi stanno sul gateway con il cookie (`Session.api`), mai sulla cell (U10),
+##   tranne `queue`: si legge con lo stesso instradamento di POST e DELETE della coda
+##   (`CellApi.queue_request`: la cell legata a `queue:self` dopo un 421).
 ## - Le partite in corso vengono da `activeMatches`, mai dai tavoli: un tavolo esce da
 ##   `lobbiesMine` all'avvio (U15).
 
@@ -94,6 +96,7 @@ var _due: Dictionary = {} # elenco -> istante della prossima rilettura
 var _inflight: Dictionary = {} # elenco -> true con una richiesta in volo
 var _last_start: Dictionary = {} # elenco -> istante dell'ultima rilettura partita
 var _loaded_at: Dictionary = {} # elenco -> istante dell'ultima lettura riuscita
+var _data_start: Dictionary = {} # elenco -> istante in cui è partita la lettura dei dati attuali
 var _dirty: Dictionary = {} # elenco -> true se è cambiato mentre era fuori dall'interesse
 var _interest: Array = [] # elenchi seguiti (unione dei proprietari), nell'ordine di LISTS
 var _owners: Dictionary = {} # proprietario -> elenchi dichiarati
@@ -121,6 +124,16 @@ func _ready() -> void:
 
 func _now() -> float:
 	return clock.call()
+
+
+## Orologio del servizio (per `loaded_after`).
+func now() -> float:
+	return _now()
+
+
+## true se i dati attuali di `list` vengono da una lettura partita a `t` o dopo.
+func loaded_after(list: String, t: float) -> bool:
+	return _data_start.has(list) and float(_data_start[list]) >= t
 
 
 ## Elenchi da seguire (sottoinsieme di `LISTS`; i nomi sconosciuti si ignorano). Manda
@@ -213,6 +226,7 @@ func _reset() -> void:
 	_inflight.clear()
 	_last_start.clear()
 	_loaded_at.clear()
+	_data_start.clear()
 	_dirty.clear()
 	_had_ready = false
 	_figures_due = -1.0
@@ -296,8 +310,14 @@ func _fetch_list(l: String) -> void:
 	var gen := _gen
 	_inflight[l] = true
 	_dirty.erase(l)
-	_last_start[l] = _now()
-	var r: ApiResult = await a.request(HTTPClient.METHOD_GET, LIST_PATHS[l])
+	var started := _now()
+	_last_start[l] = started
+	var r: ApiResult
+	if l == "queue":
+		var cells: Variant = session.get("cell_api")
+		r = await CellApi.queue_request(a, cells if cells is CellApi else null, HTTPClient.METHOD_GET)
+	else:
+		r = await a.request(HTTPClient.METHOD_GET, LIST_PATHS[l])
 	if gen != _gen:
 		return
 	_inflight.erase(l)
@@ -305,6 +325,7 @@ func _fetch_list(l: String) -> void:
 		Log.warn("lobby: elenco %s non valido (HTTP %d, %s)" % [l, r.status, r.error])
 		return
 	_loaded_at[l] = _now()
+	_data_start[l] = started
 	list_updated.emit(l)
 
 

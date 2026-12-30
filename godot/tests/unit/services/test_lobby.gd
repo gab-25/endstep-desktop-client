@@ -14,6 +14,7 @@ class FakeSession extends Node:
 	signal fatal_close(code: int, reason: String)
 	var api: ApiClient
 	var socket: EndstepSocket
+	var cell_api: CellApi = null
 	var user: Dictionary = {}
 
 
@@ -447,3 +448,67 @@ func test_queue_info_keeps_whole_response() -> void:
 	session.user = {}
 	session.signed_out.emit()
 	assert_eq(svc.queue_info, {}, "svuotata all'uscita")
+
+
+func _queue_with_you() -> String:
+	var d: Dictionary = JsonUtil.parse(_fix("queue_get"))
+	d["you"] = {"rowId": "r-me", "createdAt": 1798555200000, "formats": ["Modern"],
+		"stakes": "ranked", "length": "any"}
+	return JSON.stringify(d)
+
+
+func _bind_queue_cell() -> void:
+	session.cell_api = CellApi.new(session.api, sock)
+	session.cell_api.trusted_test_origin = http.url()
+	var now_ms := int(Time.get_unix_time_from_system() * 1000.0)
+	http.set_route("/api/cells/token", 200, JSON.stringify({"cell": "c2", "origin": http.url(),
+		"bearer": "cellbearer2", "expiresAt": now_ms + 600000,
+		"sessionExpiresAt": now_ms + 3600000}), JSON_H)
+	session.cell_api.bind("queue:self", "c2")
+
+
+## I2: l'elenco `queue` si legge con l'instradamento della coda (cell legata dopo un 421), come
+## POST e DELETE di Matchmaking; gli altri elenchi restano sul gateway con il cookie.
+func test_queue_list_uses_bound_queue_cell() -> void:
+	_bind_queue_cell()
+	_sign_in(["queue", "lobbies"])
+	assert_true(await _wait_until(func(): return _count("/api/queue") == 1 and _count("/api/lobbies") == 1))
+	var q: Array = http.requests.filter(func(r): return r["path"] == "/api/queue")
+	assert_eq(q[0]["headers"].get("authorization"), "Bearer cellbearer2")
+	var l: Array = http.requests.filter(func(r): return r["path"] == "/api/lobbies")
+	assert_false(l[0]["headers"].has("authorization"))
+
+
+## I2: in ricerca, alla riconnessione con Gioca aperta si leggono i 4 elenchi una volta sola
+## (come il sito), non 6: Matchmaking non fa letture proprie e decide da `list_updated`.
+func test_reconnect_while_searching_reads_each_list_once() -> void:
+	http.set_route("/api/queue", 200, _queue_with_you(), JSON_H)
+	_sign_in(["lobbies", "lobbiesMine", "activeMatches", "queue"])
+	await _connect_ready()
+	await _settle()
+	var mm: Node = load("res://src/services/matchmaking.gd").new()
+	mm.session = session
+	mm.lobby = svc
+	mm.clock = func() -> float: return 1798555300.0
+	add_child_autofree(mm)
+	assert_true(await mm.join([{"format_id": "Modern", "deck_id": "d", "ranked": true}], "ranked", "any", 0))
+	assert_eq(mm.status, "searching")
+	await _settle()
+	var before := http.requests.size()
+	now += 10.0
+	gateway.drop_all()
+	assert_true(await _wait_until(func(): return sock.state != "ready"))
+	assert_true(await _wait_until(func(): return sock.state == "ready"))
+	assert_true(await _wait_until(func(): return http.requests.size() >= before + 4))
+	await _settle()
+	await get_tree().create_timer(0.3).timeout
+	var after: Array = http.requests.slice(before).map(func(r): return "%s %s" % [r["method"], r["path"]])
+	after.sort()
+	assert_eq(after, ["GET /api/lobbies", "GET /api/lobbies/mine", "GET /api/matches/active", "GET /api/queue"])
+	assert_eq(mm.status, "searching", "ancora in coda per il server")
+	# Il server ci ha tolti dalla coda: alla prossima riconnessione si torna a idle.
+	http.set_route("/api/queue", 200, _fix("queue_get"), JSON_H)
+	now += 10.0
+	gateway.drop_all()
+	assert_true(await _wait_until(func(): return mm.status == "idle"))
+	assert_eq(mm.last_error, "You are no longer in the queue.")
