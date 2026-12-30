@@ -1,5 +1,5 @@
 extends GutTest
-## Mano come su Arena (mockup `mockup-carte-mano-anim-a7.html`): ventaglio su un arco da -12° a
+## Mano come su Arena: ventaglio su un arco da -12° a
 ## +12°, carte di circa 150 px a 1600×900 in parte sotto il bordo, carta sollevata al passaggio
 ## del mouse con le vicine scostate e le altre scurite.
 

@@ -1,6 +1,6 @@
 class_name OpponentPanel
 extends PanelContainer
-## Riquadro compatto di un avversario nel tavolo a più giocatori (`mockup-multigiocatore-7b21.html`):
+## Riquadro compatto di un avversario nel tavolo a più giocatori:
 ## ritratto, nome, orologio, vita, comandante nella zona di comando, mano, grimorio, cimitero,
 ## esilio, danno da comandante verso di te e il suo campo in piccolo. Le CardView arrivano dal
 ## tavolo, che le possiede e le riusa: qui si dispongono soltanto. Clic sul ritratto = clic sul

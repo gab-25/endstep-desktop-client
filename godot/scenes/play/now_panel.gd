@@ -1,6 +1,6 @@
 class_name NowPanel
 extends VBoxContainer
-## Pannello "What's happening now" di Gioca (mockup tavoli-m1; sito: `AS`, `BS`, `QS`, `eC`, `lC`
+## Pannello "What's happening now" di Gioca (sito: `AS`, `BS`, `QS`, `eC`, `lC`
 ## di main; mappa API U10). Solo lettura dagli elenchi di `Lobby`; nessuna richiesta propria.
 ##
 ## Schede, con i conteggi del sito:

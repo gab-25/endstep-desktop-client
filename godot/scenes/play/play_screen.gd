@@ -1,7 +1,7 @@
 class_name PlayScreen
 extends Control
-## Schermata Gioca (mockup lobby-deck-b7c2 e tavoli-m1): a sinistra le schede "Find a match",
-## "Open a table" (`OpenTablePanel`), come il mockup m1 e il sito (Limited sta nella barra in alto);
+## Schermata Gioca: a sinistra le schede "Find a match",
+## "Open a table" (`OpenTablePanel`), come il sito (Limited sta nella barra in alto);
 ## a destra il pannello "What's happening now" (`NowPanel`).
 ##
 ## Contratto con la Shell: `interest_lists()` dà gli elenchi di `Lobby` mostrati. Il pannello di

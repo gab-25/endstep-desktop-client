@@ -1,5 +1,5 @@
 extends GutTest
-## Scala delle fasi condivisa (mockup-partita-fasi-arena-h9, combattimento sempre esploso): 10
+## Scala delle fasi condivisa (combattimento sempre esploso): 10
 ## icone sopra il bottone principale, stop arancioni/blu con il giro dei clic, gruppi inizio e
 ## fine, scala aperta sui 13 passaggi (con 1st Strike come il sito; mouse o tasto L), NEXT con la
 ## destinazione (F4 nel suggerimento) per passare il turno, sola lettura per spettatori e replay, nessuna sovrapposizione con barra, mano e pila.

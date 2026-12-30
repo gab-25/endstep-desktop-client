@@ -1,6 +1,6 @@
 class_name FindMatchPanel
 extends VBoxContainer
-## Scheda "Find a match" di Gioca (mockup lobby-deck-b7c2; sito: `ew`, `ow`, `Cw`, `kw`).
+## Scheda "Find a match" di Gioca (sito: `ew`, `ow`, `Cw`, `kw`).
 ##
 ## - **Carte dei formati**: i formati fissati (U12, `GET /api/me/format-pins`; senza pin quelli
 ##   predefiniti del sito, `HC`) più quelli spuntati, poi "All formats…" con l'elenco intero di
@@ -114,7 +114,7 @@ var _gap_edit: LineEdit
 var _gap_note: Label
 
 
-## Griglia delle carte: `COLUMNS` per riga, larghe uguali, alte 4/3 della larghezza (mockup 3:4).
+## Griglia delle carte: `COLUMNS` per riga, larghe uguali, alte 4/3 della larghezza (3:4).
 class CardGrid extends Container:
 	var columns := 5
 	var gap := 12.0
@@ -1609,7 +1609,7 @@ func refresh() -> void:
 		for i in shown.size():
 			_grid.move_child(_cards[shown[i]], i)
 		_grid.move_child(_more, -1)
-		# Quattro colonne come il mockup; cinque da cinque formati in su. La tessera "All formats…"
+		# Quattro colonne; cinque da cinque formati in su. La tessera "All formats…"
 		# occupa un posto libero dell'ultima riga, altrimenti c'è il link in alto.
 		_grid.columns = 4 if shown.size() <= 4 else COLUMNS
 		_more.visible = shown.size() % _grid.columns != 0

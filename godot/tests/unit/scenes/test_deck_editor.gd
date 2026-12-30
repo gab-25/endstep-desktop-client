@@ -1,7 +1,7 @@
 extends GutTest
 ## Editor dei deck (Task 17): pile con − e +, trascinamento tra main e sideboard, intestazione,
 ## salvataggio con ritardo come il sito (U6), "Not saved" con "Try again", flush all'uscita.
-## `Decks` e `CardCatalog` finti, nessuna rete. Lista Elves del mockup b7c2.
+## `Decks` e `CardCatalog` finti, nessuna rete. Lista Elves.
 
 const FIX := "res://tests/fixtures/decks/elves_mockup.json"
 const DeckFakes := preload("res://tests/helpers/deck_fakes.gd")

@@ -2,8 +2,8 @@ extends SceneTree
 ## Uso: bash scripts/godot.sh -s tools/decision_snapshot.gd -- [--kind=blockers|attackers|targets|priority|yesno|number|ability|type|mode|name|mulligan|library|scry|damage|sideboard|generic|commander4p|commander4p_focus|commander3p] [--wait=ms] [--ladder] [--hold] [--auto=end_turn|before_my_turn|action]
 ## commander4p/commander3p: tavolo a più giocatori dalla fixture reale `game_state_4p.json`
 ## (con qualche creatura in più, sintetica) e una dichiarazione di attacco con più difensori.
-## Tavolo con uno stato sintetico e una decisione sul tavolo (come il mockup "Sul tavolo:
-## bloccanti" di `mockup-decisioni-9c34.html`), guidata dal DecisionController; mulligan,
+## Tavolo con uno stato sintetico e una decisione sul tavolo,
+## guidata dal DecisionController; mulligan,
 ## library, scry, damage, sideboard e generic sono le finestre sopra il tavolo. Salva
 ## user://screenshots/decision_<kind>.png (con --ladder la scala delle fasi è aperta, come con il
 ## tasto L: decision_<kind>_ladder.png). Serve un display, non --headless.
@@ -237,7 +237,7 @@ func _init() -> void:
 			table.card_clicked.emit(11, MOUSE_BUTTON_LEFT)
 		"commander4p_focus":
 			table.toggle_focus(2)
-		"blockers": # come il mockup: Ent su Rats, Hunter su Troll, Elves non blocca
+		"blockers": # Ent su Rats, Hunter su Troll, Elves non blocca
 			table.card_clicked.emit(10, MOUSE_BUTTON_LEFT)
 			table.card_clicked.emit(20, MOUSE_BUTTON_LEFT)
 			table.card_clicked.emit(11, MOUSE_BUTTON_LEFT)

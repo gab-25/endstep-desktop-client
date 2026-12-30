@@ -1,13 +1,13 @@
 class_name HandFan
 extends Control
-## Mano a ventaglio. La tua mano (in basso) è come su Arena, secondo il mockup
-## `mockup-carte-mano-anim-a7.html`: carte di circa 150 px a 1600×900, su un arco da -12° a +12°,
+## Mano a ventaglio. La tua mano (in basso) è come su Arena:
+## carte di circa 150 px a 1600×900, su un arco da -12° a +12°,
 ## in parte sotto il bordo inferiore. Al passaggio del mouse la carta si raddrizza, sale e si
 ## ingrandisce (×1,42), le vicine si scostano e le altre si scuriscono. La mano dell'avversario
 ## (`flipped`) è una fila di dorsi in alto. I nodi CardView arrivano dal tavolo: qui si spostano e
 ## si dispongono.
 
-# --- mano in basso (misure del mockup, in larghezze della carta: 150 px a 1600×900) -------------
+# --- mano in basso (misure in larghezze della carta: 150 px a 1600×900) -------------
 ## Larghezza della carta rispetto all'altezza del controllo (150 px su 252).
 const CARD_W := 0.595
 ## Distanza tra i centri di due carte vicine (70 px).
@@ -229,7 +229,7 @@ func _place(v: CardView, slot: Dictionary, animate: bool) -> void:
 		v.rotation_degrees = rot
 		v.scale = sc
 		return
-	# Come il mockup: 0,22 s con un leggero rimbalzo (cubic-bezier(.2,.8,.2,1.2)).
+	# 0,22 s con un leggero rimbalzo (cubic-bezier(.2,.8,.2,1.2)).
 	var t := create_tween().set_parallel(true).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
 	t.tween_property(v, "position", pos, TWEEN_TIME)
 	t.tween_property(v, "rotation_degrees", rot, TWEEN_TIME)

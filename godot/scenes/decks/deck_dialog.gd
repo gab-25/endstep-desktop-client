@@ -1,6 +1,6 @@
 class_name DeckDialog
 extends PopupPanel
-## Finestra dei dialoghi del deck builder (Task 18), nello stile dei mockup: fondo scuro, bordo
+## Finestra dei dialoghi del deck builder (Task 18): fondo scuro, bordo
 ## oro, titolo in Cinzel con un sottotitolo, un campo di filtro facoltativo, il contenuto e i
 ## bottoni in fondo (come `Dialog` del sito: `title`, `sub`, `filter`, `actions`). È una `Window`:
 ## la Shell la chiude quando cambia schermata o parte una partita.
@@ -200,7 +200,7 @@ static func flat_button(text: String, size: int, color: Color) -> Button:
 	return b
 
 
-## Segmento a pillola come quello del mockup (`.seg`): `items` = [[chiave, testo]]; `buttons`
+## Segmento a pillola: `items` = [[chiave, testo]]; `buttons`
 ## riceve chiave -> Button; `cb` riceve la chiave.
 static func segment(items: Array, buttons: Dictionary, cb: Callable, font_size: int = 13) -> PanelContainer:
 	var wrap := PanelContainer.new()

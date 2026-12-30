@@ -1,6 +1,6 @@
 class_name TableLobbyScreen
 extends Control
-## Lobby del tavolo (mockup tavolo-lobby-m2; sito: TableView). Tutte le operazioni passano dal
+## Lobby del tavolo (sito: TableView). Tutte le operazioni passano dal
 ## `TableService` del tavolo, che la schermata adotta come figlio (vive e muore con lei: il tavolo
 ## resta sul server, come lasciare /lobby/ sul sito).
 ##

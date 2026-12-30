@@ -1,10 +1,10 @@
 class_name Table
 extends Control
-## Tavolo di gioco guidato solo da un GameFeed. Con 2 giocatori disposizione come il mockup
-## `mockup-partita-a1f3.html`: avversario in alto, tu in basso, pila e registro a destra, anteprima a
+## Tavolo di gioco guidato solo da un GameFeed. Con 2 giocatori:
+## avversario in alto, tu in basso, pila e registro a destra, anteprima a
 ## sinistra, mano a ventaglio in basso. Le fasi sono una sola scala condivisa in basso a destra,
-## sopra il bottone principale (`mockup-partita-fasi-arena-h9.html`, PhaseLadder), come in MTG
-## Arena. Con 3 o 4 giocatori come `mockup-multigiocatore-7b21.html`:
+## sopra il bottone principale (PhaseLadder), come in MTG
+## Arena. Con 3 o 4 giocatori:
 ## tu in basso con il campo completo, gli avversari in riquadri compatti (OpponentPanel) attorno,
 ## l'ordine dei turni al centro; un clic su un riquadro lo ingrandisce al centro. Le carte sono CardView riusate per id tra uno stato e il
 ## successivo: si ricollegano ai dati nuovi, si creano solo le nuove e si liberano le sparite.
@@ -900,7 +900,7 @@ func _make_hud(pos: String) -> Dictionary:
 		b.pressed.connect(func() -> void: open_zone(_bottom if pos == "bottom" else _top, zone))
 		zones.add_child(b)
 		hud[zone] = b
-	# Zona di comando (comandante) accanto al ritratto, come nel mockup a più giocatori.
+	# Zona di comando (comandante) accanto al ritratto.
 	var cmd := Control.new()
 	cmd.name = "CommandZone"
 	cmd.mouse_filter = Control.MOUSE_FILTER_IGNORE

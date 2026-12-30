@@ -1,5 +1,5 @@
 extends GutTest
-## Tavolo del mockup a7: terre uguali impilate con il numero (le tappate a parte), creature più
+## Tavolo: terre uguali impilate con il numero (le tappate a parte), creature più
 ## grandi, mano di Arena a 1600×900 senza anteprima doppia.
 
 class FakeCatalog:

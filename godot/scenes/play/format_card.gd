@@ -1,6 +1,6 @@
 class_name FormatCard
 extends Control
-## Carta di un formato nella scheda "Find a match" (mockup lobby-deck-b7c2): illustrazione di
+## Carta di un formato nella scheda "Find a match": illustrazione di
 ## copertina del deck scelto (artCrop), nome del formato, deck ("No {format} deck", nome del deck,
 ## oppure "No deck needed"), "Choose"/"Change", riga del rating e spunta. In alto a sinistra la
 ## puntina "Pin to Play" (U12). Solo vista: emette segnali, il pannello decide.
@@ -323,7 +323,7 @@ func _draw() -> void:
 		var bottom := base.darkened(0.75)
 		draw_polygon(PackedVector2Array([r.position, Vector2(r.end.x, r.position.y), r.end,
 			Vector2(r.position.x, r.end.y)]), PackedColorArray([top, base, bottom, base.darkened(0.4)]))
-	# Velo scuro in basso per il testo (mockup: trasparente fino al 35 %, poi nero 85 %).
+	# Velo scuro in basso per il testo (trasparente fino al 35 %, poi nero 85 %).
 	var y0 := r.size.y * 0.35
 	draw_polygon(PackedVector2Array([Vector2(0, y0), Vector2(r.size.x, y0), r.size, Vector2(0, r.size.y)]),
 		PackedColorArray([Color(0, 0, 0, 0), Color(0, 0, 0, 0), Color(0, 0, 0, 0.88), Color(0, 0, 0, 0.88)]))

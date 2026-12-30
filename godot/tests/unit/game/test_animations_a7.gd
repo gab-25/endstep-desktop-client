@@ -1,5 +1,5 @@
 extends GutTest
-## Animazioni del mockup a7: ognuna parte dal suo evento nella coda dell'EventAnimator, con il
+## Animazioni: ognuna parte dal suo evento nella coda dell'EventAnimator, con il
 ## suo suono, e non ritarda mai una decisione oltre 1,5 s. Tappare e stappare partono dallo stato.
 
 class FakeSfx:

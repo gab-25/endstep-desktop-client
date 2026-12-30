@@ -1,9 +1,9 @@
 class_name PhaseLadder
 extends Control
-## Scala delle fasi condivisa (`mockup-partita-fasi-arena-h9.html`), come in MTG Arena: una sola
+## Scala delle fasi condivisa, come in MTG Arena: una sola
 ## per tutto il tavolo, in basso a destra sopra il bottone principale. Sopra la scala la riga del
 ## turno ("YOUR TURN · 7"). Chiusa ha 10 icone con il combattimento sempre esploso (scelta
-## dell'utente dopo il mockup): inizio (◆, upkeep e draw) | principale 1, inizio combattimento,
+## dell'utente): inizio (◆, upkeep e draw) | principale 1, inizio combattimento,
 ## attaccanti, bloccanti, danno da attacco improvviso (1st Strike, come il sito), danno, fine
 ## combattimento, principale 2 | fine (◆, end step e cleanup), in tre blocchi separati. L'icona
 ## corrente brilla di bianco caldo e oro e ha sotto il nome del passaggio in maiuscolo, sempre
@@ -58,8 +58,8 @@ const ORANGE := Color("#ff9a3c")
 const BLUE := Color("#5fb4ff")
 const HOVER := Color(1, 1, 1, 0.08)
 const FONT := preload("res://assets/fonts/Inter.ttf")
-## Misure del mockup a 1600×900 (pixel).
-## Icone più grandi del mockup (richiesta dell'utente): 29 px a 1600×900.
+## Misure a 1600×900 (pixel).
+## Icone da 29 px a 1600×900 (richiesta dell'utente).
 const MINI_W := 29.0
 const MINI_H := 30.0
 const MINI_GAP := 5.0

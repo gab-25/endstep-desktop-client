@@ -1,6 +1,6 @@
 class_name DeckEditor
 extends Control
-## Editor dei deck (Task 17, mockup b7c2 "Deck builder"). In alto l'intestazione con la copertina,
+## Editor dei deck (Task 17). In alto l'intestazione con la copertina,
 ## il nome modificabile ("Deck name"), il formato, "60 cards + 15 sideboard" e lo stato del
 ## salvataggio ("Saved", "Saving…", "Not saved" con "Try again"), poi "Import / Export" e
 ## "PLAY WITH THIS DECK". Al centro le pile (`DeckPiles`), a destra la curva e i tipi
@@ -339,7 +339,7 @@ func _build_header() -> Control:
 	sb.set_border_width_all(1)
 	sb.set_corner_radius_all(12)
 	head.add_theme_stylebox_override("panel", sb)
-	# Illustrazione della copertina sfumata verso sinistra (come il mockup).
+	# Illustrazione della copertina sfumata verso sinistra.
 	var art := Control.new()
 	art.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	head.add_child(art)

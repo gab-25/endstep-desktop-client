@@ -1,6 +1,6 @@
 class_name DeckPiles
 extends VBoxContainer
-## Pile del main dell'editor (mockup b7c2, colonna centrale). In alto gli strumenti del sito:
+## Pile del main dell'editor (colonna centrale). In alto gli strumenti del sito:
 ## "Layout" (Stacks, Gallery, List), "Group by" (Mana value, Type, Colour, Rarity, Nothing) e
 ## "Card size". Sotto le pile (`PileColumn`), la galleria o l'elenco. Le scelte si ricordano in
 ## `Settings` (sezione `deck_editor`), come il `localStorage` del sito.

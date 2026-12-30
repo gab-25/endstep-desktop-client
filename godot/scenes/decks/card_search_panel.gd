@@ -1,6 +1,6 @@
 class_name CardSearchPanel
 extends VBoxContainer
-## Colonna di ricerca dell'editor (mockup b7c2, a sinistra): il campo "Add a card by name", i
+## Colonna di ricerca dell'editor (a sinistra): il campo "Add a card by name", i
 ## filtri per colore W U B R G C, le schede "Main" e "Sideboard" e i risultati come immagini, due
 ## per riga. Un clic aggiunge una copia alla zona della scheda; si può anche trascinare una carta
 ## su una pila (main) o sulla sideboard.
@@ -17,7 +17,7 @@ const GOLD2 := Color("#ffd88a")
 const INK := Color("#f3e9d6")
 const DIM := Color("#a99a82")
 const RED := Color("#ff6a5a")
-## Colori dei filtri del mockup (`.pip`), con i nomi del sito.
+## Colori dei filtri, con i nomi del sito.
 const PIPS := [["W", "#f4ecd0", "White"], ["U", "#7ab8f0", "Blue"], ["B", "#9a8aa8", "Black"],
 	["R", "#f08a6a", "Red"], ["G", "#7fcf6f", "Green"], ["C", "#c8bfae", "Colorless"]]
 const COLS := 2

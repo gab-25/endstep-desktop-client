@@ -1,5 +1,5 @@
 extends GutTest
-## Lobby del tavolo (Task 15, mockup tavolo-lobby-m2): intestazione, posti, deck, bot, opzioni,
+## Lobby del tavolo (Task 15): intestazione, posti, deck, bot, opzioni,
 ## invito, avvio, uscita e chiusura, chat "Table talk"; memoria della config per tipo di tavolo.
 ## `TableService` finto (stessi segnali, risposte dopo un frame), nessuna rete.
 

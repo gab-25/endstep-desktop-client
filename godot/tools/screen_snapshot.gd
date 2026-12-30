@@ -9,7 +9,7 @@ extends SceneTree
 ## Gioca (Task 13): play (due formati spuntati, uno con il deck), play_searching (ricerca in corso),
 ## play_picker (scelta del deck), play_all (elenco "All formats"), play_gap (gap personalizzato
 ## ±300 e termini propri per Pauper). Gioca (Task 14): play-open-table (scheda "Open a table" con
-## Tables a destra, come il mockup m1), play-tables, play-queue, play-live, play-yours (le schede di
+## Tables a destra), play-tables, play-queue, play-live, play-yours (le schede di
 ## "What's happening now"; `play` apre Yours, come il sito con qualcosa di proprio). Copertine
 ## ritagliate dalle
 ## immagini già in cache (user://cache/cards/*-normal.jpg), nessun download. Tavolo (Task 15):
@@ -17,7 +17,7 @@ extends SceneTree
 ## ("In folders", griglia, Pauper chiusa con le copertine in anteprima), decks-list (vista a elenco), decks-one-list
 ## ("One list"), decks-toast ("Deleted <name>." con "Undo"), decks-menu (menu "···" di un deck),
 ## decks-empty (nessun deck). Editor (Task 17): editor (lo stesso con deck o deck-editor), la lista
-## Elves del mockup b7c2 (`tests/fixtures/decks/elves_mockup.json`) con le immagini già in cache;
+## Elves (`tests/fixtures/decks/elves_mockup.json`) con le immagini già in cache;
 ## editor-gallery, editor-list (le altre viste), editor-error ("Not saved" con "Try again"),
 ## editor-hover (− e + su una carta). Editor (Task 18): deck-editor (ricerca aperta con i
 ## risultati e il filtro G, "Legal in Pauper"), editor-printing ("Change printing"),
@@ -355,7 +355,7 @@ func _open_table(shell: Shell) -> void:
 		screen.call("_render")
 
 
-## Elenco dei deck (Task 16) con le cartelle del mockup m3: Pauper (con Testing dentro), Commander,
+## Elenco dei deck (Task 16) con le cartelle: Pauper (con Testing dentro), Commander,
 ## Premodern e due deck senza cartella.
 func _open_decks(shell: Shell) -> void:
 	var fd: FakeDecks = shell.decks
@@ -397,7 +397,7 @@ func _open_decks(shell: Shell) -> void:
 				s.open_deck_menu("d2", Vector2(r.position.x, r.end.y + 4))
 
 
-## Editor (Task 17) sulla lista Elves del mockup b7c2.
+## Editor (Task 17) sulla lista Elves.
 func _open_editor(shell: Shell) -> void:
 	var fix: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(
 			"res://tests/fixtures/decks/elves_mockup.json"))
@@ -623,7 +623,7 @@ func _after_play(shell: Shell) -> void:
 			f.all_formats_button().pressed.emit()
 
 
-## Elenchi di "What's happening now" dalle fixture, più qualche tavolo e partita come nel mockup.
+## Elenchi di "What's happening now" dalle fixture, più qualche tavolo e partita.
 func _fill_lists(lobby: FakeLobby) -> void:
 	lobby.queue_entries = lobby.queue_info["rows"]
 	var now := Time.get_unix_time_from_system()

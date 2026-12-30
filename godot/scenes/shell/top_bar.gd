@@ -1,6 +1,6 @@
 class_name ShellTopBar
 extends PanelContainer
-## Barra superiore della Shell (mockup lobby-deck-b7c2 e menu-account-m4): logo, voci di
+## Barra superiore della Shell: logo, voci di
 ## navigazione a pillola (la attiva in oro), contatore "N online · M games" (U11), icona delle
 ## segnalazioni con i non letti (U19), Social e bottone dell'account. Solo vista: emette segnali,
 ## la Shell decide. Fino a `COMPACT_WIDTH` px compresi Metagame e Leaderboard passano nel menu "More", come

@@ -1,6 +1,6 @@
 class_name ReplayControls
 extends Control
-## Comandi del lettore di replay (sezione Replay del mockup): barra in alto con titolo, punto di
+## Comandi del lettore di replay: barra in alto con titolo, punto di
 ## vista, "Scarica .esreplay" e "Chiudi"; barra in basso con ⏮ ◀ ▶ ▶| velocità, timeline con i
 ## turni e le gare, tempo. Pilota un ReplayFeed; non tocca il tavolo.
 ## Tastiera mentre è visibile: Spazio play/pausa, ← / → un passo indietro / avanti.

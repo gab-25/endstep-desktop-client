@@ -1,6 +1,6 @@
 class_name TableOptions
 extends GridContainer
-## Opzioni del tavolo (mockup tavolo-lobby-m2, pannello "TABLE"; sito: righe di TableView).
+## Opzioni del tavolo (pannello "TABLE"; sito: righe di TableView).
 ## L'host le cambia, gli altri le leggono soltanto: Stakes (sola lettura), Game, Format (solo
 ## Constructed), Match (Bo1/Bo3), Players, Clock (minuti, 0 = "No clock"; non contro il bot),
 ## Spectators e Rewind. Le opzioni del draft non ci sono fino alla fase 4. Un tavolo della coda

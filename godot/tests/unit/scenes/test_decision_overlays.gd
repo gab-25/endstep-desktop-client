@@ -147,7 +147,7 @@ func _scry() -> Dictionary:
 		"min": 0, "max": 2, "sourceCardName": "Undercity", "contextType": "scry", "promptVersion": 423}
 
 
-## ASSIGN_DAMAGE del replay (promptVersion 409) con in più Chittering Rats, come il mockup.
+## ASSIGN_DAMAGE del replay (promptVersion 409) con in più Chittering Rats.
 func _damage(with_player := true, with_total := true) -> Dictionary:
 	var opts: Array = [
 		{"id": 4, "name": "Troll of Khazad-dûm", "zone": "Battlefield", "types": ["Creature"],

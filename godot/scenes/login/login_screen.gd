@@ -1,5 +1,5 @@
 extends Control
-## Schermata di accesso (mockup "Accesso"): hero a sinistra, modulo a destra.
+## Schermata di accesso: hero a sinistra, modulo a destra.
 
 const SITE_URL := "https://endstep.cc"
 const SETTINGS_URL := "https://endstep.cc/settings"

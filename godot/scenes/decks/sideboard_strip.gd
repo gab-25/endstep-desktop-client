@@ -1,6 +1,6 @@
 class_name SideboardStrip
 extends VBoxContainer
-## Sideboard dell'editor (mockup b7c2, in fondo alla colonna di destra): "Sideboard · 15" e una
+## Sideboard dell'editor (in fondo alla colonna di destra): "Sideboard · 15" e una
 ## riga per carta con le copie in oro. Al passaggio del mouse una riga mostra − e +. Si trascina
 ## una carta delle pile qui per metterne una copia in sideboard; una riga trascinata sulle pile
 ## torna nel main. Con `zone` diverso serve anche per la vista "List" delle pile.

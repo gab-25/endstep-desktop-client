@@ -1,6 +1,6 @@
 class_name TableSeatRow
 extends PanelContainer
-## Un posto della lobby del tavolo (mockup tavolo-lobby-m2; sito: `In`, `Rn`, `Ln` e la riga dei
+## Un posto della lobby del tavolo (sito: `In`, `Rn`, `Ln` e la riga dei
 ## posti liberi di TableView). La lobby decide cosa mostrare con `setup(info)`; ogni bottone emette
 ## `action(id)`.
 ##

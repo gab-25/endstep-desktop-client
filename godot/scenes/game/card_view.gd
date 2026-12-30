@@ -21,7 +21,7 @@ const CORNER := 0.045
 const ROUNDED_SHADER := preload("res://assets/shaders/rounded_card.gdshader")
 const HOVER_SCALE := 1.08
 const HOVER_RAISE := 0.10
-## Bordo verde delle carte giocabili che "respira" (mockup a7: 1,8 s, alone da 8 a 20 px).
+## Bordo verde delle carte giocabili che "respira" (1,8 s, alone da 8 a 20 px).
 const BREATH_PERIOD := 1.8
 ## Luminosità della carta scurita (le altre carte della mano mentre una è sollevata).
 const DIM_BRIGHTNESS := 0.7
@@ -189,7 +189,7 @@ func _build() -> void:
 	_visual.add_child(_shadow)
 	resized.connect(func() -> void: _shadow.add_theme_stylebox_override("panel", _shadow_box()))
 	# Alone dell'evidenziazione: bagliore morbido e continuo (ombra sfumata di uno StyleBoxFlat
-	# arrotondato) sopra l'ombra e sotto l'immagine, come il box-shadow del mockup.
+	# arrotondato) sopra l'ombra e sotto l'immagine.
 	_glow = Panel.new()
 	_glow.name = "Glow"
 	_glow.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -468,7 +468,7 @@ func _draw_frame() -> void:
 		_dashed_rect(r.grow(2.0), Color(1, 1, 1, 0.6))
 
 
-## Alone sfumato dell'evidenziazione (mockup a7: `0 0 14px 3px`, opacità 0,55). Il verde delle
+## Alone sfumato dell'evidenziazione (`0 0 14px 3px`, opacità 0,55). Il verde delle
 ## giocabili respira: sfumatura da 8 a 20 px, opacità da 0,35 a 0,7.
 func glow_params() -> Dictionary:
 	if highlight == "" or not COLORS.has(highlight):

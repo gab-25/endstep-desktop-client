@@ -17,7 +17,7 @@ const FRONT_HEIGHT := 0.56
 ## Centri delle due file (dietro e davanti) in frazione dell'altezza, dal lato lontano dal centro.
 const BACK_ROW := 0.20
 const FRONT_ROW := 0.69
-## Pila di terre: sfalsamento tra due carte (6 px su 84, come il mockup) e carte sfalsate al
+## Pila di terre: sfalsamento tra due carte (6 px su 84) e carte sfalsate al
 ## massimo (le altre stanno sotto la prima).
 const PILE_OFFSET := 0.071
 const PILE_MAX_STEPS := 4

@@ -4,7 +4,7 @@ extends Node
 ## stato: qui ci sono solo effetti passeggeri (carta fantasma, impulsi, frecce, banner del turno),
 ## disegnati sul livello `overlay_layer()` del tavolo con `mouse_filter` ignorato, quindi non
 ## bloccano mai l'input né ritardano il rendering dello stato.
-## Animazioni del mockup `mockup-carte-mano-anim-a7.html`: lanciare (la carta cresce al centro con
+## Animazioni: lanciare (la carta cresce al centro con
 ## un bagliore dorato e si posa sulla pila), attaccare (slancio, bordo rosso, freccia), danno
 ## (scossa, lampo rosso, "−N" che sale), pescare (dal grimorio, si gira, vola in mano), morire
 ## (grigia e inclinata, scivola nel cimitero e svanisce). Tappare e stappare non hanno un evento:

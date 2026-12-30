@@ -1,6 +1,6 @@
 class_name AccountMenu
 extends PopupPanel
-## Menu dell'account (mockup menu-account-m4): nome e avatar, poi le voci del sito nello stesso
+## Menu dell'account: nome e avatar, poi le voci del sito nello stesso
 ## ordine (Profile, Settings, Dev log, Report a problem, Sound, Sign out) più quelle del client
 ## (Open a replay…, About Endstep Desktop). Si chiude con Esc o cliccando fuori (PopupPanel).
 ## Emette `chosen(id)` e si chiude; "Sound" è un interruttore (`sound_toggled`).
@@ -76,7 +76,7 @@ func _init() -> void:
 	var sound := CheckButton.new()
 	sound.text = tr("Sound")
 	_style_item(sound, INK)
-	# Acceso non vuol dire evidenziato: lo stato si legge dall'interruttore (oro come nel mockup).
+	# Acceso non vuol dire evidenziato: lo stato si legge dall'interruttore (oro).
 	sound.add_theme_stylebox_override("pressed", sound.get_theme_stylebox("normal"))
 	sound.add_theme_icon_override("checked", _switch(true))
 	sound.add_theme_icon_override("unchecked", _switch(false))
@@ -87,7 +87,7 @@ func _init() -> void:
 	_sep()
 	var version := str(ProjectSettings.get_setting("application/config/version", ""))
 	_item("About Endstep Desktop", "about")
-	# Seconda riga sotto l'etichetta, come nel mockup.
+	# Seconda riga sotto l'etichetta.
 	var about := _items["About Endstep Desktop"] as Button
 	about.get_theme_stylebox("normal").content_margin_bottom = 26
 	about.get_theme_stylebox("hover").content_margin_bottom = 26
@@ -218,7 +218,7 @@ func item(label: String) -> Button:
 	return _items.get(label)
 
 
-## Finestra "About" (variante del mockup M4): dichiara che il client non è ufficiale.
+## Finestra "About": dichiara che il client non è ufficiale.
 class AboutDialog extends PopupPanel:
 	signal open_url_requested(url: String)
 

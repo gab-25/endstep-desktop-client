@@ -1,6 +1,6 @@
 class_name DeckListScreen
 extends Control
-## Schermata Decks (mockup m3, con le cartelle come il sito: decisione dell'utente 2026-12-29,
+## Schermata Decks (con le cartelle come il sito: decisione dell'utente 2026-12-29,
 ## niente pannello a sinistra). In alto "Your decks", "New folder", "Import" e "New deck"; sotto
 ## il selettore Deck/Cube (Cube è un segnaposto fino alla fase 4), la ricerca "Search decks or a
 ## card in them", griglia o elenco e il menu "View and sort" ("In folders" / "One list" e gli
@@ -409,7 +409,7 @@ func _build() -> void:
 	_sync_toolbar()
 
 
-## Menu come il mockup: fondo scuro, bordo oro, voce sotto il mouse in oro.
+## Menu: fondo scuro, bordo oro, voce sotto il mouse in oro.
 static func _style_menu(m: PopupMenu) -> void:
 	m.add_theme_font_size_override("font_size", 14)
 	m.add_theme_font_size_override("font_separator_size", 12)

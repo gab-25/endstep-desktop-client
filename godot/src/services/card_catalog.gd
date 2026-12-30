@@ -463,7 +463,7 @@ static func _make_tex(fill: Color, border: Color) -> Texture2D:
 	return card_texture(img)
 
 
-## Dorso a strisce diagonali, come nel mockup.
+## Dorso a strisce diagonali.
 static func _make_back() -> Texture2D:
 	var a := Color("#4a2f18")
 	var b := Color("#3a2413")

@@ -1,5 +1,5 @@
 extends GutTest
-## Pila del mockup a7: miniatura della carta (46 px, angoli arrotondati) e riga "tipo · controllore".
+## Pila: miniatura della carta (46 px, angoli arrotondati) e riga "tipo · controllore".
 
 class FakeCatalog:
 	extends Node

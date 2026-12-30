@@ -2,7 +2,7 @@ class_name StackPanel
 extends VBoxContainer
 ## La pila: un riquadro per oggetto, in cima ciò che risolve per primo (indice 0 di `stack`).
 ## Ogni riquadro ha la miniatura della carta (46 px, angoli arrotondati, ombra), il nome e la riga
-## "tipo · controllore" (mockup `mockup-carte-mano-anim-a7.html`).
+## "tipo · controllore".
 
 const THUMB_W := 46.0
 
@@ -78,7 +78,7 @@ func items() -> Array:
 	return _items.duplicate(true)
 
 
-## Riga del tipo come nel mockup: "Sorcery", "Creature 1/1", "Artifact Creature 2/2".
+## Riga del tipo: "Sorcery", "Creature 1/1", "Artifact Creature 2/2".
 static func type_line(src: Dictionary) -> String:
 	var types: Array = src.get("types") if src.get("types") is Array else []
 	var out := " ".join(types.map(func(t: Variant) -> String: return str(t)))
@@ -139,7 +139,7 @@ func _row(it: Dictionary, top: bool) -> Control:
 		p.gui_input.connect(func(ev: InputEvent) -> void:
 			if ev is InputEventMouseButton and ev.pressed:
 				item_clicked.emit(id, ev.button_index))
-	# Come il mockup: fondo scuro, bordo oro; gli oggetti sotto la cima un po' attenuati.
+	# Fondo scuro, bordo oro; gli oggetti sotto la cima un po' attenuati.
 	var sb := StyleBoxFlat.new()
 	sb.bg_color = Color(20 / 255.0, 14 / 255.0, 9 / 255.0, 0.9)
 	sb.border_color = Color("#e0a84a") if top else Color(Color("#e0a84a"), 0.55)

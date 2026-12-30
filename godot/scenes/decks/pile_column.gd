@@ -1,6 +1,6 @@
 class_name PileColumn
 extends Control
-## Una pila dell'editor dei deck (mockup b7c2): intestazione "LANDS 10" e carte sovrapposte, con
+## Una pila dell'editor dei deck: intestazione "LANDS 10" e carte sovrapposte, con
 ## le copie in un tondo oro. Al passaggio del mouse la carta sotto il cursore sale sopra le altre
 ## e mostra − ("One fewer") e + ("One more"). Le carte si trascinano (una copia) verso la
 ## sideboard o un'altra pila; lasciata qui, una carta della sideboard torna nel main. Tra due pile
@@ -15,7 +15,7 @@ const DIM := Color("#a99a82")
 const DARK := Color("#1a1006")
 const HEAD_H := 24.0
 ## Parte visibile di una carta coperta dalla successiva, in proporzione alla larghezza (il
-## `margin-bottom: -118%` del mockup).
+## `margin-bottom: -118%`).
 const STRIP := 0.22
 const RATIO := 88.0 / 63.0
 const DRAG_KIND := "deck_card"
@@ -333,7 +333,7 @@ class CardSlot extends Control:
 			return
 		var r := Rect2(Vector2.ZERO, size)
 		var radius := int(roundf(size.x * CardView.CORNER))
-		# Nome leggibile (come il mockup): la scritta stampata sull'immagine è troppo piccola.
+		# Nome leggibile: la scritta stampata sull'immagine è troppo piccola.
 		var bar := Rect2(Vector2(size.x * 0.06, size.x * 0.045), Vector2(size.x * 0.88, 18))
 		var bsb := StyleBoxFlat.new()
 		bsb.bg_color = Color(1.0, 0.965, 0.882, 0.9)

@@ -1,6 +1,6 @@
 class_name OpenTablePanel
 extends VBoxContainer
-## Scheda "Open a table" di Gioca (mockup tavoli-m1; sito: tessere di `ew`, `openTable`, U13, U14,
+## Scheda "Open a table" di Gioca (sito: tessere di `ew`, `openTable`, U13, U14,
 ## U17).
 ##
 ## - Una casella per tipo di tavolo (`Formats.TABLE_KINDS`) con il nome e la descrizione del sito.
@@ -24,7 +24,7 @@ const TILE_TEXTS := {
 	"forgetful_fish": ["Forgetful Fish", "Two duelists, one shared library."],
 	"freeplay": ["Freeplay", "Any cards, no deck rules."],
 }
-## Glifi delle caselle (il sito usa ▣ † ♛ ✦ ❖; gli altri dal mockup).
+## Glifi delle caselle (il sito usa ▣ † ♛ ✦ ❖; gli altri sono nostri).
 const GLYPHS := {"constructed": "▣", "vs_bot": "†", "commander": "♛", "draft": "✦",
 	"sealed": "❖", "momir": "⚄", "forgetful_fish": "≈", "freeplay": "∞"}
 ## Illustrazioni segnaposto (artCrop da `CardCatalog`), da confermare.

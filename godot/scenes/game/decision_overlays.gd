@@ -1,7 +1,6 @@
 class_name DecisionOverlays
 extends Control
-## Finestre di decisione sopra il tavolo (mockup "Finestre sopra il tavolo" di
-## `mockup-decisioni-9c34.html`): velo scuro, finestra al centro con titolo, testo del server,
+## Finestre di decisione sopra il tavolo: velo scuro, finestra al centro con titolo, testo del server,
 ## contenuto e bottoni in basso. "Riduci" la chiude in una pillola "Decisione in attesa" che la
 ## riapre; una nuova richiesta la riapre sempre.
 ##
@@ -32,7 +31,7 @@ const INK := Color("#f3e9d6")
 const DIM := Color("#a99a82")
 const RED := Color("#ff6a5a")
 const GREEN := Color("#7ee06a")
-## Larghezza della finestra rispetto allo schermo, per tipo (come il mockup).
+## Larghezza della finestra rispetto allo schermo, per tipo.
 const WIDTHS := {"mulligan": 0.7, "choose": 0.72, "arrange": 0.70, "damage": 0.66,
 	"sideboard": 0.84, "generic": 0.5}
 ## Larghezza massima della finestra: a risoluzioni grandi segue il contenuto fino a qui.

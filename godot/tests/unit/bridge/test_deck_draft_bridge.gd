@@ -1,6 +1,6 @@
 extends GutTest
 ## DeckDraft (Task 17): copia modificabile di un deck, con pile, curva e conteggi per tipo. Lista
-## Elves del mockup b7c2 (`elves_mockup.json`), dati delle carte iniettati.
+## Elves (`elves_mockup.json`), dati delle carte iniettati.
 
 const FIX := "res://tests/fixtures/decks/elves_mockup.json"
 
@@ -74,7 +74,7 @@ func test_groups_by_cost_lands_first_and_5_plus() -> void:
 	var d := _draft()
 	var g := d.groups("cost")
 	assert_eq(g.map(func(x: Dictionary) -> String: return x["key"]), ["land", "1", "2", "3", "5+"],
-			"come il mockup: niente pila vuota")
+			"niente pila vuota")
 	assert_eq(g.map(func(x: Dictionary) -> String: return x["label"]),
 			["Lands", "1 mana", "2 mana", "3 mana", "5+ mana"], "titoli di `k` di DeckList")
 	assert_eq(g.map(func(x: Dictionary) -> int: return DeckDraft.total(x["cards"])), [10, 16, 16, 8, 10])

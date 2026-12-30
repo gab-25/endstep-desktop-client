@@ -1,6 +1,6 @@
 class_name DeckTile
 extends PanelContainer
-## Un deck nell'elenco (mockup m3): copertina (`artCrop` della carta di copertina), formato,
+## Un deck nell'elenco: copertina (`artCrop` della carta di copertina), formato,
 ## nome, sottotitolo (percorso della cartella e "has <carte>" della ricerca), carte e ultima
 ## modifica, con "···" per il menu. `mode` "grid" (tessera con la copertina grande) oppure "list"
 ## (riga con una miniatura). Un clic apre il deck; tasto destro o "···" aprono il menu. Si può

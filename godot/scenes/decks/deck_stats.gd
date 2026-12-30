@@ -1,6 +1,6 @@
 class_name DeckStats
 extends VBoxContainer
-## Statistiche dell'editor (mockup b7c2, colonna di destra): "Mana curve" a barre (1, 2, 3, 4,
+## Statistiche dell'editor (colonna di destra): "Mana curve" a barre (1, 2, 3, 4,
 ## 5+; lo 0 solo se c'è) e le copie del main per tipo ("creatures", "other spells", "lands",
 ## come il sito). Le terre non entrano nella curva.
 

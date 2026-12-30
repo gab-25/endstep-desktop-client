@@ -1,12 +1,11 @@
 class_name DecisionBar
 extends Control
-## Barra delle decisioni in basso a destra (mockup "Sul tavolo: bloccanti" e riquadro azioni di
-## `mockup-partita-a1f3.html`): un riquadro col messaggio, sotto i bottoni allineati a destra. Il
+## Barra delle decisioni in basso a destra: un riquadro col messaggio, sotto i bottoni allineati a destra. Il
 ## bottone principale (oro) è sempre l'ultimo, quindi resta nello stesso punto.
 ## Il DecisionController la usa con show_message/set_buttons per le decisioni sul tavolo; le
 ## decisioni proprie della barra (Task 13) passano da show_prompt.
-## Tra il messaggio e i bottoni c'è il posto della scala delle fasi del tavolo (PhaseLadder,
-## `mockup-partita-fasi-arena-h9.html`): il tavolo ne fissa la misura con set_ladder_size e ci
+## Tra il messaggio e i bottoni c'è il posto della scala delle fasi del tavolo (PhaseLadder):
+## il tavolo ne fissa la misura con set_ladder_size e ci
 ## mette sopra la scala. I bottoni hanno sotto una riga di altezza fissa con il sottotitolo del
 ## bottone principale ("To Combat"), così la scala non si sposta da una decisione all'altra.
 ## Come il sito, le opzioni delle richieste della barra (sì/no, scelte, modi, abilità, mucchi)
@@ -916,7 +915,7 @@ static func _make_button(text: String, primary: bool) -> Button:
 	return b
 
 
-## Voce di un elenco o chip di una scelta (mockup `.opt` e `.chip`): bordo oro quando è scelta.
+## Voce di un elenco o chip di una scelta: bordo oro quando è scelta.
 static func _option_button(text: String, toggle: bool, chip: bool) -> Button:
 	var b := Button.new()
 	b.text = text
