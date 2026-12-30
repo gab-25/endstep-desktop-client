@@ -60,9 +60,13 @@ class FakeCatalog extends Node:
 	func is_pending(_n: String) -> bool:
 		return false
 	func texture(_n: String, _size: String = "normal") -> Texture2D:
-		return null
-	func printing_texture(_id: String, _url: String, _size: String = "normal") -> Texture2D:
-		return null
+		return default_tex
+	var print_tex: Texture2D = null
+	var default_tex: Texture2D = null
+	var print_ids: Array = []
+	func printing_texture(id: String, _url: String, _size: String = "normal") -> Texture2D:
+		print_ids.append(id)
+		return print_tex
 	func placeholder() -> Texture2D:
 		return null
 
@@ -113,7 +117,6 @@ func _editor(back: Dictionary = {}) -> DeckEditor:
 	e.search = search
 	e.legality = legality
 	e.save_delay = 0.05
-	e.quit = func() -> void: pass
 	add_child_autofree(e)
 	await e.open("d1", back)
 	await wait_process_frames(2)
@@ -224,6 +227,38 @@ func test_change_printing_sets_printing() -> void:
 	await wait_process_frames(3)
 	picker.choose("")
 	assert_eq(card.printing, "")
+
+
+## Fix finale (I3): la stampa scelta si vede nelle pile e nella galleria (`printing_texture` con lo
+## `scryfallId` della stampa); le stampe si chiedono una volta per nome, nel frattempo l'immagine
+## predefinita.
+func test_chosen_printing_shown_in_piles() -> void:
+	catalog.default_tex = PlaceholderTexture2D.new()
+	catalog.print_tex = PlaceholderTexture2D.new()
+	search.prints["Llanowar Elves"] = [
+		{"id": "s1", "set": "dom", "set_name": "Dominaria", "collector_number": "168", "printing": "dom:168",
+			"image": "https://cards.scryfall.io/normal/a.jpg"},
+		{"id": "s2", "set": "m19", "set_name": "Core Set 2019", "collector_number": "314", "printing": "m19:314",
+			"image": "https://cards.scryfall.io/normal/b.jpg"}]
+	var e: DeckEditor = await _editor()
+	e.draft().set_printing("Llanowar Elves", "m19:314")
+	await wait_process_frames(2)
+	var col := e.piles().column_with("Llanowar Elves")
+	var card: DeckCard = col.cards.filter(func(c: DeckCard) -> bool: return c.name == "Llanowar Elves")[0]
+	await wait_process_frames(3)
+	assert_eq(search.printing_calls, ["Llanowar Elves"], "una richiesta per nome")
+	assert_eq(col.texture_of.call(card), catalog.print_tex)
+	assert_eq(catalog.print_ids[-1], "s2")
+	var other: DeckCard = e.draft().cards("main").filter(func(c: DeckCard) -> bool: return c.name != "Llanowar Elves")[0]
+	assert_eq(col.texture_of.call(other), catalog.default_tex, "senza stampa: l'immagine del nome")
+	e.piles().set_layout("gallery")
+	await wait_process_frames(2)
+	col = e.piles().column_with("Llanowar Elves")
+	assert_eq(col.texture_of.call(col.cards[0]), catalog.print_tex)
+	assert_eq(search.printing_calls, ["Llanowar Elves"])
+	# Stampa non ancora pronta (segnaposto): l'immagine predefinita.
+	catalog.print_tex = null
+	assert_eq(col.texture_of.call(col.cards[0]), catalog.default_tex)
 
 
 func test_set_cover() -> void:

@@ -178,6 +178,19 @@ func test_validate_cached_for_a_minute() -> void:
 	assert_eq(_reqs(VALIDATE).size(), 2)
 
 
+## Fix finale: la cache condivisa non cresce senza limite: gli scaduti escono a ogni inserimento
+## e oltre `CACHE_MAX` escono i più vecchi.
+func test_cache_drops_expired_and_is_bounded() -> void:
+	for i in DeckLegality.CACHE_MAX + 5:
+		legality._cache_put("k%d" % i, {"legal": true})
+		now += 0.5
+	assert_eq(DeckLegality.cache_size(), DeckLegality.CACHE_MAX)
+	assert_false(DeckLegality._cache.has("k0"), "il più vecchio esce")
+	now += DeckLegality.CACHE_SECS
+	legality._cache_put("fresh", {"legal": true})
+	assert_eq(DeckLegality.cache_size(), 1, "gli scaduti escono")
+
+
 func test_validate_falls_back_on_404() -> void:
 	server.set_route(VALIDATE, 404, "{\"error\":\"Not found\"}", JSON_H)
 	var fb := "/api/forge/formats/Pauper/validate-deck"

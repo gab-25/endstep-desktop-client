@@ -20,6 +20,8 @@ const VALIDATE_DELAY := 0.6
 const CACHE_SECS := 60.0
 const SITE_FORMATS := ["Standard", "Pioneer", "Modern", "Legacy", "Vintage", "Pauper", "Premodern"]
 const MAX_NAME := 200
+## Verdetti tenuti al massimo (i più vecchi escono); gli scaduti si tolgono a ogni inserimento.
+const CACHE_MAX := 32
 const CHECK_ERROR := "Legality could not be checked."
 
 ## Iniettabili (test). Senza `api` si usa `Session.api`.
@@ -142,11 +144,32 @@ func _send(req: Dictionary) -> void:
 	if latest:
 		var result := _to_result(req["format"], by_format)
 		if result["legal"] != null:
-			_cache[req["key"]] = {"at": _now(), "result": result}
+			_cache_put(req["key"], result)
 		verdict.emit(result)
 	if _waiting:
 		_waiting = false
 		_on_timer()
+
+
+## Mette un verdetto in cache togliendo gli scaduti e, oltre `CACHE_MAX`, i più vecchi.
+func _cache_put(key: String, result: Dictionary) -> void:
+	var t := _now()
+	for k in _cache.keys():
+		if t - float(_cache[k]["at"]) >= CACHE_SECS:
+			_cache.erase(k)
+	_cache.erase(key)
+	_cache[key] = {"at": t, "result": result}
+	while _cache.size() > CACHE_MAX:
+		var oldest: Variant = null
+		for k in _cache:
+			if oldest == null or float(_cache[k]["at"]) < float(_cache[oldest]["at"]):
+				oldest = k
+		_cache.erase(oldest)
+
+
+## Numero di verdetti in cache (test).
+static func cache_size() -> int:
+	return _cache.size()
 
 
 ## Ripiego del sito su 404: `POST /api/forge/formats/{formato}/validate-deck`, qui solo per il

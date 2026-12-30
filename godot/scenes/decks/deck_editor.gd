@@ -33,9 +33,6 @@ const GREEN := Color("#7ee06a")
 const LINE := Color(1, 1, 1, 0.09)
 const SAVE_DELAY := 0.5
 const NAME_MAX := 200
-## Alla chiusura della finestra il salvataggio in corso ha al massimo questo tempo (come il
-## `beforeunload` del sito, che manda il flush e lascia uscire).
-const QUIT_WAIT := 3.0
 
 ## Iniettabili (test, strumenti); se null, gli autoload. `shell` ha `show_screen`,
 ## `current_screen` e `show_toast`.
@@ -68,12 +65,12 @@ var _shown_gen := -1
 ## Ultimo "Try again" rimandato da `Decks.retry_save` (editor riaperto dopo un errore): a
 ## salvataggio riuscito la vista prende la versione del server.
 var _remote_retry := false
-## Chiusura della finestra in attesa della fine del salvataggio.
-var _quitting := false
-## Iniettabili (test): uscita dal client e attesa massima del salvataggio alla chiusura.
-var quit: Callable = func() -> void: get_tree().quit()
-var quit_wait := QUIT_WAIT
 var _render_queued := false
+## Stampe per nome lette per mostrare la stampa scelta nelle pile, nomi già chiesti e `scryfallId`
+## delle stampe mostrate (per `texture_ready`).
+var _printing_art: Dictionary = {}
+var _printing_asked: Dictionary = {}
+var _printing_ids: Dictionary = {}
 
 var _timer: Timer
 var _cover: TextureRect
@@ -124,7 +121,7 @@ func _ready() -> void:
 	_build()
 	if decks != null:
 		for pair in [["deck_saved", _on_saved], ["save_failed", _on_save_failed], ["deck_deleted", _on_deleted],
-				["put_saved", _on_put_saved]]:
+				["put_saved", _on_put_saved], ["closing", _on_app_closing]]:
 			if decks.has_signal(pair[0]):
 				decks.connect(pair[0], pair[1])
 	if catalog != null:
@@ -309,7 +306,7 @@ func _build() -> void:
 	_piles = DeckPiles.new()
 	_piles.card_menu.connect(open_card_menu)
 	_piles.settings = settings
-	_piles.texture_of = _card_texture
+	_piles.texture_of = _pile_texture
 	_piles.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_piles.size_flags_stretch_ratio = 0.57
 	body.add_child(_piles)
@@ -671,6 +668,45 @@ func _card_texture(card_name: String, size: String = "normal") -> Texture2D:
 	return t
 
 
+## Immagine di una carta del deck nelle pile e nella galleria: la stampa scelta (`setCode` e
+## `collectorNumber`), con l'immagine delle stampe di `CardSearch` (cache condivisa; la prima volta
+## una `GET /api/cards/printings` per nome, al massimo una per apertura dell'editor); finché non è
+## pronta, l'immagine predefinita del nome.
+func _pile_texture(card: DeckCard) -> Texture2D:
+	if card == null:
+		return null
+	if card.printing != "" and catalog != null and catalog.has_method("printing_texture"):
+		var p := _printing_item(card.name, card.printing)
+		if not p.is_empty() and str(p.get("id", "")) != "":
+			_printing_ids[str(p["id"])] = true
+			var t: Texture2D = catalog.printing_texture(str(p["id"]), str(p.get("image", "")), "normal")
+			if t != null and not (catalog.has_method("placeholder") and t == catalog.placeholder()):
+				return t
+	return _card_texture(card.name)
+
+
+func _printing_item(card_name: String, printing: String) -> Dictionary:
+	if not _printing_art.has(card_name):
+		_load_printing_art(card_name)
+		return {}
+	for p in _printing_art[card_name]:
+		if p is Dictionary and str(p.get("printing", "")) == printing:
+			return p
+	return {}
+
+
+func _load_printing_art(card_name: String) -> void:
+	if _printing_asked.has(card_name) or search == null or not search.has_method("printings"):
+		return
+	_printing_asked[card_name] = true
+	var items: Variant = await search.printings(card_name)
+	if not is_instance_valid(self) or _closed:
+		return
+	_printing_art[card_name] = items if items is Array else []
+	if _piles != null:
+		_piles.redraw_cards()
+
+
 func _queue_render() -> void:
 	if _render_queued:
 		return
@@ -688,7 +724,9 @@ func _on_info_ready(card_name: String) -> void:
 func _on_texture_ready(card_name: String, _size: String) -> void:
 	if _draft == null:
 		return
-	if _draft.copies(card_name, "main") > 0:
+	# `card_name` è lo `scryfallId` per le immagini delle stampe.
+	if _draft.copies(card_name, "main") > 0 or _draft.copies(card_name, "sideboard") > 0 \
+			or _printing_ids.has(card_name):
 		_piles.redraw_cards()
 	if card_name == _cover_name(_draft.deck()):
 		_queue_render()
@@ -856,37 +894,11 @@ func is_closed() -> bool:
 
 # --- chiusura della finestra --------------------------------------------------------------------
 
-func _enter_tree() -> void:
-	# La chiusura passa da qui (`_notification`) finché l'editor è aperto: prima il salvataggio.
-	get_tree().auto_accept_quit = false
-
-
-func _exit_tree() -> void:
-	get_tree().auto_accept_quit = true
-
-
-func _notification(what: int) -> void:
-	if what == NOTIFICATION_WM_CLOSE_REQUEST:
-		_on_close_request()
-
-
-## Chiusura della finestra: flush delle modifiche e attesa della risposta del `PUT`, al massimo
-## `quit_wait` secondi; poi si esce comunque (un errore resta in `Decks`, non si ritenta).
-func _on_close_request() -> void:
-	if _quitting:
-		return
-	_quitting = true
-	before_leave()
-	var t0 := Time.get_ticks_msec()
-	while _pending_save() and (Time.get_ticks_msec() - t0) / 1000.0 < quit_wait:
-		await get_tree().process_frame
-	quit.call()
-
-
-func _pending_save() -> bool:
-	if _closed or _failed:
-		return false
-	return _awaiting or (decks != null and decks.has_method("is_saving") and decks.is_saving(deck_id))
+## Chiusura dell'app (`Decks.closing`, il coordinatore unico): le modifiche in sospeso partono
+## subito; l'attesa delle risposte e l'uscita sono di `Decks`.
+func _on_app_closing() -> void:
+	if not _closed:
+		before_leave()
 
 
 # --- azioni -------------------------------------------------------------------------------------

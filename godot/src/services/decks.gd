@@ -7,7 +7,15 @@ extends Node
 ## un solo `PUT` successivo con il contenuto più recente. Un errore lascia il deck "non salvato"
 ## (`is_dirty`) e non si ripete da solo: riprova solo `retry_save` (o un nuovo `save`). Il `PUT`
 ## porta solo i campi cambiati rispetto all'ultima versione nota del server, come il sito.
-## Il ritardo di 500 ms dopo l'ultima modifica (U6) è dell'editor, non di questo servizio.
+## Il ritardo di 500 ms dopo l'ultima modifica (U6) è dell'editor; qui c'è quello che il sito
+## riarma dopo un `PUT` riuscito con altre modifiche in coda (`REQUEUE_DELAY`).
+##
+## Chiusura dell'app (`NOTIFICATION_WM_CLOSE_REQUEST`, unico coordinatore, con
+## `auto_accept_quit` false): `closing` fa salvare l'editor aperto, le eliminazioni in attesa di
+## deck e cartelle partono subito (come `pagehide` del sito con `keepalive`; un deck con un `PUT`
+## in volo aspetta la sua risposta), poi si esce quando tutto ha risposto o dopo `close_wait`
+## secondi. Le stesse eliminazioni partono lasciando la schermata Decks (`flush_pending_deletes`)
+## e all'uscita dall'account (`Session.leaving`, con il jar di prima).
 
 signal list_changed()
 signal deck_saved(id: String)
@@ -23,6 +31,8 @@ signal delete_failed(id: String, message: String)
 signal folder_deleted(id: String)
 ## Il `DELETE` della cartella è fallito: la cartella torna con i suoi deck.
 signal folder_delete_failed(id: String, message: String)
+## Chiusura dell'app in corso: chi ha modifiche in sospeso (l'editor) le salva subito.
+signal closing()
 
 ## Finestra dell'annulla: il sito rimanda il `DELETE` di 60 s (`Notice`, `E=6e4`, anche la
 ## finestra di Ctrl+Z), il toast con "Undo" resta 8 s (`UNDO_TOAST_SECS`, per la UI).
@@ -30,10 +40,18 @@ const UNDO_SECS := 60.0
 const UNDO_TOAST_SECS := 8.0
 ## Campi che il `PUT /api/decks/{id}` accetta (U2). `folderId` passa da `PATCH`, la copertina pure.
 const PUT_FIELDS := ["name", "format", "formatId", "cards", "sideboard", "commanders", "companion"]
+## Dopo un `PUT` riuscito con altre modifiche in coda il sito riarma il suo ritardo di 500 ms.
+const REQUEUE_DELAY := 0.5
+## Attesa massima delle risposte alla chiusura dell'app, poi si esce comunque.
+const CLOSE_WAIT := 2.0
 
 ## Iniettabili (test). Senza `api` si usa `Session.api`.
 var api: ApiClient = null
 var clock: Callable = func() -> float: return Time.get_ticks_msec() / 1000.0
+## Iniettabili (test): uscita dal client, attesa massima alla chiusura e ritardo del `PUT` in coda.
+var quit: Callable = func() -> void: get_tree().quit()
+var close_wait := CLOSE_WAIT
+var requeue_delay := REQUEUE_DELAY
 
 var decks: Array[Deck] = []
 ## `{id, name, parent_id}` (`parent_id` "" in cima).
@@ -65,30 +83,74 @@ var _formats_at := -1.0
 var _formats_loading := false
 ## Ultima legalità dell'elenco (`GET /api/decks/legality`): {key, at, data}.
 var _legality: Dictionary = {}
+## `DELETE` di deck e cartelle partiti e senza risposta (la chiusura li aspetta).
+var _deletes_in_flight := 0
+var _closing := false
+var _quit_done := false
 
 
 func _ready() -> void:
 	var s := get_node_or_null("/root/Session")
 	if s != null and s != self and s.has_signal("signed_out"):
 		s.signed_out.connect(_on_signed_out)
+		if s.has_signal("leaving"):
+			s.leaving.connect(_on_leaving)
+	# La chiusura della finestra passa sempre da qui (`_on_close_request`), anche fuori dall'editor.
+	get_tree().auto_accept_quit = false
 
 
 func _notification(what: int) -> void:
-	# All'uscita un'eliminazione in attesa non parte: il deck resta, che è il caso sicuro. Le
-	# eliminazioni in attesa si annullano (i deck tornano nell'elenco), così se la chiusura viene
-	# annullata non resta nessun deck sparito ma non eliminato. I salvataggi non si toccano: il
-	# flush dell'editor all'uscita deve partire.
-	if what == NOTIFICATION_WM_CLOSE_REQUEST or what == NOTIFICATION_EXIT_TREE:
-		if _deleting.is_empty() and _folder_deleting.is_empty():
-			return
-		for id in _deleting.keys():
-			_restore(_deleting[id])
-		_deleting.clear()
-		for id in _folder_deleting.keys():
-			_restore_folder(_folder_deleting[id])
-		_folder_deleting.clear()
-		if what == NOTIFICATION_WM_CLOSE_REQUEST:
-			list_changed.emit()
+	if what == NOTIFICATION_WM_CLOSE_REQUEST:
+		_on_close_request()
+
+
+## Chiusura dell'app: salvataggio dell'editor, eliminazioni in attesa inviate subito, attesa delle
+## risposte (al massimo `close_wait` secondi) e un solo `quit`. Una seconda richiesta di chiusura
+## durante l'attesa non fa nulla; l'uscita non dipende dalla schermata aperta.
+func _on_close_request() -> void:
+	if _closing:
+		return
+	_closing = true
+	var deadline := Time.get_ticks_msec() + int(close_wait * 1000.0)
+	# Rete di sicurezza: si esce comunque poco dopo il limite.
+	get_tree().create_timer(close_wait + 0.5, true, false, true).timeout.connect(_quit_once)
+	closing.emit()
+	flush_pending_deletes()
+	while _close_busy() and Time.get_ticks_msec() < deadline:
+		await get_tree().process_frame
+	_quit_once()
+
+
+func _quit_once() -> void:
+	if _quit_done:
+		return
+	_quit_done = true
+	quit.call()
+
+
+## true finché un salvataggio o un'eliminazione aspettano la risposta del server.
+func _close_busy() -> bool:
+	if not _saving.is_empty() or _deletes_in_flight > 0:
+		return true
+	if not _deleting.is_empty() or not _folder_deleting.is_empty():
+		return true
+	for id in _want:
+		if not _failed.has(id) and not _gone.has(id):
+			return true
+	return false
+
+
+## Manda subito le eliminazioni in attesa di deck e cartelle (fine della finestra dell'annulla).
+## Senza `client`, un deck con un `PUT` in volo aspetta la sua risposta; con `client` (uscita
+## dall'account, il jar di prima) parte subito anche lui.
+func flush_pending_deletes(client: ApiClient = null) -> void:
+	for id in _folder_deleting.keys():
+		_send_folder_delete(id, client)
+	for id in _deleting.keys():
+		if client == null and _saving.has(id):
+			_deleting[id]["at"] = -INF
+		else:
+			_send_delete(id, client)
 
 
 func _process(_dt: float) -> void:
@@ -301,6 +363,16 @@ func _pump(id: String) -> void:
 		if r.data is Dictionary and Card.to_str(r.data.get("id")) == id:
 			_replace_entry(Deck.from_dict(r.data))
 		put_saved.emit(id)
+		if _want.has(id) and not _closing:
+			# Come il sito: il PUT in coda parte dopo un nuovo ritardo (le modifiche di questo
+			# intervallo si accorpano); alla chiusura dell'app parte subito.
+			_saving[id] = true
+			var until := Time.get_ticks_msec() + int(requeue_delay * 1000.0)
+			while Time.get_ticks_msec() < until and not _closing:
+				await get_tree().process_frame
+				if gen != _gen:
+					return
+			_saving.erase(id)
 	if _failed.has(id) or _gone.has(id):
 		return
 	if _dirty.has(id) and not _want.has(id):
@@ -343,15 +415,18 @@ func undo_delete(id: String) -> bool:
 	return true
 
 
-func _send_delete(id: String) -> void:
+func _send_delete(id: String, client: ApiClient = null) -> void:
 	var p: Dictionary = _deleting[id]
 	_deleting.erase(id)
 	_gone[id] = true
 	var gen := _gen
-	var a := _api()
+	var a := client if client != null else _api()
 	var r: ApiResult = null
 	if a != null:
+		_deletes_in_flight += 1
 		r = await a.request(HTTPClient.METHOD_DELETE, "/api/decks/" + id.uri_encode())
+		if gen == _gen:
+			_deletes_in_flight -= 1
 	if gen != _gen:
 		return
 	if r != null and r.ok:
@@ -502,7 +577,7 @@ func move_folder(id: String, parent_id: String) -> bool:
 
 ## Come i deck (`removeFolder` del sito, stessa finestra `UNDO_SECS`): la cartella e le sue
 ## sottocartelle spariscono subito, i loro deck restano senza cartella, il `DELETE` parte alla
-## fine della finestra. All'uscita dal client l'eliminazione si annulla.
+## fine della finestra (o prima: chiusura dell'app, uscita da Decks o dall'account).
 func delete_folder_with_undo(id: String) -> void:
 	var i := _folder_index(id)
 	if i < 0 or _folder_deleting.has(id):
@@ -563,15 +638,18 @@ func _restore_folder(p: Dictionary) -> void:
 			d.folder_id = m["folder_id"]
 
 
-func _send_folder_delete(id: String) -> void:
+func _send_folder_delete(id: String, client: ApiClient = null) -> void:
 	var p: Dictionary = _folder_deleting[id]
 	_folder_deleting.erase(id)
 	_folder_gone[id] = p
 	var gen := _gen
-	var a := _api()
+	var a := client if client != null else _api()
 	var r: ApiResult = null
 	if a != null:
+		_deletes_in_flight += 1
 		r = await a.request(HTTPClient.METHOD_DELETE, "/api/folders/" + id.uri_encode())
+		if gen == _gen:
+			_deletes_in_flight -= 1
 	if gen != _gen:
 		return
 	if r != null and r.ok:
@@ -893,8 +971,15 @@ static func _folder(f: Dictionary) -> Dictionary:
 		"parent_id": Card.to_str(f.get("parentId"))}
 
 
+## Uscita dall'account (`Session.leaving`, prima che il jar cambi): le eliminazioni in attesa
+## partono subito con `client`, che ha il jar dell'utente che esce. Gli esiti si scartano.
+func _on_leaving(client: ApiClient) -> void:
+	flush_pending_deletes(client)
+
+
 func _on_signed_out() -> void:
-	# Nessun DELETE in attesa parte per un altro utente: i deck restano.
+	# Le eliminazioni in attesa sono già partite su `leaving` (uscita volontaria); con la sessione
+	# scaduta o revocata non c'è più nessuno a cui mandarle.
 	decks.clear()
 	folders.clear()
 	loaded_at = -1.0
@@ -903,6 +988,7 @@ func _on_signed_out() -> void:
 	_dirty.clear()
 	_failed.clear()
 	_saving.clear()
+	_deletes_in_flight = 0
 	_deleting.clear()
 	_folder_deleting.clear()
 	_folder_gone.clear()

@@ -40,6 +40,8 @@ class FakeDecks extends Node:
 				decks.remove_at(i)
 				break
 		list_changed.emit()
+	func flush_pending_deletes() -> void:
+		calls.append(["flush"])
 	func undo_delete(id: String) -> bool:
 		calls.append(["undo", id])
 		if not pending.has(id):
@@ -555,3 +557,12 @@ func test_legality_failed_refetch_rearms() -> void:
 	await wait_seconds(2.3)
 	assert_eq(decks.legality_calls.size(), 3, "pending 0: basta")
 	assert_not_null(s)
+
+
+## Fix finale (I6): lasciando Decks le eliminazioni in attesa partono subito, come il sito.
+func test_before_leave_flushes_pending_deletes() -> void:
+	var s := _screen()
+	await wait_process_frames(2)
+	assert_false(decks.calls.has(["flush"]))
+	s.before_leave()
+	assert_eq(decks.calls.filter(func(c): return c == ["flush"]).size(), 1)

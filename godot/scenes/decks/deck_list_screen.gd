@@ -193,8 +193,12 @@ func _need_catalog() -> void:
 		decks.format_catalog()
 
 
+## Lasciando Decks le eliminazioni in attesa partono subito, come lo smontaggio della pagina del
+## sito (`DecksPage`: i `DELETE` in sospeso si eseguono all'uscita e su `pagehide`).
 func before_leave() -> void:
 	_close_popups()
+	if decks != null and decks.has_method("flush_pending_deletes"):
+		decks.flush_pending_deletes()
 
 
 func _close_popups() -> void:

@@ -32,6 +32,8 @@ class FakeDecks extends Node:
 	func rename(id: String, n: String) -> bool:
 		renames.append([id, n])
 		return true
+	func undo_delete(_id: String) -> bool:
+		return false
 	func fetch(id: String) -> Deck:
 		fetches += 1
 		await get_tree().process_frame
@@ -313,7 +315,6 @@ func test_failure_returns_to_last_successful_put() -> void:
 	e.legality = DeckFakes.FakeLegality.new()
 	e.shell = shell
 	e.save_delay = 0.05
-	e.quit = func() -> void: pass
 	add_child_autofree(e)
 	await e.open("d1")
 	server.held[path] = true
@@ -352,7 +353,7 @@ func test_failure_after_leaving_shows_toast_and_reopens_not_saved() -> void:
 	var notes := shell.get_node_or_null(DeckToasts.NODE_NAME) as DeckToasts
 	assert_not_null(notes)
 	var last: Array = shell.actions[-1]
-	assert_eq(last[0], tr("Not saved"))
+	assert_eq(last[0], tr("Not saved") + "\nCouldn't save the deck: 500", "con il motivo")
 	assert_eq(last[1], tr("Open"))
 	(last[2] as Callable).call()
 	assert_eq(shell.opened, ["d1"])
@@ -372,6 +373,49 @@ func test_failure_after_leaving_shows_toast_and_reopens_not_saved() -> void:
 	decks.finish(false)
 	assert_eq(shell.actions.size(), toasts_before)
 	assert_eq(e2.status_text(), tr("Not saved"))
+
+
+## Fix finale (I4): "Not saved · deck" è uno per deck e si chiude quando un salvataggio di quel deck
+## riesce (`deck_saved` o `put_saved`); il toast "Deleted" si chiude quando il DELETE è riuscito.
+class ToastShell extends Node:
+	var current_deck_id := ""
+	var made: Array = []
+	func show_toast(text: String, a: String = "", c: Callable = Callable(), s: float = 5.0) -> ShellToast:
+		var t := ShellToast.new(text, a, c, s)
+		add_child(t)
+		made.append(t)
+		return t
+	func open_deck(_id: String) -> void:
+		pass
+	func game_open() -> bool:
+		return false
+
+
+func test_not_saved_toast_closes_after_success() -> void:
+	var sh := ToastShell.new()
+	add_child_autofree(sh)
+	var d1 := Deck.from_dict({"id": "d1", "name": "Elves"})
+	decks.decks = [d1] as Array[Deck]
+	var notes := DeckToasts.of(sh, decks)
+	decks.save_failed.emit("d1", "Couldn't save the deck: 500")
+	assert_eq(sh.made.size(), 1)
+	var t: ShellToast = sh.made[0]
+	assert_eq(t.text(), tr("Not saved") + " · Elves\nCouldn't save the deck: 500")
+	decks.save_failed.emit("d1", "Couldn't save the deck: 502")
+	assert_true(t.is_dismissed(), "uno per deck: il vecchio si chiude")
+	var t2: ShellToast = sh.made[1]
+	decks.put_saved.emit("d2")
+	assert_false(t2.is_dismissed(), "un altro deck non lo chiude")
+	decks.deck_saved.emit("d1")
+	assert_true(t2.is_dismissed())
+	decks.save_failed.emit("d1", "x")
+	decks.put_saved.emit("d1")
+	assert_true((sh.made[2] as ShellToast).is_dismissed())
+	# "Deleted X." con Undo: si chiude a DELETE riuscito (l'Undo non può più nulla).
+	var del := notes.deck_deleted("d1", "Elves")
+	assert_not_null(del)
+	decks.deck_deleted.emit("d1")
+	assert_true(del.is_dismissed())
 
 
 ## Review: deck eliminato con una partita sopra l'editor: la partita resta, l'editor si chiude.
@@ -404,34 +448,70 @@ func test_rename_undo_after_leaving() -> void:
 	assert_eq(decks.renames, [["d1", "Elves"]])
 
 
-## Review: chiusura della finestra con modifiche in attesa: flush e attesa del PUT (massimo
-## `quit_wait`), poi l'uscita.
-func test_close_request_flushes_and_waits() -> void:
+## Fix finale: la chiusura passa da `Decks` (coordinatore unico): `closing` fa salvare l'editor.
+func test_app_closing_flushes_editor() -> void:
+	decks.add_user_signal("closing")
 	var e: DeckEditor = await _editor()
-	var quits := [0]
-	e.quit = func() -> void: quits[0] += 1
-	assert_false(get_tree().auto_accept_quit, "la chiusura passa dall'editor")
 	_plus(e, "Forest")
-	e.notification(Node.NOTIFICATION_WM_CLOSE_REQUEST)
+	assert_eq(decks.saves.size(), 0, "ancora nel ritardo")
+	decks.emit_signal("closing")
 	assert_eq(decks.saves.size(), 1, "flush subito")
-	await wait_process_frames(3)
-	assert_eq(quits[0], 0, "aspetta la risposta")
-	decks.finish(true)
-	await wait_process_frames(3)
-	assert_eq(quits[0], 1)
-	# Senza risposta: esce dopo l'attesa massima.
-	var e2: DeckEditor = await _editor()
-	e2.quit = func() -> void: quits[0] += 1
-	e2.quit_wait = 0.1
-	_plus(e2, "Forest")
-	e2.notification(Node.NOTIFICATION_WM_CLOSE_REQUEST)
-	await wait_seconds(0.3)
-	assert_eq(quits[0], 2)
+
+
+## Fix finale (I1): editor aperto con una modifica e un altro deck in attesa di eliminazione.
+## Alla chiusura partono PUT e DELETE, si esce una sola volta dopo entrambe le risposte, anche se
+## nel frattempo la schermata cambia e arriva un secondo clic di chiusura. Decks vero.
+func test_close_with_editor_and_pending_delete_quits_once() -> void:
+	var fix: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(FIX))
+	var server := FakeHttpServer.new()
+	add_child_autofree(server)
+	server.start()
+	var client := ApiClient.new()
+	add_child_autofree(client)
+	client.base_url = server.url()
+	var real: Node = load("res://src/services/decks.gd").new()
+	real.api = client
+	var quits := [0]
+	real.quit = func() -> void: quits[0] += 1
+	add_child_autofree(real)
+	var jh := ["Content-Type: application/json"]
+	server.set_route("/api/decks", 200, JSON.stringify([{"id": "d2", "name": "Other"}]), jh)
+	server.set_route("/api/folders", 200, "{\"folders\":[]}", jh)
+	await real.load_list()
+	server.set_route_seq("/api/decks/d1", [
+		{"status": 200, "body": JSON.stringify(fix["deck"]), "headers": jh},
+		{"status": 200, "body": JSON.stringify({"id": "d1", "name": "Elves"}), "headers": jh}])
+	server.set_route("/api/decks/d2", 204, "")
+	var e := DeckEditor.new()
+	e.decks = real
+	e.catalog = catalog
+	e.search = DeckFakes.FakeSearch.new()
+	e.legality = DeckFakes.FakeLegality.new()
+	e.shell = shell
+	e.save_delay = 5.0
+	add_child(e)
+	await e.open("d1")
+	await wait_process_frames(2)
+	real.delete_with_undo("d2")
+	_plus(e, "Forest")
+	server.held["/api/decks/d1"] = true
+	server.held["/api/decks/d2"] = true
+	real.notification(Node.NOTIFICATION_WM_CLOSE_REQUEST)
+	await wait_until(func() -> bool: return server.requests.filter(func(r): return r["method"] == "PUT").size() == 1 \
+			and server.requests.filter(func(r): return r["method"] == "DELETE").size() == 1, 3.0)
+	# La schermata cambia durante l'attesa e arriva un altro clic di chiusura.
 	remove_child(e)
 	e.free()
-	remove_child(e2)
-	e2.free()
-	assert_true(get_tree().auto_accept_quit, "fuori dall'editor si esce come prima")
+	real.notification(Node.NOTIFICATION_WM_CLOSE_REQUEST)
+	server.release("/api/decks/d2")
+	await wait_seconds(0.2)
+	assert_eq(quits[0], 0, "aspetta anche il PUT")
+	server.release("/api/decks/d1")
+	await wait_until(func() -> bool: return quits[0] == 1, 3.0)
+	await wait_seconds(0.3)
+	assert_eq(quits[0], 1, "un solo quit")
+	assert_eq(server.requests.filter(func(r): return r["method"] == "PUT").size(), 1)
+	assert_eq(server.requests.filter(func(r): return r["method"] == "DELETE").size(), 1)
 
 
 ## Galleria: dopo un errore (replace) le tessere mostrano le copie della versione del server.

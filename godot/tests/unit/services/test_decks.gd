@@ -23,6 +23,7 @@ func before_each() -> void:
 	svc = DecksScript.new()
 	svc.api = client
 	svc.clock = func() -> float: return now
+	svc.quit = func() -> void: pass
 	add_child_autofree(svc)
 	watch_signals(svc)
 
@@ -294,23 +295,64 @@ func test_load_list_hides_pending_delete() -> void:
 	assert_eq(svc.decks.size(), 1)
 
 
-func test_pending_delete_not_sent_on_quit() -> void:
+## Decisione utente (fix finale): alla chiusura dell'app un'eliminazione in attesa parte subito,
+## come `pagehide` del sito; si esce una volta sola, dopo la risposta.
+func test_pending_delete_sent_on_close() -> void:
 	await _with_list()
-	server.set_route("/api/decks/" + DECK_ID, 204, "")
+	var path := "/api/decks/" + DECK_ID
+	server.set_route(path, 204, "")
+	server.held[path] = true
+	var quits := [0]
+	svc.quit = func() -> void: quits[0] += 1
 	svc.delete_with_undo(DECK_ID)
 	svc.notification(Node.NOTIFICATION_WM_CLOSE_REQUEST)
-	now += svc.UNDO_SECS + 10.0
+	await wait_until(func(): return _reqs("DELETE", path).size() == 1, 3.0)
+	assert_eq(_reqs("DELETE", path).size(), 1, "subito, senza aspettare i 60 s")
+	svc.notification(Node.NOTIFICATION_WM_CLOSE_REQUEST)
 	await wait_seconds(0.2)
-	assert_eq(_reqs("DELETE", "/api/decks/" + DECK_ID).size(), 0)
-	assert_signal_not_emitted(svc, "deck_deleted")
-	# Se la chiusura viene annullata il deck è ancora lì, non sparito senza essere eliminato.
-	assert_eq(svc.decks.size(), 1)
-	assert_false(svc.undo_delete(DECK_ID))
+	assert_eq(quits[0], 0, "aspetta la risposta")
+	assert_false(svc.undo_delete(DECK_ID), "niente più Undo")
+	server.release(path)
+	await wait_until(func(): return quits[0] == 1, 3.0)
+	assert_signal_emitted_with_parameters(svc, "deck_deleted", [DECK_ID])
+	await wait_seconds(0.2)
+	assert_eq(quits[0], 1, "un solo quit")
+	assert_eq(_reqs("DELETE", path).size(), 1)
+
+
+## Senza risposta si esce comunque dopo `close_wait`.
+func test_close_quits_after_wait_limit() -> void:
+	await _with_list()
+	var path := "/api/decks/" + DECK_ID
+	server.set_route(path, 204, "")
+	server.held[path] = true
+	var quits := [0]
+	svc.quit = func() -> void: quits[0] += 1
+	svc.close_wait = 0.2
+	svc.delete_with_undo(DECK_ID)
+	var flushes := [0]
+	svc.closing.connect(func() -> void: flushes[0] += 1)
+	svc.notification(Node.NOTIFICATION_WM_CLOSE_REQUEST)
+	assert_eq(flushes[0], 1, "closing fa salvare l'editor")
+	await wait_seconds(0.5)
+	assert_eq(quits[0], 1)
+	await wait_seconds(0.5)
+	assert_eq(quits[0], 1, "la rete di sicurezza non esce una seconda volta")
+
+
+## Chiusura senza nulla in sospeso: si esce subito.
+func test_close_without_pending_quits_at_once() -> void:
+	var quits := [0]
+	svc.quit = func() -> void: quits[0] += 1
+	svc.notification(Node.NOTIFICATION_WM_CLOSE_REQUEST)
+	await wait_process_frames(3)
+	assert_eq(quits[0], 1)
 
 
 func test_save_after_close_request_still_sent() -> void:
 	var path := "/api/decks/" + DECK_ID
 	server.set_route(path, 200, _fix("deck_put"), JSON_H)
+	svc.quit = func() -> void: pass
 	svc.notification(Node.NOTIFICATION_WM_CLOSE_REQUEST)
 	var d := _detail()
 	d.name = "flush on quit"
@@ -544,15 +586,130 @@ func test_delete_folder_with_undo() -> void:
 	assert_eq(svc.decks[0].folder_id, "")
 
 
-func test_pending_folder_delete_cancelled_on_quit() -> void:
+## Decisione utente: anche la cartella in attesa parte alla chiusura, e non torna nell'elenco.
+func test_pending_folder_delete_sent_on_close() -> void:
 	await _with_list()
+	var path := "/api/folders/" + FOLDER_ID
+	server.set_route(path, 204, "")
+	var quits := [0]
+	svc.quit = func() -> void: quits[0] += 1
 	svc.delete_folder_with_undo(FOLDER_ID)
 	svc.notification(Node.NOTIFICATION_WM_CLOSE_REQUEST)
-	assert_eq(svc.folders.filter(func(x): return x["id"] == FOLDER_ID).size(), 1)
-	assert_eq(svc.decks[0].folder_id, FOLDER_ID)
+	await wait_until(func(): return quits[0] == 1, 3.0)
+	assert_eq(_reqs("DELETE", path).size(), 1)
+	assert_true(svc.folders.filter(func(x): return x["id"] == FOLDER_ID).is_empty())
+	assert_signal_emitted_with_parameters(svc, "folder_deleted", [FOLDER_ID])
+
+
+## Un deck con il PUT in volo: alla chiusura il DELETE parte dopo la risposta del PUT, poi si esce.
+func test_close_waits_put_then_sends_delete() -> void:
+	await _with_list()
+	var path := "/api/decks/" + DECK_ID
+	server.set_route_seq(path, [
+		{"status": 200, "body": _fix("deck_put"), "headers": JSON_H},
+		{"status": 204, "body": "", "headers": []}])
+	server.held[path] = true
+	var quits := [0]
+	svc.quit = func() -> void: quits[0] += 1
+	var d := _detail()
+	d.name = "last edit"
+	svc.save(d)
+	await wait_until(func(): return _reqs("PUT", path).size() == 1, 3.0)
+	svc.delete_with_undo(DECK_ID)
+	svc.notification(Node.NOTIFICATION_WM_CLOSE_REQUEST)
+	await wait_seconds(0.2)
+	assert_eq(_reqs("DELETE", path).size(), 0, "aspetta il PUT")
+	server.release(path)
+	await wait_until(func(): return quits[0] == 1, 3.0)
+	assert_eq(_reqs("DELETE", path).size(), 1)
+	assert_signal_emitted_with_parameters(svc, "deck_deleted", [DECK_ID])
+
+
+## I6: lasciando Decks le eliminazioni in attesa partono subito, come lo smontaggio della pagina.
+func test_flush_pending_deletes_sends_now() -> void:
+	await _with_list()
+	server.set_route("/api/decks/" + DECK_ID, 204, "")
+	server.set_route("/api/folders/" + FOLDER_ID, 204, "")
+	svc.delete_with_undo(DECK_ID)
+	svc.delete_folder_with_undo(FOLDER_ID)
+	svc.flush_pending_deletes()
+	await wait_until(func(): return get_signal_emit_count(svc, "deck_deleted") == 1, 3.0)
+	assert_eq(_reqs("DELETE", "/api/decks/" + DECK_ID).size(), 1)
+	assert_eq(_reqs("DELETE", "/api/folders/" + FOLDER_ID).size(), 1)
+	assert_false(svc.undo_delete(DECK_ID))
 	now += svc.UNDO_SECS + 1.0
 	await wait_seconds(0.2)
-	assert_eq(_reqs("DELETE", "/api/folders/" + FOLDER_ID).size(), 0)
+	assert_eq(_reqs("DELETE", "/api/decks/" + DECK_ID).size(), 1, "una volta sola")
+
+
+## I1b: all'uscita dall'account le eliminazioni partono con il client di `leaving` (jar di chi
+## esce), prima di `signed_out`; gli esiti si scartano.
+func test_leaving_sends_pending_deletes_with_old_jar() -> void:
+	await _with_list()
+	server.set_route("/api/decks/" + DECK_ID, 204, "")
+	server.set_route("/api/folders/" + FOLDER_ID, 204, "")
+	var old := ApiClient.new()
+	old.base_url = server.url()
+	old.jar.store_from_headers(server.url("/"), PackedStringArray(["Set-Cookie: sid=old; Path=/"]))
+	add_child_autofree(old)
+	svc.delete_with_undo(DECK_ID)
+	svc.delete_folder_with_undo(FOLDER_ID)
+	svc._on_leaving(old)
+	svc._on_signed_out()
+	await wait_until(func(): return _reqs("DELETE", "/api/folders/" + FOLDER_ID).size() == 1 \
+			and _reqs("DELETE", "/api/decks/" + DECK_ID).size() == 1, 3.0)
+	assert_eq(_reqs("DELETE", "/api/decks/" + DECK_ID)[0]["headers"].get("cookie"), "sid=old")
+	assert_eq(_reqs("DELETE", "/api/folders/" + FOLDER_ID)[0]["headers"].get("cookie"), "sid=old")
+	await wait_seconds(0.2)
+	assert_eq(svc.decks.size(), 0)
+	assert_eq(svc._deletes_in_flight, 0)
+
+
+## I5: dopo un PUT riuscito con altre modifiche in coda, il successivo aspetta un nuovo ritardo
+## di 500 ms (come il sito), e le modifiche di quell'intervallo diventano un solo PUT.
+func test_queued_put_waits_requeue_delay() -> void:
+	var path := "/api/decks/" + DECK_ID
+	server.set_route(path, 200, _fix("deck_put"), JSON_H)
+	server.held[path] = true
+	var d := _detail()
+	d.name = "v1"
+	svc.save(d)
+	await wait_until(func(): return _reqs("PUT", path).size() == 1, 3.0)
+	d.name = "v2"
+	svc.save(d)
+	server.release(path)
+	await wait_until(func(): return get_signal_emit_count(svc, "put_saved") == 1, 3.0)
+	var t0 := Time.get_ticks_msec()
+	d.name = "v3"
+	svc.save(d)
+	assert_true(svc.is_saving(DECK_ID), "in attesa del ritardo")
+	await wait_until(func(): return _reqs("PUT", path).size() == 2, 3.0)
+	assert_gt(Time.get_ticks_msec() - t0, 350, "non subito")
+	assert_eq(_body(_reqs("PUT", path)[1])["name"], "v3", "una sola richiesta con l'ultima versione")
+	await wait_until(func(): return not svc.is_dirty(DECK_ID), 3.0)
+	assert_eq(_reqs("PUT", path).size(), 2)
+
+
+## Alla chiusura il PUT in coda non aspetta il ritardo.
+func test_close_skips_requeue_delay() -> void:
+	var path := "/api/decks/" + DECK_ID
+	server.set_route(path, 200, _fix("deck_put"), JSON_H)
+	server.held[path] = true
+	var quits := [0]
+	svc.quit = func() -> void: quits[0] += 1
+	svc.requeue_delay = 5.0
+	var d := _detail()
+	d.name = "v1"
+	svc.save(d)
+	await wait_until(func(): return _reqs("PUT", path).size() == 1, 3.0)
+	d.name = "v2"
+	svc.save(d)
+	server.release(path)
+	await wait_until(func(): return get_signal_emit_count(svc, "put_saved") == 1, 3.0)
+	svc.notification(Node.NOTIFICATION_WM_CLOSE_REQUEST)
+	await wait_until(func(): return quits[0] == 1, 3.0)
+	assert_eq(_reqs("PUT", path).size(), 2)
+	assert_false(svc.is_dirty(DECK_ID))
 
 
 # --- fix round 1 ---

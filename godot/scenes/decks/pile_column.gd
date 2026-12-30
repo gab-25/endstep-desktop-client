@@ -33,7 +33,8 @@ var card_w := 128.0
 var heading := true
 ## Chi riceve le modifiche (`add`, `remove`, `move`).
 var draft: DeckDraft = null
-## Callable(nome) -> Texture2D o null (immagine non ancora pronta).
+## Callable(DeckCard) -> Texture2D o null (immagine non ancora pronta): la stampa scelta della
+## carta, se c'è, altrimenti l'immagine predefinita del nome.
 var texture_of: Callable
 
 var _hover := -1
@@ -184,7 +185,7 @@ func _get_drag_data(at: Vector2) -> Variant:
 	var i := _index_at(at)
 	if i < 0 or draft == null:
 		return null
-	var tex := _tex(cards[i].name)
+	var tex := _tex(cards[i])
 	if tex != null:
 		var p := TextureRect.new()
 		p.texture = tex
@@ -237,8 +238,8 @@ func _card_y(i: int) -> float:
 	return i * strip_h()
 
 
-func _tex(card_name: String) -> Texture2D:
-	return texture_of.call(card_name) if texture_of.is_valid() else null
+func _tex(card: DeckCard) -> Texture2D:
+	return texture_of.call(card) if texture_of.is_valid() else null
 
 
 ## Rifà le carte (una `CardSlot` ciascuna, angoli arrotondati con lo shader delle carte): la
@@ -258,7 +259,7 @@ func _sync_slots() -> void:
 		s.hot = i == _hover
 		s.position = card_rect(i).position
 		s.size = card_rect(i).size
-		s.set_texture(_tex(cards[i].name))
+		s.set_texture(_tex(cards[i]))
 		s.queue_redraw_all()
 		move_child(s, i)
 	if _hover >= 0 and _hover < _slots.size():

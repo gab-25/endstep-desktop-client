@@ -10,6 +10,8 @@ const TIMEOUT_MS := 30000
 var base_url: String = "https://endstep.cc"
 var user_agent: String = "EndstepDesktop/0"
 var jar: CookieJar = CookieJar.new()
+## Richieste partite e senza esito.
+var in_flight := 0
 
 
 static func from_config(cfg: ClientConfig) -> ApiClient:
@@ -20,6 +22,13 @@ static func from_config(cfg: ClientConfig) -> ApiClient:
 
 
 func request(method: int, path: String, body: Variant = null, bearer: String = "") -> ApiResult:
+	in_flight += 1
+	var r := await _request(method, path, body, bearer)
+	in_flight -= 1
+	return r
+
+
+func _request(method: int, path: String, body: Variant, bearer: String) -> ApiResult:
 	var url := path if path.contains("://") else base_url.trim_suffix("/") + "/" + path.trim_prefix("/")
 	var u := CookieJar.parse_url(url)
 	var headers := PackedStringArray(["User-Agent: " + user_agent, "Accept: application/json"])

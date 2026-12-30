@@ -163,6 +163,36 @@ func test_logout_response_does_not_touch_new_jar() -> void:
 	assert_true(FileAccess.file_exists(jar_path))
 
 
+## Fix finale: `leaving` arriva prima che il jar cambi, con un client che ha il jar di chi esce;
+## il logout parte solo dopo la risposta delle scritture mandate lì.
+func test_logout_emits_leaving_before_jar_changes() -> void:
+	server.set_route("/api/auth/login", 200, USER, JSON_H + ["Set-Cookie: sid=zzz; Path=/"])
+	server.set_route("/api/auth/logout", 200, "{}", JSON_H)
+	server.set_route("/api/decks/d1", 204, "")
+	server.held["/api/decks/d1"] = true
+	await session.login("gab", "pw", true)
+	var seen := []
+	session.leaving.connect(func(c: ApiClient) -> void:
+		seen.append(session.user.is_empty())
+		c.request(HTTPClient.METHOD_DELETE, "/api/decks/d1"))
+	await session.logout()
+	assert_eq(seen, [false], "leaving prima di signed_out, una volta")
+	var t := 0.0
+	while not _requested("/api/decks/d1") and t < 3.0:
+		await get_tree().create_timer(0.05).timeout
+		t += 0.05
+	var del: Array = server.requests.filter(func(r): return r["path"] == "/api/decks/d1")
+	assert_eq(del[0]["headers"]["cookie"], "sid=zzz", "il jar di chi esce")
+	await get_tree().create_timer(0.3).timeout
+	assert_false(_requested("/api/auth/logout"), "il logout aspetta la risposta")
+	server.release("/api/decks/d1")
+	t = 0.0
+	while not _requested("/api/auth/logout") and t < 3.0:
+		await get_tree().create_timer(0.05).timeout
+		t += 0.05
+	assert_true(_requested("/api/auth/logout"))
+
+
 func _requested(path: String) -> bool:
 	for r in server.requests:
 		if r["path"] == path:

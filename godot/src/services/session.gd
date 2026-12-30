@@ -4,6 +4,10 @@ extends Node
 
 signal signed_in(user: Dictionary)
 signal signed_out()
+## Uscita volontaria dall'account (`logout`), prima che jar e socket cambino: `client` è un client
+## con una copia del jar dell'utente che esce, valido per `LEAVING_CLIENT_SECS`. Chi ha scritture
+## da completare (eliminazioni in attesa, la coda) le manda con lui, senza aspettare.
+signal leaving(client: ApiClient)
 ## Chiusura definitiva del socket (4426 build obsoleta, 4403 sessione revocata).
 signal fatal_close(code: int, reason: String)
 signal _refresh_done()
@@ -12,6 +16,10 @@ const JAR_PATH := "user://session.jar"
 
 ## Tentativi di recupero (refresh + riconnessione) di fila prima di uscire.
 const MAX_UNAUTH_STREAK := 3
+## Vita del client di `leaving`: oltre il timeout di `ApiClient` (30 s).
+const LEAVING_CLIENT_SECS := 35.0
+## Attesa massima delle scritture di `leaving` prima del `POST /api/auth/logout`.
+const LOGOUT_WAIT := 3.0
 
 ## Testi d'errore dell'accesso (si traducono con TranslationServer quando si usano).
 const MSG_WRONG := "Wrong username or password."
@@ -121,22 +129,31 @@ func logout() -> void:
 	if _logging_out:
 		return
 	_logging_out = true
-	if api != null and not api.jar.is_empty():
-		# Non atteso. Client dedicato con una copia del jar: la risposta (Set-Cookie di
-		# cancellazione) non deve finire nel jar di un eventuale nuovo accesso.
+	if api != null:
+		# Client dedicato con una copia del jar: le risposte (Set-Cookie di cancellazione) non
+		# devono finire nel jar di un eventuale nuovo accesso. Prima le scritture di chi esce
+		# (`leaving`), poi il logout; nessuna delle due si aspetta.
 		var c := ApiClient.new()
 		c.base_url = api.base_url
 		c.user_agent = api.user_agent
 		c.jar = api.jar.copy()
 		add_child(c)
-		_fire_logout(c)
+		get_tree().create_timer(LEAVING_CLIENT_SECS, true, false, true).timeout.connect(c.queue_free)
+		if not user.is_empty():
+			leaving.emit(c)
+		if not c.jar.is_empty():
+			_fire_logout(c)
 	_leave()
 	_logging_out = false
 
 
 func _fire_logout(c: ApiClient) -> void:
+	# Le scritture di `leaving` partono prima: il logout aspetta le loro risposte (al massimo
+	# `LOGOUT_WAIT` secondi), così non arrivano al server con la sessione già chiusa.
+	var t0 := Time.get_ticks_msec()
+	while c.in_flight > 0 and Time.get_ticks_msec() - t0 < int(LOGOUT_WAIT * 1000.0):
+		await get_tree().process_frame
 	await c.request(HTTPClient.METHOD_POST, "/api/auth/logout", {})
-	c.queue_free()
 
 
 func _finish_login(r: ApiResult, remember: bool) -> LoginResult:

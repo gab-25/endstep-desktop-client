@@ -3,8 +3,9 @@ extends Node
 ## Toast dell'elenco dei deck che devono vivere più della schermata: "Deleted <name>." con "Undo"
 ## per deck e cartelle, i loro errori e gli "Undo" delle altre azioni. È un figlio della Shell
 ## (`DeckToasts.of(shell, decks)`), non di `DeckListScreen`: lasciata Decks, un toast aperto
-## funziona ancora, si chiude se il deck o la cartella tornano da soli (chiusura annullata,
-## `DELETE` fallito) e un fallimento si mostra comunque.
+## funziona ancora, si chiude se il deck o la cartella tornano da soli (`DELETE` fallito) o se il
+## `DELETE` è già partito e riuscito (uscita da Decks: l'Undo non può più nulla), e un fallimento
+## si mostra comunque. "Not saved" resta per deck finché un salvataggio non riesce.
 
 const NODE_NAME := "DeckToasts"
 const UNDO_TOAST_SECS := 8.0
@@ -16,6 +17,7 @@ var _deck_toasts: Dictionary = {} # id -> ShellToast
 var _deck_names: Dictionary = {} # id -> nome, fino all'esito del DELETE
 var _folder_toasts: Dictionary = {}
 var _folder_names: Dictionary = {}
+var _save_toasts: Dictionary = {} # id -> ShellToast "Not saved"
 
 
 ## Il gestore della Shell `sh` (creato la prima volta).
@@ -38,7 +40,7 @@ func _ready() -> void:
 	decks.list_changed.connect(_on_list_changed)
 	for pair in [["deck_deleted", _on_deck_deleted], ["delete_failed", _on_delete_failed],
 			["folder_deleted", _on_folder_deleted], ["folder_delete_failed", _on_folder_delete_failed],
-			["save_failed", _on_save_failed]]:
+			["save_failed", _on_save_failed], ["deck_saved", _on_saved], ["put_saved", _on_saved]]:
 		if decks.has_signal(pair[0]):
 			decks.connect(pair[0], pair[1])
 
@@ -87,9 +89,10 @@ func undo_rename(editor: WeakRef, id: String, old_name: String) -> void:
 
 
 ## Salvataggio fallito di un deck il cui editor non si vede (lasciato con il flush in volo, o
-## coperto da una partita): il toast del sito "Not saved", con "Open" per riaprire l'editor, dove
-## c'è "Try again". Senza scadenza: le modifiche restano solo nel client.
-func _on_save_failed(id: String, _message: String) -> void:
+## coperto da una partita): il toast del sito "Not saved" con il motivo, e "Open" per riaprire
+## l'editor, dove c'è "Try again". Senza scadenza, uno per deck: si chiude quando un salvataggio
+## di quel deck riesce (`deck_saved`, `put_saved`).
+func _on_save_failed(id: String, message: String) -> void:
 	if id == "" or shell == null:
 		return
 	var visible_editor: bool = shell.get("current_deck_id") == id and not (shell.has_method("game_open") and shell.game_open())
@@ -102,11 +105,24 @@ func _on_save_failed(id: String, _message: String) -> void:
 			if d is Deck and d.id == id:
 				n = d.name
 	var text := "%s · %s" % [tr("Not saved"), n] if n != "" else tr("Not saved")
+	if message != "":
+		text += "\n" + message
+	_close_save_toast(id)
 	var open: Callable = shell.open_deck.bind(id) if shell.has_method("open_deck") else Callable()
-	if open.is_valid():
-		shell.show_toast(text, tr("Open"), open, 0.0)
-	else:
-		toast(text)
+	var t: Variant = shell.show_toast(text, tr("Open"), open, 0.0) if open.is_valid() else toast(text)
+	if t is ShellToast:
+		_save_toasts[id] = t
+
+
+func _on_saved(id: String) -> void:
+	_close_save_toast(id)
+
+
+func _close_save_toast(id: String) -> void:
+	var t: Variant = _save_toasts.get(id)
+	_save_toasts.erase(id)
+	if is_instance_valid(t) and t is ShellToast:
+		(t as ShellToast).dismiss()
 
 
 func deck_deleted(id: String, deck_name: String) -> ShellToast:
@@ -155,8 +171,15 @@ static func _close_back(toasts: Dictionary, present: Dictionary) -> void:
 
 
 func _on_deck_deleted(id: String) -> void:
+	_dismiss(_deck_toasts.get(id))
 	_deck_toasts.erase(id)
 	_deck_names.erase(id)
+	_close_save_toast(id)
+
+
+static func _dismiss(t: Variant) -> void:
+	if is_instance_valid(t) and t is ShellToast:
+		(t as ShellToast).dismiss()
 
 
 func _on_delete_failed(id: String, _message: String) -> void:
@@ -166,6 +189,7 @@ func _on_delete_failed(id: String, _message: String) -> void:
 
 
 func _on_folder_deleted(id: String) -> void:
+	_dismiss(_folder_toasts.get(id))
 	_folder_toasts.erase(id)
 	_folder_names.erase(id)
 
