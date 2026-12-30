@@ -105,7 +105,7 @@ impl Prepared {
         if !self.text.is_empty() && !c.text.contains(&self.text) {
             return false;
         }
-        if !self.format.is_empty() && !c.legal.iter().any(|f| *f == self.format) {
+        if !self.format.is_empty() && !c.legal.contains(&self.format) {
             return false;
         }
         true
