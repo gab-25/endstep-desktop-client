@@ -16,6 +16,10 @@ extends Node
 ## in volo aspetta la sua risposta), poi si esce quando tutto ha risposto o dopo `close_wait`
 ## secondi. Le stesse eliminazioni partono lasciando la schermata Decks (`flush_pending_deletes`)
 ## e all'uscita dall'account (`Session.leaving`, con il jar di prima).
+##
+## Resta GDScript per code, eliminazioni con annulla, chiusura e segnali; le regole pure (campi e
+## diff del `PUT`, nomi delle copie, cartelle, sottoalberi, riordino) sono nel core Rust
+## (`DecksCore`).
 
 signal list_changed()
 signal deck_saved(id: String)
@@ -39,7 +43,7 @@ signal closing()
 const UNDO_SECS := 60.0
 const UNDO_TOAST_SECS := 8.0
 ## Campi che il `PUT /api/decks/{id}` accetta (U2). `folderId` passa da `PATCH`, la copertina pure.
-const PUT_FIELDS := ["name", "format", "formatId", "cards", "sideboard", "commanders", "companion"]
+static var PUT_FIELDS: Array = DecksCore.put_field_names()
 ## Dopo un `PUT` riuscito con altre modifiche in coda il sito riarma il suo ritardo di 500 ms.
 const REQUEUE_DELAY := 0.5
 ## Attesa massima delle risposte alla chiusura dell'app, poi si esce comunque.
@@ -666,15 +670,7 @@ func _send_folder_delete(id: String, client: ApiClient = null) -> void:
 
 
 func _subtree(id: String) -> Dictionary:
-	var gone := {id: true}
-	var grew := true
-	while grew:
-		grew = false
-		for f in folders:
-			if not gone.has(f["id"]) and gone.has(f["parent_id"]):
-				gone[f["id"]] = true
-				grew = true
-	return gone
+	return DecksCore.subtree(folders, id)
 
 
 ## `PATCH /api/decks/reorder {folderId, orderedIds}` ("Your order"); `folder_id` "" = senza
@@ -690,17 +686,11 @@ func reorder(folder_id: String, ordered_ids: Array) -> bool:
 	if not r.ok:
 		last_error = ApiErrors.describe(TranslationServer.translate("Couldn't move the deck"), r)
 		return false
-	var slots: Array[int] = []
-	var by_id := {}
-	for i in decks.size():
-		if decks[i].id in ordered_ids:
-			slots.append(i)
-			by_id[decks[i].id] = decks[i]
-	var k := 0
-	for id in ordered_ids:
-		if by_id.has(id) and k < slots.size():
-			decks[slots[k]] = by_id[id]
-			k += 1
+	var ids: Array = decks.map(func(d: Deck) -> String: return d.id)
+	var old: Array[Deck] = decks.duplicate()
+	var order := DecksCore.reorder_slots(ids, ordered_ids)
+	for i in order.size():
+		decks[i] = old[order[i]]
 	list_changed.emit()
 	return true
 
@@ -808,14 +798,7 @@ func duplicate_deck(id: String) -> String:
 
 ## Nome della copia (`We` del sito): "X (copy)", poi "X (copy 2)", "X (copy 3)"…
 static func copy_name(deck_name: String, taken: Array) -> String:
-	var rx := RegEx.create_from_string(" \\(copy( \\d+)?\\)$")
-	var base := rx.sub(deck_name, "")
-	var out := base + " (copy)"
-	var n := 2
-	while out in taken:
-		out = "%s (copy %d)" % [base, n]
-		n += 1
-	return out
+	return DecksCore.copy_name(deck_name, taken)
 
 
 ## Ricerca di una carta nei deck (`GET /api/decks/search?q=`): id del deck -> nomi delle carte
@@ -925,24 +908,13 @@ func _now() -> float:
 
 ## Campi del `PUT` (U2): `formatId` e `companion` sempre presenti (null se vuoti), niente `folderId`.
 func _put_fields(d: Deck) -> Dictionary:
-	var p := d.to_payload()
-	var out := {}
-	for k in PUT_FIELDS:
-		out[k] = p.get(k)
-	return out
+	return DecksCore.put_fields(d)
 
 
 ## Solo i campi cambiati rispetto a `base` (tutti se `base` è vuoto); `format` e `formatId`
 ## viaggiano insieme.
 func _diff(base: Dictionary, want: Dictionary) -> Dictionary:
-	var out := {}
-	for k in PUT_FIELDS:
-		if base.is_empty() or JSON.stringify(base.get(k), "", true) != JSON.stringify(want.get(k), "", true):
-			out[k] = want.get(k)
-	if out.has("format") or out.has("formatId"):
-		out["format"] = want.get("format")
-		out["formatId"] = want.get("formatId")
-	return out
+	return DecksCore.diff(base, want)
 
 
 func _replace_entry(d: Deck) -> void:
@@ -967,8 +939,7 @@ func _folder_index(id: String) -> int:
 
 
 static func _folder(f: Dictionary) -> Dictionary:
-	return {"id": Card.to_str(f.get("id")), "name": Card.to_str(f.get("name")),
-		"parent_id": Card.to_str(f.get("parentId"))}
+	return DecksCore.folder(f)
 
 
 ## Uscita dall'account (`Session.leaving`, prima che il jar cambi): le eliminazioni in attesa
