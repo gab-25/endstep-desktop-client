@@ -72,9 +72,14 @@ pub enum UpdateOutcome {
     Failed(String),
 }
 
+/// Risposta di `bulk-data/oracle-cards`: `download_uri` (array JSON) non c'è più nelle risposte
+/// recenti, che hanno solo `jsonl_download_uri` (JSON Lines gzip); si usa il primo presente.
 #[derive(Deserialize)]
 struct BulkMeta {
-    download_uri: String,
+    #[serde(default)]
+    download_uri: Option<String>,
+    #[serde(default)]
+    jsonl_download_uri: Option<String>,
     updated_at: String,
 }
 
@@ -107,6 +112,9 @@ pub async fn update(dir: &CatalogDir, transport: &dyn Transport, clock: &dyn Clo
         Ok(m) => m,
         Err(_) => return UpdateOutcome::Failed("bulk-data: risposta inattesa".into()),
     };
+    let Some(uri) = meta.download_uri.clone().or_else(|| meta.jsonl_download_uri.clone()) else {
+        return UpdateOutcome::Failed("bulk-data: nessun indirizzo di scaricamento".into());
+    };
     let fresh = UpdateState { version: FILE_VERSION, updated_at: meta.updated_at.clone(), checked_at: now };
     if have_catalog && meta.updated_at == old.updated_at {
         return match dir.save_state(&fresh) {
@@ -114,11 +122,11 @@ pub async fn update(dir: &CatalogDir, transport: &dyn Transport, clock: &dyn Clo
             Err(_) => UpdateOutcome::Failed("stato non scrivibile".into()),
         };
     }
-    if !url_allowed(&meta.download_uri, &[DOWNLOAD_HOST.to_string()], true) {
-        return UpdateOutcome::Failed(format!("download_uri non ammesso: {}", meta.download_uri));
+    if !url_allowed(&uri, &[DOWNLOAD_HOST.to_string()], true) {
+        return UpdateOutcome::Failed(format!("indirizzo di scaricamento non ammesso: {uri}"));
     }
     let bulk = dir.bulk_path();
-    let out = match transport.download(request(&meta.download_uri), &bulk).await {
+    let out = match transport.download(request(&uri), &bulk).await {
         Ok(200) => match convert_bulk(&bulk, &dir.cards_path()) {
             Ok(_) => match dir.save_state(&fresh) {
                 Ok(()) => UpdateOutcome::Updated,

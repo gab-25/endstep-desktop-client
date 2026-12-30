@@ -148,3 +148,23 @@ async fn risposta_api_senza_campi() {
     let d = CatalogDir { dir: tmp_dir("upd-badapi") };
     assert!(matches!(update(&d, &t, &FakeClock::new(0.0), false).await, UpdateOutcome::Failed(_)));
 }
+
+#[tokio::test]
+async fn jsonl_download_uri() {
+    let t = FakeTransport::default();
+    t.route(
+        API,
+        json_reply(
+            200,
+            r#"{"object":"bulk_data","updated_at":"2026-12-30T10:02:02.889+00:00","jsonl_download_uri":"https://data.scryfall.io/oracle-cards/x.jsonl.gz"}"#,
+        ),
+    );
+    let v: serde_json::Value = serde_json::from_slice(&fixture_bytes("scryfall/oracle_cards_sample.json")).unwrap();
+    let lines: String = v.as_array().unwrap().iter().map(|c| serde_json::to_string(c).unwrap() + "\n").collect();
+    let mut enc = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+    std::io::Write::write_all(&mut enc, lines.as_bytes()).unwrap();
+    t.route("/oracle-cards/x.jsonl.gz", bulk(enc.finish().unwrap()));
+    let d = CatalogDir { dir: tmp_dir("upd-jsonl") };
+    assert_eq!(update(&d, &t, &FakeClock::new(0.0), false).await, UpdateOutcome::Updated);
+    assert_eq!(Catalog::load(&d.cards_path()).unwrap().cards.len(), 8);
+}

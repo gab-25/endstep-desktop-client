@@ -1,5 +1,6 @@
-//! Conversione a flusso del bulk "Oracle Cards" di Scryfall (array JSON, anche gzip) nel file
-//! compatto: un elemento alla volta, senza tenere in memoria il bulk intero.
+//! Conversione a flusso del bulk "Oracle Cards" di Scryfall nel file compatto: un elemento alla
+//! volta, senza tenere in memoria il bulk intero. Accetta l'array JSON (`download_uri`) e il JSON
+//! Lines, una carta per riga (`jsonl_download_uri`), entrambi anche gzip.
 
 use super::card::{Catalog, CatalogCard, CatalogError, SCRYFALL_FORMATS};
 use serde::de::{Deserializer, SeqAccess, Visitor};
@@ -7,7 +8,7 @@ use serde::Deserialize;
 use std::collections::HashMap;
 use std::fmt;
 use std::fs::File;
-use std::io::{BufRead, BufReader, Read};
+use std::io::{BufRead, BufReader};
 use std::path::Path;
 
 /// Layout che non sono carte da mazzo.
@@ -89,11 +90,42 @@ impl<'de> Visitor<'de> for CardsVisitor {
     }
 }
 
-fn read_cards(reader: impl Read) -> Result<Vec<CatalogCard>, CatalogError> {
-    let mut de = serde_json::Deserializer::from_reader(reader);
-    let cards = de.deserialize_seq(CardsVisitor).map_err(|_| CatalogError::Format)?;
-    de.end().map_err(|_| CatalogError::Format)?;
-    Ok(cards)
+/// Primo byte non di spazio (senza consumarlo).
+fn first_byte(r: &mut impl BufRead) -> Result<Option<u8>, CatalogError> {
+    loop {
+        let buf = r.fill_buf().map_err(|_| CatalogError::Io)?;
+        if buf.is_empty() {
+            return Ok(None);
+        }
+        match buf.iter().position(|b| !b.is_ascii_whitespace()) {
+            Some(i) => return Ok(Some(buf[i])),
+            None => {
+                let n = buf.len();
+                r.consume(n);
+            }
+        }
+    }
+}
+
+fn read_cards(mut reader: impl BufRead) -> Result<Vec<CatalogCard>, CatalogError> {
+    match first_byte(&mut reader)? {
+        Some(b'[') => {
+            let mut de = serde_json::Deserializer::from_reader(reader);
+            let cards = de.deserialize_seq(CardsVisitor).map_err(|_| CatalogError::Format)?;
+            de.end().map_err(|_| CatalogError::Format)?;
+            Ok(cards)
+        }
+        Some(b'{') => {
+            let mut out = Vec::new();
+            for card in serde_json::Deserializer::from_reader(reader).into_iter::<ScryfallCard>() {
+                if let Some(c) = to_card(card.map_err(|_| CatalogError::Format)?) {
+                    out.push(c);
+                }
+            }
+            Ok(out)
+        }
+        _ => Err(CatalogError::Format),
+    }
 }
 
 /// Converte `src` (JSON o gzip) in `dest`; restituisce le carte tenute. Su errore `dest` non

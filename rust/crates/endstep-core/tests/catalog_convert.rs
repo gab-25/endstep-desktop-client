@@ -94,3 +94,37 @@ fn versione_diversa() {
     assert!(Catalog::load(&p).is_err());
     assert!(Catalog::load(&d.join("missing.gz")).is_err());
 }
+
+/// Il bulk JSON Lines (una carta per riga, gzip) che Scryfall pubblica come `jsonl_download_uri`.
+fn jsonl_of_fixture() -> Vec<u8> {
+    let v: serde_json::Value = serde_json::from_slice(&fixture_bytes("scryfall/oracle_cards_sample.json")).unwrap();
+    let mut out = String::new();
+    for c in v.as_array().unwrap() {
+        out.push_str(&serde_json::to_string(c).unwrap());
+        out.push('\n');
+    }
+    out.into_bytes()
+}
+
+#[test]
+fn jsonl_gzip() {
+    let d = tmp_dir("cat-jsonl");
+    let src = d.join("bulk.jsonl.gz");
+    let mut enc = flate2::write::GzEncoder::new(std::fs::File::create(&src).unwrap(), flate2::Compression::fast());
+    enc.write_all(&jsonl_of_fixture()).unwrap();
+    enc.finish().unwrap();
+    let dest = d.join("cards.json.gz");
+    assert_eq!(convert_bulk(&src, &dest).unwrap(), 8);
+    assert_eq!(Catalog::load(&dest).unwrap(), converted("cat-jsonl-ref"));
+}
+
+#[test]
+fn jsonl_troncato() {
+    let d = tmp_dir("cat-jsonl-broken");
+    let src = d.join("bulk.jsonl");
+    let full = jsonl_of_fixture();
+    std::fs::write(&src, &full[..full.len() / 2]).unwrap();
+    let dest = d.join("cards.json.gz");
+    assert!(convert_bulk(&src, &dest).is_err());
+    assert!(!dest.exists());
+}
