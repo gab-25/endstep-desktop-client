@@ -62,7 +62,7 @@ var _session := 0
 var _refusals := 0
 var _failed_reconnects := 0
 var _ended := false
-var _seen_seq: Dictionary = {}
+var _seen_seq := SeenEvents.new() # eventi già visti dopo un riaggancio (core Rust)
 var _spec: SpectateSession = null # ingresso e uscita dello spettatore
 ## Risposta inviata (con promptVersion) senza ancora uno stato dopo; persa se nel frattempo è
 ## caduta la connessione da cui è partita.
@@ -222,14 +222,13 @@ func _leave_spectate() -> void:
 
 ## `seq`: seq dell'involucro del GAME_DELTA (-1 se assente).
 func _on_delta(p: Dictionary, seq: int = -1) -> void:
-	if seq >= 0 and seq <= _last_seq:
-		return # vecchio o duplicato: ignorato senza PING, come il sito
-	if state == null:
-		_request_resync("delta_gap")
+	# Vecchio o duplicato: ignorato senza PING; vale solo se parte dallo stato che abbiamo,
+	# altrimenti si chiede lo stato (regole nel core Rust, `MatchRules`).
+	var decision := MatchRules.delta_decision(seq, _last_seq, state != null, p)
+	if decision == "ignore":
 		return
-	# Come il sito: vale solo se parte dallo stato che abbiamo; altrimenti si chiede lo stato.
-	if Card.to_int(p.get("baseSeq"), -2) != _last_seq:
-		_request_resync("base")
+	if decision.begins_with("resync:"):
+		_request_resync(decision.substr(7))
 		return
 	var next: Variant = GameDelta.apply(state.raw, p)
 	var gs: GameState = GameState.from_dict(next) if next is Dictionary else null
@@ -293,11 +292,7 @@ func set_auto_yields(disabled: bool, always_order_graveyard: bool) -> void:
 
 
 static func auto_yields_payload(disabled: bool, always_order_graveyard: bool) -> Dictionary:
-	var d := {"type": "SET_AUTO_YIELDS", "autoYieldAbilityKeys": [], "triggerAccept": [],
-		"triggerDecline": [], "autoYieldsDisabled": disabled}
-	if always_order_graveyard:
-		d["alwaysOrderGraveyard"] = true
-	return d
+	return MatchRules.auto_yields_payload(disabled, always_order_graveyard)
 
 
 func send_action(action: Dictionary) -> bool:
@@ -742,22 +737,13 @@ func _apply_state(gs: GameState, seq: int, full := true) -> void:
 
 ## Dopo un riaggancio il server può ripetere eventi già visti: si scartano per sequenceNumber.
 func _on_event(e: Dictionary) -> void:
-	if e.has("sequenceNumber"):
-		var k := Card.to_int(e["sequenceNumber"])
-		if _seen_seq.has(k):
-			return
-		if e.get("type") == "GAME_STARTED":
-			_seen_seq.clear()
-		_seen_seq[k] = true
-	elif e.get("type") == "GAME_STARTED":
-		_seen_seq.clear()
+	if not _seen_seq.accept(e):
+		return
 	event_received.emit(e)
 
 
 static func _prompt_differs(a: PendingAction, b: PendingAction) -> bool:
-	if a == null or b == null:
-		return a != b
-	return a.type != b.type or a.prompt_version != b.prompt_version or a.message != b.message
+	return MatchRules.prompt_differs(a, b)
 
 
 func _on_action_error(payload: Dictionary) -> void:
@@ -787,7 +773,7 @@ func _on_game_over(payload: Dictionary) -> void:
 
 
 static func _is_match_over(p: Dictionary) -> bool:
-	return p.get("matchScore") is Dictionary and p["matchScore"].get("isMatchOver") == true
+	return MatchRules.is_match_over(p)
 
 
 func _finish_match(info: Dictionary) -> void:

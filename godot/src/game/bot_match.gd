@@ -72,13 +72,7 @@ static func start(deck: Dictionary, api: ApiClient = null, sock: Object = null,
 ## command zone…"), deck limited o freeplay al tavolo Freeplay. Le config sono quelle di
 ## `Formats.table_config` (il bot si aggiunge dopo con `PATCH {vsBot, aiOpponent}`).
 static func lobby_config(deck: Dictionary) -> Dictionary:
-	var bucket := _text(deck.get("format")).to_lower()
-	var fid := _text(deck.get("formatId"))
-	if bucket in FREEPLAY_BUCKETS:
-		return Formats.table_config("freeplay")
-	if bucket == "commander" or int(deck.get("commanders", 0)) > 0:
-		return Formats.table_config("commander", fid)
-	return Formats.table_config("constructed")
+	return BotMatchCore.lobby_config(deck)
 
 
 ## Deck con cui giocare: `GET /api/decks` → [{id, name, format, formatId, commanders}]
@@ -112,21 +106,7 @@ static func playable_decks(api: ApiClient = null, guest: bool = false) -> Array:
 ## Elenco dei deck da una risposta di GET /api/decks (array, oppure oggetto con `decks`/`data`/
 ## `items`). Le voci senza id si scartano.
 static func parse_decks(data: Variant) -> Array:
-	var list: Variant = data
-	if data is Dictionary:
-		for k in ["decks", "data", "items"]:
-			if data.get(k) is Array:
-				list = data[k]
-				break
-	var out := []
-	if not (list is Array):
-		return out
-	for d in list:
-		if d is Dictionary and str(d.get("id", "")) not in ["", "<null>"]:
-			var cmd: Variant = d.get("commanders")
-			out.append({"id": str(d["id"]), "name": _text(d.get("name")), "format": _text(d.get("format")),
-				"formatId": _text(d.get("formatId")), "commanders": cmd.size() if cmd is Array else 0})
-	return out
+	return BotMatchCore.parse_decks(data)
 
 
 static func _text(v: Variant) -> String:
@@ -135,7 +115,7 @@ static func _text(v: Variant) -> String:
 
 ## Gli ospiti si chiamano guest_… (/api/auth/me non ha un campo "ospite").
 static func is_guest(user: Dictionary) -> bool:
-	return str(user.get("username", "")).begins_with("guest_")
+	return BotMatchCore.is_guest(user)
 
 
 static func _session_get(prop: String) -> Variant:
