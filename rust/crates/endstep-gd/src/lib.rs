@@ -4,6 +4,7 @@ use godot::prelude::*;
 
 pub mod convert;
 pub mod core;
+pub mod protocol;
 pub mod runtime;
 
 struct EndstepExtension;
