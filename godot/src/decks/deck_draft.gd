@@ -126,10 +126,10 @@ func replace(deck: Deck) -> void:
 
 # --- carte ---
 
-func add(card_name: String, zone: String = "main", n: int = 1) -> void:
+func add(card_name: String, zone: String = "main", n: int = 1, printing: String = "") -> void:
 	if card_name == "" or n <= 0 or not zone in ZONES:
 		return
-	_add(card_name, zone, n, "")
+	_add(card_name, zone, n, printing)
 	_touch()
 
 

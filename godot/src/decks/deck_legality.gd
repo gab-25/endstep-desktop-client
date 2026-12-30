@@ -30,7 +30,14 @@ var _timer: Timer
 var _latest: Dictionary = {} # {key, format, body} dell'ultima `check`
 var _in_flight := false
 var _waiting := false # ritardo scaduto con una richiesta in volo: parte alla sua risposta
-var _cache: Dictionary = {} # chiave -> {at, result}
+## Condivisa tra le istanze (una per apertura dell'editor), come la cache `deckLegality` del sito:
+## un verdetto vale `CACHE_SECS`.
+static var _cache: Dictionary = {} # chiave -> {at, result}
+
+
+## Svuota la cache dei verdetti (test).
+static func clear_cache() -> void:
+	_cache.clear()
 
 
 func _init() -> void:

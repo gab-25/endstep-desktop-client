@@ -52,9 +52,13 @@ class FakeImporter extends RefCounted:
 	var link_result: Dictionary = {}
 	var asked: Array = []
 	var links: Array = []
+	## true: `unknown_names` aspetta finché il test non lo rimette a false.
+	var hold := false
 	func unknown_names(names: Array) -> Array:
 		asked.append(names.duplicate())
 		await (Engine.get_main_loop() as SceneTree).process_frame
+		while hold:
+			await (Engine.get_main_loop() as SceneTree).process_frame
 		unchecked = names.filter(func(n: String) -> bool: return unchecked_names.has(n))
 		return names.filter(func(n: String) -> bool: return unknown.has(n))
 	func from_link(url: String) -> Dictionary:

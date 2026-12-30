@@ -21,6 +21,8 @@ class FakeDecks extends Node:
 	var cover_ok := true
 	var catalog_calls := 0
 	var server_formats: Array = []
+	var known: Array = []
+	var hold := false
 	var last_error := ""
 	func fetch(_id: String) -> Deck:
 		await get_tree().process_frame
@@ -36,9 +38,14 @@ class FakeDecks extends Node:
 	func format_catalog() -> Array:
 		catalog_calls += 1
 		await get_tree().process_frame
-		return server_formats
+		while hold:
+			await get_tree().process_frame
+		if known != server_formats:
+			known = server_formats
+			formats_changed.emit()
+		return known
 	func formats_known() -> Array:
-		return server_formats
+		return known
 
 
 class FakeCatalog extends Node:
@@ -118,7 +125,8 @@ func test_search_click_adds_to_active_zone() -> void:
 	var p := e.search_panel()
 	assert_not_null(p)
 	assert_true(e.search_slot().visible, "la colonna di ricerca c'è")
-	assert_eq(p.field().placeholder_text, tr("Add a card by name"))
+	assert_eq(p.field().placeholder_text, tr("Add a card, e.g. 4 Lightning Bolt"))
+	assert_eq(p.field().tooltip_text, tr("Add a card by name"))
 	p.field().text_changed.emit("Lys")
 	assert_eq(search.searches, [["Lys", []]], "una ricerca per testo, senza filtro")
 	assert_eq(search.autocompletes, [], "mai anche l'autocompletamento sullo stesso campo")
@@ -262,6 +270,7 @@ func test_commander_option_only_in_commander_formats() -> void:
 	assert_true(tr("Remove from the sideboard") in e.card_menu_labels())
 	# Formato gestito dal server (come il sito, `managed`): il compagno dalla sideboard.
 	decks.server_formats = [{"id": "Pauper", "displayName": "Pauper", "managed": true}]
+	await decks.format_catalog()
 	e.open_card_menu("Lignify", "sideboard", Vector2(100, 100))
 	assert_true(e.choose_card_menu(tr("Make companion")))
 	assert_eq(e.draft().deck().companion, "Lignify")
@@ -276,6 +285,65 @@ func test_commander_option_only_in_commander_formats() -> void:
 	assert_eq(e.draft().copies("Avenging Hunter", "main"), 3)
 	e.open_card_menu("Avenging Hunter", "main", Vector2(100, 100))
 	assert_false(tr("Make commander") in e.card_menu_labels(), "è già comandante")
+
+
+## Review 1: il catalogo si legge sempre all'apertura, anche con un formato statico (Pauper), e
+## il menu aperto prende "Make companion" quando arriva.
+func test_catalog_read_on_open_updates_menu() -> void:
+	decks.server_formats = [{"id": "Pauper", "displayName": "Pauper", "managed": true}]
+	decks.hold = true
+	var e: DeckEditor = await _editor()
+	assert_eq(decks.catalog_calls, 1, "letto all'apertura anche per un formato statico")
+	e.open_card_menu("Lignify", "sideboard", Vector2(100, 100))
+	assert_false(tr("Make companion") in e.card_menu_labels(), "catalogo non ancora arrivato")
+	decks.hold = false
+	await wait_process_frames(4)
+	assert_true(tr("Make companion") in e.card_menu_labels(), "il menu aperto si aggiorna")
+
+
+## Review 1: "Remove from the deck" con il toast del sito e Undo (copie e stampa tornano).
+func test_remove_toast_with_undo() -> void:
+	var e: DeckEditor = await _editor()
+	e.draft().set_printing("Quirion Ranger", "vis:117")
+	e.open_card_menu("Quirion Ranger", "main", Vector2(100, 100))
+	assert_true(e.choose_card_menu(tr("Remove from the deck")))
+	assert_eq(e.draft().copies("Quirion Ranger", "main"), 0)
+	assert_eq(shell.toasts[-1], tr("Removed %d %s.") % [4, "Quirion Ranger"])
+	(shell.actions[-1][2] as Callable).call()
+	assert_eq(e.draft().copies("Quirion Ranger", "main"), 4)
+	var c: DeckCard = e.draft().cards("main").filter(func(x: DeckCard) -> bool: return x.name == "Quirion Ranger")[0]
+	assert_eq(c.printing, "vis:117")
+	await wait_seconds(0.12)
+
+
+## Review 1: "4 Lightning Bolt" nel campo cerca "Lightning Bolt" e aggiunge 4 copie.
+func test_search_count_prefix() -> void:
+	var e: DeckEditor = await _editor()
+	var p := e.search_panel()
+	p.set_query("4 Lightning Bolt")
+	assert_eq(search.searches[-1], ["Lightning Bolt", []])
+	search.results.emit("Lightning Bolt", ["Lightning Bolt"])
+	p.add_card("Lightning Bolt")
+	assert_eq(e.draft().copies("Lightning Bolt", "main"), 4)
+	assert_eq(CardSearchPanel.split_count("12x Forest"), [12, "Forest"])
+	assert_eq(CardSearchPanel.split_count("Forest"), [1, "Forest"])
+	await wait_seconds(0.12)
+
+
+## Review 1: import nell'editor come `Rt` del sito: nome solo se il deck è "Untitled", con i
+## comandanti cambia solo il bucket, toast "N cards imported from X.".
+func test_import_in_editor_name_format_toast() -> void:
+	decks.fix["deck"]["name"] = "Untitled"
+	var e: DeckEditor = await _editor()
+	var p := DeckText.parse("About\nName Slimefoot\n\nCommander\n1 Slimefoot and Squee\n\nDeck\n98 Forest")
+	p["source_label"] = "your list"
+	e.io_dialog().import_ready.emit(p)
+	var d := e.draft().deck()
+	assert_eq(d.name, "Slimefoot")
+	assert_eq([d.format, d.format_id], ["commander", "Pauper"], "solo il bucket")
+	assert_eq(d.commanders, ["Slimefoot and Squee"] as Array[String])
+	assert_eq(shell.toasts[-1], tr("%d cards imported from %s.") % [99, "your list"])
+	await wait_seconds(0.12)
 
 
 func test_format_change_triggers_legality() -> void:

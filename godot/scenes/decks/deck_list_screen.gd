@@ -1247,9 +1247,18 @@ func _on_import_ready(p: Dictionary) -> void:
 	d.commanders.assign(p["commanders"])
 	d.companion = str(p.get("companion", ""))
 	d.card_count = d.count("main") + d.commanders.size()
-	var id: String = await decks.create(d)
-	if not is_instance_valid(self):
-		return
+	_create_then(decks, d, _on_import_created)
+
+
+## `Decks.create` fuori dall'istanza: se l'elenco si libera prima, la risposta si scarta (il deck
+## resta creato, nell'elenco).
+static func _create_then(dk: Node, d: Deck, done: Callable) -> void:
+	var id: String = await dk.create(d)
+	if done.is_valid():
+		done.call(id)
+
+
+func _on_import_created(id: String) -> void:
 	if id == "":
 		var err := str(decks.get("last_error")) if decks.get("last_error") != null else ""
 		_io.fail(err if err != "" else tr("The deck did not bind. Try again."))
@@ -1480,13 +1489,15 @@ func _open_format_menu(id: String, _at: Vector2) -> void:
 	var d := _find(id)
 	if d == null:
 		return
-	var server: Array = []
 	if decks != null and decks.has_method("format_catalog"):
-		server = await decks.format_catalog()
-	if not is_instance_valid(self) or not is_inside_tree():
-		return
-	d = _find(id)
-	if d == null:
+		DeckEditor._catalog_then(decks, _show_format_picker.bind(id))
+	else:
+		_show_format_picker([], id)
+
+
+func _show_format_picker(server: Array, id: String) -> void:
+	var d := _find(id)
+	if d == null or not is_inside_tree():
 		return
 	_format_target = id
 	_format_picker.open_picker(FormatChoices.choices(server), _format_label(d),
@@ -1907,6 +1918,9 @@ func refresh_legality(force: bool = false) -> void:
 	if not is_instance_valid(self):
 		return
 	_legal_busy = false
+	if data == null and force and key == _legal_key and int(_legal_data.get("pending", 0)) > 0 and is_inside_tree():
+		# Rilettura fallita con verifiche in corso: si riprova con lo stesso ritardo.
+		_legal_timer.start(legality_delay(int(_legal_data["pending"]), _legal_updates))
 	if data is Dictionary:
 		_legal_key = key
 		_legal_updates += 1

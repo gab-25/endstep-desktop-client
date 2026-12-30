@@ -47,6 +47,8 @@ var _kind := "text"
 var _pending: Dictionary = {}
 var _busy := false
 var _gen := 0
+## Nessuna carta letta, solo righe illeggibili: la revisione resta sotto la lista, senza conferma.
+var _unreadable := false
 
 var _tabs: Dictionary = {}
 var _tab_row: Control
@@ -79,6 +81,13 @@ func _init() -> void:
 	popup_window = false
 	exclusive = false
 	close_requested.connect(hide)
+	# Chiuso (Cancel, Shell) durante una lettura: la risposta si scarta e non si applica nulla.
+	visibility_changed.connect(func() -> void:
+		if not visible:
+			_gen += 1
+			_busy = false
+			_pending = {}
+			_unreadable = false)
 	_tab_row = segment([["import", tr("Import")], ["export", tr("Export")]], _tabs, set_tab, 14)
 	_tab_row.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	body().add_child(_tab_row)
@@ -278,6 +287,7 @@ func _reset_import() -> void:
 	_error.text = ""
 	_paste_instead.visible = false
 	_review.visible = false
+	_unreadable = false
 	set_source("list")
 
 
@@ -288,7 +298,7 @@ func _sync() -> void:
 	var reviewing := imp and not _pending.is_empty()
 	_list_box.visible = imp and source == "list" and not reviewing
 	_link_box.visible = imp and source == "link" and not reviewing
-	_review.visible = reviewing
+	_review.visible = reviewing or (imp and _unreadable)
 	_cancel.text = tr("Cancel") if imp else tr("Close")
 	_back.visible = reviewing
 	_import_btn.visible = imp
@@ -312,13 +322,16 @@ func _on_input_changed() -> void:
 	if _error.text != "" and not _busy:
 		_error.text = ""
 		_paste_instead.visible = false
+	_unreadable = false
 	_sync()
 
 
 # --- import -------------------------------------------------------------------------------------
 
 ## "Import": legge, controlla i nomi e applica, oppure mostra cosa non va e chiede conferma. Nella
-## revisione, conferma e applica. Si usa con `await`.
+## revisione, conferma e applica. Si può aspettare: finisce quando la lettura è finita (o
+## abbandonata). Le attese su rete e catalogo vivono fuori dall'istanza (`_link_then`,
+## `_names_then`, statiche): chiuso o liberato il dialogo, la risposta si scarta.
 func press_import() -> void:
 	if _busy:
 		return
@@ -328,57 +341,92 @@ func press_import() -> void:
 	var gen := _gen
 	_error.text = ""
 	_paste_instead.visible = false
-	var parsed: Dictionary
-	_busy = true
-	_sync()
+	_unreadable = false
 	if source == "link":
 		if _link.text.strip_edges() == "":
-			_busy = false
-			_sync()
 			return
-		parsed = await _importer().from_link(_link.text)
-		if gen != _gen:
-			return
-		if str(parsed.get("error", "")) != "":
-			_busy = false
-			_error.text = parsed["error"]
-			var code := str(parsed.get("code", ""))
-			_paste_instead.visible = code in ["unsupported_site", "fetch_blocked"]
-			_sync()
-			return
-	else:
-		parsed = DeckText.parse(_list.text)
-		if _cards_in(parsed) == 0 and parsed["errors"].is_empty():
-			_busy = false
-			_error.text = tr(DeckText.NOTHING_READ)
-			_sync()
-			return
+		_busy = true
+		_sync()
+		var w := Waiter.new()
+		_link_then(_importer(), _link.text, _on_link_read.bind(gen, w), w)
+		await w.done
+		return
+	var parsed := DeckText.parse(_list.text)
+	parsed["source_label"] = tr("your list")
+	if _cards_in(parsed) == 0 and parsed["errors"].is_empty():
+		_error.text = tr(DeckText.NOTHING_READ)
+		_sync()
+		return
+	_busy = true
+	_sync()
+	var w2 := Waiter.new()
+	_check_names(parsed, gen, w2)
+	await w2.done
+
+
+## Fine di un'attesa statica: chi aspetta `press_import` riprende su questo oggetto.
+class Waiter extends RefCounted:
+	signal done()
+
+
+static func _link_then(imp: Variant, url: String, done: Callable, _w: Waiter) -> void:
+	var parsed: Dictionary = await imp.from_link(url)
+	# Dialogo liberato: nessuno da riprendere (chi aspettava `press_import` non c'è più).
+	if done.is_valid():
+		done.call(parsed)
+
+
+static func _names_then(imp: Variant, names: Array, done: Callable, _w: Waiter) -> void:
+	var unknown: Array = await imp.unknown_names(names)
+	if done.is_valid():
+		done.call(unknown, (imp.unchecked as Array).duplicate())
+
+
+func _on_link_read(parsed: Dictionary, gen: int, w: Waiter) -> void:
+	if gen != _gen:
+		w.done.emit.call_deferred() # dopo lo stack: chi aspetta può liberare il dialogo
+		return
+	if str(parsed.get("error", "")) != "":
+		_busy = false
+		_error.text = parsed["error"]
+		var code := str(parsed.get("code", ""))
+		_paste_instead.visible = code in ["unsupported_site", "fetch_blocked"]
+		_sync()
+		w.done.emit.call_deferred() # dopo lo stack: chi aspetta può liberare il dialogo
+		return
+	parsed["source_label"] = str(parsed.get("label", "")) if str(parsed.get("label", "")) != "" else tr("the link")
+	_check_names(parsed, gen, w)
+
+
+func _check_names(parsed: Dictionary, gen: int, w: Waiter) -> void:
 	var names: Array = []
 	for c in parsed["main"] + parsed["sideboard"]:
 		names.append(c.name)
 	names.append_array(parsed["commanders"])
-	var imp: Variant = _importer()
-	var unknown: Array = await imp.unknown_names(names)
+	_names_then(_importer(), names, _on_names_checked.bind(parsed, gen, w), w)
+
+
+func _on_names_checked(unknown: Array, unchecked: Array, parsed: Dictionary, gen: int, w: Waiter) -> void:
 	if gen != _gen:
+		w.done.emit.call_deferred() # dopo lo stack: chi aspetta può liberare il dialogo
 		return
 	parsed["unknown"] = unknown
-	parsed["unchecked"] = (imp.unchecked as Array).duplicate()
+	parsed["unchecked"] = unchecked
 	_busy = false
 	if _cards_in(parsed) == 0:
 		# Solo righe illeggibili: niente da importare, si dice quali.
 		_pending = {}
+		_unreadable = true
 		_error.text = tr(DeckText.NOTHING_READ)
 		_show_review(parsed)
-		_review.visible = true
-		_list_box.visible = source == "list"
-		_import_btn.disabled = true
-		return
-	if _has_problems(parsed) or (context == "editor" and _current_cards > 0):
+		_sync()
+	elif _has_problems(parsed) or (context == "editor" and _current_cards > 0):
 		_pending = parsed
 		_show_review(parsed)
 		_sync()
-		return
-	_apply(parsed)
+	else:
+		_apply(parsed)
+	w.done.emit.call_deferred() # dopo lo stack: chi aspetta può liberare il dialogo
 
 
 static func _cards_in(p: Dictionary) -> int:

@@ -32,6 +32,8 @@ var draft: DeckDraft = null
 var zone := "main"
 var _colors: Array = []
 var _query := ""
+## Copie da aggiungere per clic: "4 Lightning Bolt" ne aggiunge 4 (`an` del sito, da 1 a 99).
+var _copies := 1
 var _names: Array = []
 var _waiting := false
 var _error := ""
@@ -48,7 +50,7 @@ var _tiles: Dictionary = {} # nome -> TextureRect
 func _init() -> void:
 	add_theme_constant_override("separation", 10)
 	_field = LineEdit.new()
-	_field.placeholder_text = tr("Add a card by name")
+	_field.placeholder_text = tr("Add a card, e.g. 4 Lightning Bolt")
 	_field.tooltip_text = tr("Add a card by name")
 	_field.clear_button_enabled = true
 	_field.add_theme_font_size_override("font_size", 14)
@@ -131,6 +133,9 @@ func _pip(code: String, c: Color, tip: String) -> Button:
 func set_query(q: String) -> void:
 	if _field.text != q:
 		_field.text = q
+	var parsed := split_count(q)
+	_copies = parsed[0]
+	q = parsed[1]
 	_query = q
 	_error = ""
 	if q.strip_edges().length() < CardSearch.MIN_CHARS:
@@ -141,6 +146,14 @@ func set_query(q: String) -> void:
 	if search != null:
 		search.search(q, [])
 	_render()
+
+
+## [copie, nome] di un testo come "4 Lightning Bolt" o "4x Bolt" (`an` del sito); senza numero 1.
+static func split_count(text: String) -> Array:
+	var m := RegEx.create_from_string("(?i)^\\s*(\\d{1,2})\\s*x?\\s+(.+)$").search(text)
+	if m == null:
+		return [1, text]
+	return [clampi(m.get_string(1).to_int(), 1, 99), m.get_string(2).strip_edges()]
 
 
 func set_zone(z: String) -> void:
@@ -196,7 +209,7 @@ func shown_names() -> Array:
 func add_card(card_name: String) -> void:
 	if draft == null or card_name == "":
 		return
-	draft.add(card_name, zone)
+	draft.add(card_name, zone, _copies)
 	card_added.emit(card_name, zone)
 
 

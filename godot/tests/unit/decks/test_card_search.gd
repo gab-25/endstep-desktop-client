@@ -15,6 +15,7 @@ var search: CardSearch
 
 
 func before_each() -> void:
+	CardSearch.clear_cache()
 	_rm_cache()
 	server = FakeHttpServer.new()
 	add_child_autofree(server)

@@ -11,6 +11,7 @@ var now := 100.0
 
 
 func before_each() -> void:
+	DeckLegality.clear_cache()
 	now = 100.0
 	server = FakeHttpServer.new()
 	add_child_autofree(server)

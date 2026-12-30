@@ -39,7 +39,9 @@ var _search_timer: Timer
 var _search_q := ""
 var _search_colors: Array = []
 var _search_seq := 0
-var _printings: Dictionary = {} # nome -> {items: Array, page: int, has_more: bool}
+## Condivisa tra le istanze (ogni apertura dell'editor ne crea una), come la `Map` a livello di
+## modulo di `scryfall` del sito: vale per tutta la sessione; una risposta vuota non resta.
+static var _printings: Dictionary = {} # nome -> {items: Array, page: int, has_more: bool}
 var _printings_wait: Dictionary = {} # nome -> true con la richiesta in volo
 
 
@@ -177,6 +179,11 @@ static func matches_colors(info: Dictionary, colors: Array) -> bool:
 	return false
 
 
+## Svuota la cache delle stampe (test).
+static func clear_cache() -> void:
+	_printings.clear()
+
+
 # --- stampe -------------------------------------------------------------------------------------
 
 ## Stampe di una carta `{id, set, set_name, collector_number, printing, image}` (`printing` =
@@ -185,7 +192,7 @@ static func matches_colors(info: Dictionary, colors: Array) -> bool:
 func printings(card_name: String) -> Array:
 	if _printings.has(card_name):
 		return _printings[card_name]["items"].duplicate(true)
-	if not await _load_page(card_name, 1):
+	if not await _load_page(card_name, 1) or not _printings.has(card_name):
 		return []
 	return _printings[card_name]["items"].duplicate(true)
 
@@ -234,7 +241,8 @@ func _load_page(card_name: String, page: int) -> bool:
 			entry["items"].append(item)
 		entry["page"] = page
 		entry["has_more"] = r.data.get("hasMore") == true
-		_printings[card_name] = entry
+		if not (entry["items"] as Array).is_empty():
+			_printings[card_name] = entry
 	else:
 		last_error = ApiErrors.describe(tr("Printings"), r)
 	_printings_done.emit(card_name)

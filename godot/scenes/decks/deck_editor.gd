@@ -105,6 +105,8 @@ var _io: ImportExportDialog
 var _verdict: Dictionary = {}
 var _checking := false
 var _issues_open := false
+## Ultimo menu della carta aperto [nome, zona, punto]: si rifà se arriva il catalogo dei formati.
+var _menu_args: Array = []
 
 
 func _init() -> void:
@@ -141,7 +143,7 @@ func _ready() -> void:
 	if legality.has_signal("verdict"):
 		legality.verdict.connect(_on_verdict)
 	if decks != null and decks.has_signal("formats_changed"):
-		decks.formats_changed.connect(_queue_render)
+		decks.formats_changed.connect(_on_formats_changed)
 	_build_search()
 	_build_dialogs()
 	DeckToasts.of(shell, decks)
@@ -221,9 +223,9 @@ func _on_fetched(d: Deck, id: String, gen: int) -> void:
 	_set_message("")
 	_render(true)
 	_check_legality()
-	# Un formato che l'elenco statico non conosce prende il nome dal catalogo del server.
-	if d.format_id != "" and not FormatChoices.is_static(d.format_id) \
-			and decks != null and decks.has_method("format_catalog"):
+	# Il catalogo dei formati, come `Ue=de()` del sito all'apertura (cache di 5 minuti in
+	# `Decks`): nomi dei formati del server e compagno ("Make companion").
+	if decks != null and decks.has_method("format_catalog"):
 		decks.format_catalog()
 
 
@@ -1078,14 +1080,32 @@ func _render_issues(issues: Array) -> void:
 		sc.custom_minimum_size.y = minf(issues.size() * 24.0, 120.0)
 
 
-## Toglie tutte le copie di `card_name` dal deck (main e sideboard).
-func remove_card(card_name: String) -> void:
+## Toglie tutte le copie di `card_name` dalle zone `zones` (`Ht` del sito): toast "Removed N X."
+## con Undo, che rimette copie e stampa.
+func remove_card(card_name: String, zones: Array = DeckDraft.ZONES) -> void:
 	if _draft == null or _closed:
 		return
-	for z in DeckDraft.ZONES:
+	var taken: Array = []
+	var total := 0
+	for z in zones:
+		var c := _card(card_name, z)
 		var n := _draft.copies(card_name, z)
 		if n > 0:
+			taken.append([z, n, c.printing if c != null else ""])
+			total += n
 			_draft.remove(card_name, z, n)
+	if total == 0:
+		return
+	var notes := DeckToasts.of(shell, decks)
+	if notes != null:
+		notes.toast(tr("Removed %d %s.") % [total, card_name], _undo_remove.bind(card_name, taken))
+
+
+func _undo_remove(card_name: String, taken: Array) -> void:
+	if _draft == null or _closed:
+		return
+	for t in taken:
+		_draft.add(card_name, t[0], t[1], t[2])
 
 
 # --- formato ------------------------------------------------------------------------------------
@@ -1095,10 +1115,21 @@ func remove_card(card_name: String) -> void:
 func open_format_picker() -> void:
 	if _draft == null or _closed:
 		return
-	var server: Array = []
 	if decks != null and decks.has_method("format_catalog"):
-		server = await decks.format_catalog()
-	if not is_instance_valid(self) or _draft == null or not is_inside_tree():
+		_catalog_then(decks, _show_format_picker)
+	else:
+		_show_format_picker([])
+
+
+## `Decks.format_catalog` fuori dall'istanza: se l'editor si libera prima, la risposta si scarta.
+static func _catalog_then(dk: Node, done: Callable) -> void:
+	var server: Array = await dk.format_catalog()
+	if done.is_valid():
+		done.call(server)
+
+
+func _show_format_picker(server: Array) -> void:
+	if _draft == null or _closed or not is_inside_tree():
 		return
 	var choices := FormatChoices.choices(server)
 	var notes := {}
@@ -1164,18 +1195,24 @@ func apply_cover(cover: Variant) -> void:
 	_show_cover(cover)
 	if decks == null or not decks.has_method("set_cover"):
 		return
-	var id := deck_id
-	var ok: bool = await decks.set_cover(id, cover)
-	if not is_instance_valid(self) or _closed or id != deck_id:
-		return
-	var notes := DeckToasts.of(shell, decks)
-	if not ok:
-		_show_cover(prev)
-		if notes != null:
-			notes.toast(tr("The cover could not be changed. Try again in a moment."))
-		return
+	_cover_then(decks, shell, deck_id, cover, _on_cover_done.bind(deck_id, prev))
+
+
+## `PATCH` della copertina fuori dall'istanza: il toast (anche d'errore) esce comunque, la vista
+## si sistema solo se l'editor c'è ancora.
+static func _cover_then(dk: Node, sh: Node, id: String, cover: Variant, done: Callable) -> void:
+	var ok: bool = await dk.set_cover(id, cover)
+	var notes := DeckToasts.of(sh, dk) if sh != null and is_instance_valid(sh) else null
 	if notes != null:
-		notes.toast(tr("Changed the cover."))
+		notes.toast(TranslationServer.translate("Changed the cover.") if ok
+				else TranslationServer.translate("The cover could not be changed. Try again in a moment."))
+	if done.is_valid():
+		done.call(ok)
+
+
+func _on_cover_done(ok: bool, id: String, prev: Variant) -> void:
+	if not ok and not _closed and id == deck_id:
+		_show_cover(prev)
 
 
 func _show_cover(cover: Variant) -> void:
@@ -1196,6 +1233,7 @@ func _show_cover(cover: Variant) -> void:
 func open_card_menu(card_name: String, zone: String, at: Vector2) -> void:
 	if _draft == null or _closed:
 		return
+	_menu_args = [card_name, zone, at]
 	var n := _draft.copies(card_name, zone)
 	if n <= 0:
 		return
@@ -1228,8 +1266,8 @@ func open_card_menu(card_name: String, zone: String, at: Vector2) -> void:
 	_card_item(tr("Change printing…"), func() -> void:
 		_art.open_printings(card_name, card.printing if card != null else ""))
 	_card_menu.add_separator()
-	_card_item(tr("Remove from the deck") if zone == "main" else tr("Remove from the sideboard"), func() -> void:
-		_draft.remove(card_name, zone, _draft.copies(card_name, zone)))
+	_card_item(tr("Remove from the deck") if zone == "main" else tr("Remove from the sideboard"),
+			remove_card.bind(card_name, [zone]))
 	_card_menu.reset_size()
 	var pos := Vector2i(at)
 	if is_inside_tree():
@@ -1237,6 +1275,13 @@ func open_card_menu(card_name: String, zone: String, at: Vector2) -> void:
 		pos.x = clampi(pos.x, 0, maxi(0, int(vs.x) - _card_menu.size.x))
 		pos.y = clampi(pos.y, 0, maxi(0, int(vs.y) - _card_menu.size.y))
 		_card_menu.popup(Rect2i(pos, Vector2i.ZERO))
+
+
+## Arrivato il catalogo dei formati: nomi, e il menu della carta aperto prende "Make companion".
+func _on_formats_changed() -> void:
+	_queue_render()
+	if _card_menu != null and _card_menu.visible and _menu_args.size() == 3:
+		open_card_menu(_menu_args[0], _menu_args[1], _menu_args[2])
 
 
 func _card(card_name: String, zone: String) -> DeckCard:
@@ -1307,11 +1352,22 @@ func _on_import_ready(p: Dictionary) -> void:
 	if _draft == null or _closed:
 		_io.fail(tr("This deck has been deleted."))
 		return
-	_draft.set_cards(p["main"], p["sideboard"], p["commanders"], str(p.get("companion", "")))
 	var d := _draft.deck()
+	var old_name := d.name
+	_draft.set_cards(p["main"], p["sideboard"], p["commanders"], str(p.get("companion", "")))
+	# Come `Rt` del sito: con i comandanti cambia solo il bucket; il nome dell'import solo se il
+	# deck non ne ha uno (`$t`: vuoto o "Untitled").
 	if not (p["commanders"] as Array).is_empty() and d.format != "commander":
-		_draft.set_format("commander", d.format_id if d.format_id in Formats.COMMANDER_FORMAT_IDS else "Commander")
+		_draft.set_format("commander", d.format_id)
+	var n := str(p.get("name", "")).strip_edges()
+	if n != "" and (old_name.strip_edges() == "" or old_name.strip_edges() == "Untitled"):
+		_draft.set_name(n.left(NAME_MAX))
 	_io.finish()
+	var count := DeckDraft.total(p["main"]) + DeckDraft.total(p["sideboard"]) + (p["commanders"] as Array).size()
+	var notes := DeckToasts.of(shell, decks)
+	if notes != null:
+		notes.toast((tr("1 card imported from %s.") % p.get("source_label", "")) if count == 1
+				else tr("%d cards imported from %s.") % [count, p.get("source_label", "")])
 
 
 ## "Back to the table": salva e torna al tavolo da cui si è arrivati.

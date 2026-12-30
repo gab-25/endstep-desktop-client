@@ -318,10 +318,10 @@ func test_failure_returns_to_last_successful_put() -> void:
 	await e.open("d1")
 	server.held[path] = true
 	_plus(e, "Forest") # A: 61
-	await wait_until(func() -> bool: return server.requests.size() == 2, 3.0)
+	await wait_until(func() -> bool: return _deck_reqs(server).size() == 2, 3.0)
 	_plus(e, "Forest") # B: 62, in coda dietro A
 	await wait_seconds(0.12)
-	assert_eq(server.requests.size(), 2, "B aspetta la risposta di A")
+	assert_eq(_deck_reqs(server).size(), 2, "B aspetta la risposta di A")
 	server.release(path)
 	await wait_until(func() -> bool: return e.status_text() == tr("Not saved"), 3.0)
 	assert_eq(e.draft().count("main"), 61, "la vista torna ad A, che il server ha")
@@ -329,8 +329,8 @@ func test_failure_returns_to_last_successful_put() -> void:
 	base["id"] = "d1"
 	assert_eq(Deck.from_dict(base).count("main"), 61, "Decks: la versione nota del server è A")
 	_plus(e, "Elvish Mystic")
-	await wait_until(func() -> bool: return server.requests.size() == 4, 3.0)
-	var body: Dictionary = JSON.parse_string(server.requests[3]["body"])
+	await wait_until(func() -> bool: return _deck_reqs(server).size() == 4, 3.0)
+	var body: Dictionary = JSON.parse_string(_deck_reqs(server)[3]["body"])
 	assert_eq(body.keys(), ["cards"], "solo le carte, rispetto ad A")
 	var forest: Array = body["cards"].filter(func(c: Dictionary) -> bool: return c["name"] == "Forest")
 	assert_eq(int(forest[0]["quantity"]), 11, "A non si annulla")
@@ -461,3 +461,8 @@ func test_freed_during_open() -> void:
 	e.free()
 	await wait_process_frames(4)
 	assert_eq(decks.fetches, 1)
+
+
+## Richieste ai deck (il catalogo dei formati si legge all'apertura e non conta qui).
+func _deck_reqs(server: FakeHttpServer) -> Array:
+	return server.requests.filter(func(r: Dictionary) -> bool: return str(r["path"]).begins_with("/api/decks"))

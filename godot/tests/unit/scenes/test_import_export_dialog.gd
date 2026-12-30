@@ -232,3 +232,93 @@ func test_export_copy_and_save() -> void:
 	dlg.download_dir = ProjectSettings.globalize_path(DOWNLOADS).path_join("missing")
 	assert_eq(dlg.save_to_downloads(), "")
 	assert_eq(dlg.status_text(), tr("Downloads folder not found"))
+
+
+## Review 1: "Cancel" durante "Reading…" scarta la lettura: niente `import_ready`, niente `create`.
+func test_cancel_while_reading_applies_nothing() -> void:
+	importer.hold = true
+	var dlg := _dialog()
+	dlg.open_import()
+	dlg.list_field().text = "4 Lightning Bolt\n20 Mountain"
+	dlg.press_import()
+	await wait_process_frames(2)
+	assert_eq(dlg.import_button().text, tr("Reading…"))
+	dlg._cancel.pressed.emit()
+	assert_false(dlg.visible)
+	importer.hold = false
+	await wait_process_frames(4)
+	assert_eq(got, [], "chiuso durante la lettura: non si applica")
+	# Dall'elenco: nessun deck creato.
+	var decks := FakeDecks.new()
+	add_child_autofree(decks)
+	var shell := FakeShell.new()
+	add_child_autofree(shell)
+	var s := DeckListScreen.new()
+	s.decks = decks
+	s.shell = shell
+	add_child_autofree(s)
+	await wait_process_frames(2)
+	s.io_dialog().importer = importer
+	importer.hold = true
+	s._on_import()
+	s.io_dialog().list_field().text = "4 Lightning Bolt"
+	s.io_dialog().press_import()
+	await wait_process_frames(2)
+	s.io_dialog().hide()
+	importer.hold = false
+	await wait_process_frames(4)
+	assert_eq(decks.created.size(), 0)
+	assert_eq(shell.opened, [])
+	# Riaperto, si importa di nuovo da capo.
+	s._on_import()
+	assert_eq(s.io_dialog().import_button().text, tr("Import"))
+
+
+class LinkCatalog extends Node:
+	var data := {"Lightning Bolt": {"name": "Lightning Bolt"}, "Mountain": {"name": "Mountain"}}
+	var requested: Array = []
+	func request(names: Array) -> void:
+		requested.append(names.duplicate())
+	func is_pending(_n: String) -> bool:
+		return false
+	func info(n: String) -> Dictionary:
+		return data.get(n, {})
+	func is_absent(n: String) -> bool:
+		return not data.has(n)
+
+
+## Review 1: import da un link riuscito con `DeckImport` vero: un solo `POST`, poi il controllo dei
+## nomi, poi l'applicazione (con il nome del sito e la sorgente per il toast).
+func test_import_link_success() -> void:
+	var server := FakeHttpServer.new()
+	add_child_autofree(server)
+	server.start()
+	var client := ApiClient.new()
+	add_child_autofree(client)
+	client.base_url = server.url()
+	server.set_route("/api/decks/import-link", 200, JSON.stringify({"text": "4 Lightning Bolt\n20 Mountain\n2 Lightnig Bolt",
+		"label": "Moxfield", "name": "Burn"}), ["Content-Type: application/json"])
+	var cat := LinkCatalog.new()
+	add_child_autofree(cat)
+	var real := DeckImport.new()
+	real.api = client
+	real.catalog = cat
+	var dlg := ImportExportDialog.new()
+	dlg.importer = real
+	add_child_autofree(dlg)
+	dlg.import_ready.connect(func(p: Dictionary) -> void: got.append(p))
+	dlg.open_import()
+	dlg.set_source("link")
+	dlg.link_field().text = "https://moxfield.com/decks/abc"
+	await dlg.press_import()
+	var posts := server.requests.filter(func(r: Dictionary) -> bool: return r["path"] == "/api/decks/import-link")
+	assert_eq(posts.size(), 1, "un solo POST")
+	assert_eq(JSON.parse_string(posts[0]["body"]), {"url": "https://moxfield.com/decks/abc"})
+	assert_eq(cat.requested, [["Lightning Bolt", "Mountain", "Lightnig Bolt"]], "poi i nomi")
+	assert_true(dlg.is_reviewing(), "un nome non trovato chiede conferma")
+	assert_string_contains(dlg.review_text(), "• Lightnig Bolt")
+	assert_eq(got, [])
+	await dlg.press_import()
+	assert_eq(got.size(), 1)
+	assert_eq([got[0]["name"], got[0]["source_label"]], ["Burn", "Moxfield"])
+	assert_eq(server.requests.size(), 1, "nessuna altra richiesta")

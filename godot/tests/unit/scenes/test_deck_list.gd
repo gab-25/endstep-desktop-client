@@ -538,3 +538,20 @@ func test_legality_badge_and_show_issues() -> void:
 	await wait_process_frames(3)
 	assert_eq(decks.legality_calls.size(), 3)
 	assert_eq(decks.legality_calls[2][1], false)
+
+
+## Review 1: una rilettura fallita con `pending > 0` riarma il timer con lo stesso ritardo.
+func test_legality_failed_refetch_rearms() -> void:
+	decks.age = 0.0
+	decks.legality = [{"pending": 1, "verdicts": {}}, null, {"pending": 0, "verdicts": {}}]
+	var s := _screen()
+	await wait_process_frames(3)
+	assert_eq(decks.legality_calls.size(), 1)
+	await wait_seconds(2.3)
+	assert_eq(decks.legality_calls.size(), 2, "prima rilettura (fallita)")
+	await wait_seconds(2.3)
+	assert_eq(decks.legality_calls.size(), 3, "riprova dopo lo stesso ritardo")
+	assert_eq(decks.legality_calls[2][1], true)
+	await wait_seconds(2.3)
+	assert_eq(decks.legality_calls.size(), 3, "pending 0: basta")
+	assert_not_null(s)
