@@ -413,8 +413,10 @@ func _open_game(kind: String, arg: String) -> void:
 		if kind == _game_kind and arg == _game_arg:
 			return
 		_close_game(false)
-	_close_popups()
+	# Come `_set_screen`: prima il salvataggio (l'editor può leggere lo stato dei suoi popup), poi
+	# i popup.
 	_call_before_leave()
+	_close_popups()
 	# L'avviso "Your game is starting" di questa partita non serve più sopra la partita.
 	var notice: Variant = _game_notices.get(arg)
 	if kind == "match" and is_instance_valid(notice) and notice is ShellToast:
@@ -446,13 +448,14 @@ func _on_game_closed(g: Control) -> void:
 
 
 ## Toglie la GameScreen. Con `restore` si torna alla schermata di prima; solo dopo la partita del
-## tavolo (`match` sopra "table") si va a Gioca, perché a partita finita il tavolo non esiste più.
-## Dopo un replay o uno spettatore il tavolo resta.
+## tavolo (`match` sopra "table", la partita di quel tavolo) si va a Gioca, perché a partita finita
+## il tavolo non esiste più. Dopo un replay, uno spettatore o un'altra partita il tavolo resta.
 func _close_game(restore: bool) -> void:
 	var g := _game
 	if g == null:
 		return
 	var kind := _game_kind
+	var arg := _game_arg
 	_game = null
 	_game_kind = ""
 	_game_arg = ""
@@ -462,10 +465,18 @@ func _close_game(restore: bool) -> void:
 	_main.visible = true
 	if not restore:
 		return
-	if current_id == "table" and kind == "match":
+	if current_id == "table" and kind == "match" and _is_table_match(arg):
 		show_screen("play")
 	else:
 		_declare_interest()
+
+
+## true se `match_id` è la partita del tavolo aperto. Un tavolo che non sa dirlo (segnaposto) vale
+## come la sua partita; uno senza partita avviata resta dov'è.
+func _is_table_match(match_id: String) -> bool:
+	if _screen == null or not is_instance_valid(_screen) or not _screen.has_method("match_id"):
+		return true
+	return str(_screen.match_id()) == match_id
 
 
 func _on_match_found(found: Dictionary) -> void:

@@ -52,6 +52,9 @@ const VISIBILITY := [["private", "Private", "Only people with the invite link"],
 	["friends", "Friends", "Your friends see it in the tables list"],
 	["public", "Public", "Everyone sees it in the tables list"]]
 ## Profili di Forge AI (`An` del sito): valore, nome, descrizione.
+## Partita avviata da questo tavolo (`match_started`).
+var _match_id := ""
+
 const AI_PROFILES := [["Default", "Balanced", "Balanced play"],
 	["Cautious", "Cautious", "Prefers defence and card advantage"],
 	["Reckless", "Reckless", "Aggressive; attacks often"],
@@ -1468,6 +1471,7 @@ func _back_to_play(reason: String) -> void:
 func _on_match_started(match_id: String) -> void:
 	if not is_inside_tree() or match_id == "" or shell == null:
 		return
+	_match_id = match_id
 	var t := _table()
 	var fmt: Variant = t.config.get("format") if t != null else null
 	if fmt == null or str(fmt) == "" or str(fmt) in GAME_FORMATS:
@@ -1481,6 +1485,15 @@ func _on_match_started(match_id: String) -> void:
 
 
 # --- accesso per test e strumenti ---------------------------------------------------------------
+
+## Partita di questo tavolo ("" finché non parte): la Shell, chiusa una partita aperta sopra il
+## tavolo, torna a Gioca solo se era questa.
+func match_id() -> String:
+	if _match_id != "":
+		return _match_id
+	var t := _table()
+	return t.match_id if t != null else ""
+
 
 func title_text() -> String:
 	return _title.text

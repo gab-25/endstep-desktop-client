@@ -25,7 +25,11 @@ extends SceneTree
 ## editor-format (selettore del formato), editor-cover (griglia "Change cover"), editor-menu (menu della carta), import-export (import
 ## di un testo sporco: righe non lette e nomi non trovati prima di applicare), export (export
 ## MTGA), decks-legality (elenco con "!" e "Show the issues" nel menu). Ricerca e legalità sono
-## finte (`tests/helpers/deck_fakes.gd`): nessuna richiesta.
+## finte (`tests/helpers/deck_fakes.gd`): nessuna richiesta. Fix finale: play-tables-paged
+## (Tables con 15 tavoli: pagina da 8, "Show 7 more", e con il puntatore sull'elenco "3 new
+## tables" con "Show" e un tavolo sparito spento), editor-printing-chosen (Llanowar Elves con una
+## stampa scelta nelle pile; l'immagine della "stampa" è quella di Elvish Visionary dalla cache,
+## per distinguerla a colpo d'occhio).
 
 const FIX := "res://tests/fixtures/lobby/"
 const DeckFakes := preload("res://tests/helpers/deck_fakes.gd")
@@ -266,13 +270,13 @@ func _init() -> void:
 			_open_table(shell)
 		"deck", "editor", "deck-editor", "editor-gallery", "editor-list", "editor-error", "editor-hover", \
 				"editor-printing", "editor-issues", "editor-format", "editor-menu", "import-export", "export", \
-				"editor-cover":
+				"editor-cover", "editor-printing-chosen":
 			await _open_editor(shell)
 		"decks", "decks-list", "decks-one-list", "decks-toast", "decks-menu", "decks-empty", "decks-legality":
 			await _open_decks(shell)
 		"play", "play_searching", "play_picker", "play_all", "play_gap", "play-open-table", \
-				"play-tables", "play-queue", "play-live", "play-yours":
-			_after_play(shell)
+				"play-tables", "play-queue", "play-live", "play-yours", "play-tables-paged":
+			await _after_play(shell)
 		_:
 			shell.show_screen(_screen)
 	for i in 8:
@@ -442,6 +446,14 @@ func _open_editor(shell: Shell) -> void:
 			e.choose_card_menu(tr("Change printing…"))
 			for i in 3:
 				await process_frame
+		"editor-printing-chosen":
+			search.prints["Llanowar Elves"] = [{"id": str(cat._ids.get("Elvish Visionary", "")),
+				"set": "m19", "set_name": "Core Set 2019", "collector_number": "314",
+				"printing": "m19:314", "image": ""}]
+			e.draft().set_printing("Llanowar Elves", "m19:314")
+			e.piles().set_layout("gallery")
+			for i in 6:
+				await process_frame
 		"editor-issues":
 			e.draft().add("Avenging Hunter")
 			legality.send("Pauper", false, [
@@ -573,6 +585,33 @@ func _after_play(shell: Shell) -> void:
 			play.now_panel().show_tab("tables")
 		"play-tables", "play-queue", "play-live", "play-yours":
 			play.now_panel().show_tab(_screen.substr(5))
+		"play-tables-paged":
+			var n := play.now_panel()
+			n.pointer_inside = func() -> bool: return false
+			n.show_tab("tables")
+			var lobby: FakeLobby = shell.lobby
+			var who := ["arden", "brisk", "corvo", "dalia", "eskil", "fenna", "gorm", "hesper", "ivo",
+				"juno", "kael", "lior"]
+			for w in who:
+				lobby.tables.append(TableInfo.from_dict({"id": "t-" + w, "name": "%s's Constructed table" % w,
+					"status": "waiting", "host_user_id": "h-" + w, "is_private": false, "visibility": "public",
+					"gamesPerMatch": 3, "stakes": "casual",
+					"config": {"format": "constructed", "formatId": "Pauper", "podSize": 2},
+					"seats": [{"seat_number": 0, "user_id": "h-" + w, "username": w}]}))
+			lobby.list_updated.emit("lobbies")
+			# Puntatore sull'elenco: arrivano tre tavoli, ne sparisce uno.
+			n.pointer_inside = func() -> bool: return true
+			n._process(0.0)
+			for w in ["mora", "nils", "oona"]:
+				lobby.tables.push_front(TableInfo.from_dict({"id": "t-" + w, "name": "%s's Constructed table" % w,
+					"status": "waiting", "host_user_id": "h-" + w, "is_private": false, "visibility": "public",
+					"gamesPerMatch": 1, "stakes": "casual",
+					"config": {"format": "constructed", "formatId": "Modern", "podSize": 2},
+					"seats": [{"seat_number": 0, "user_id": "h-" + w, "username": w}]}))
+			lobby.tables.assign(lobby.tables.filter(func(t: TableInfo) -> bool: return t.id != "t-pauper"))
+			lobby.list_updated.emit("lobbies")
+			for i in 3:
+				await process_frame
 		"play_searching":
 			var mm: FakeMatchmaking = shell.matchmaking
 			mm.status = "searching"

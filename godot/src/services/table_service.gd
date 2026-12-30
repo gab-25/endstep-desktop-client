@@ -5,8 +5,8 @@ extends Node
 ##
 ## Rotte: tutte le `/lobbies…` passano da `Session.cell_api` (cell del socket, ripetizione su 421).
 ## La risposta di create e join porta `cellSocket {cell, host, ticket}`: la cell si lega a
-## `lobby:<id>`. Nota: il sito (`fe` di client-*.js) con quel `cellSocket` sposta il socket
-## principale su quella cell se diversa dalla sua; qui si lega solo la rotta REST.
+## `lobby:<id>` e, come il sito (`fe` di client-*.js), con una cell diversa da quella del socket
+## principale il socket si sposta lì (`EndstepSocket.move_to_cell`).
 ##
 ## Scritture una volta sola, mai ripetute in automatico (unica eccezione la ripetizione di
 ## `CellApi` dopo 421). Un errore va in `last_error`; l'utente può riprovare.

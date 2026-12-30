@@ -426,6 +426,50 @@ func test_game_closed_returns_to_previous_screen() -> void:
 	assert_eq(shell.current_id, "play")
 
 
+## Schermata del tavolo finta che conosce la sua partita.
+class FakeTableScreen extends Control:
+	var mid := ""
+	func match_id() -> String:
+		return mid
+
+
+## Fix finale: chiusa una partita aperta sopra il tavolo ma diversa da quella del tavolo, si torna
+## al tavolo (che c'è ancora); chiusa la partita del tavolo, a Gioca.
+func test_closing_other_game_returns_to_table() -> void:
+	var table := FakeTableScreen.new()
+	shell.screen_factories["table"] = func(_id: String, _svc: Node) -> Control: return table
+	shell.open_table("t1")
+	shell.open_game("m9")
+	games[0].closed.emit()
+	assert_eq(shell.current_id, "table")
+	assert_eq(shell.current_screen(), table)
+	table.mid = "m3"
+	shell.open_spectate("m5")
+	games[1].closed.emit()
+	assert_eq(shell.current_id, "table")
+	shell.open_game("m3")
+	games[2].closed.emit()
+	assert_eq(shell.current_id, "play")
+
+
+## Fix finale: aprendo una partita, come per le schermate, prima `before_leave` (l'editor legge
+## ancora i suoi popup), poi i popup si chiudono.
+func test_open_game_calls_before_leave_before_closing_popups() -> void:
+	var fake := FakeScreen.new()
+	var log: Array = []
+	fake.log = log
+	shell.screen_factories["decks"] = func() -> Control: return fake
+	shell.show_screen("decks")
+	var popup := PopupPanel.new()
+	popup.add_child(Label.new())
+	fake.add_child(popup)
+	popup.popup(Rect2i(100, 100, 200, 100))
+	fake.watch = popup
+	shell.open_game("m1")
+	assert_eq(log, ["before_leave:popup_open"])
+	assert_false(popup.visible)
+
+
 ## `MATCH_STATUS active` sul socket principale apre la partita da qualunque schermata, una volta.
 ## `MATCH_STATUS` non apre la partita da solo: avviso "Your game is starting" come il sito (`lk`),
 ## con "Open" solo per freeplay, constructed, commander o formato assente.
