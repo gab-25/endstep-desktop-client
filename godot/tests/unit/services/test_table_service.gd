@@ -719,3 +719,56 @@ func test_service_out_of_tree_then_reparented_reattaches() -> void:
 	upd["name"] = "Renamed"
 	_ws({"type": "LOBBY_UPDATE", "payload": upd})
 	assert_eq(t.table.name, "Renamed", "i messaggi del tavolo arrivano di nuovo")
+
+
+# --- Limited (fase 4) ---
+
+const DRAFT_FIX := "res://tests/fixtures/draft/"
+
+
+func test_start_draft() -> void:
+	await _open_table()
+	http.set_route(BASE + "/start", 200, FileAccess.get_file_as_string(DRAFT_FIX + "lobby_draft_start.json"), JSON_H)
+	watch_signals(svc)
+	assert_true(await svc.start_draft())
+	assert_eq(_calls(), ["POST " + BASE + "/start"])
+	assert_signal_emitted_with_parameters(svc, "draft_started", [LOBBY, "bd6622dd-a504-4fe9-ac9f-ae1d769470d7"])
+
+
+func test_start_draft_senza_cube() -> void:
+	await _open_table()
+	http.set_route(BASE + "/start", 400, '{"error":"Host must select a cube before starting the draft"}', JSON_H)
+	assert_false(await svc.start_draft())
+	assert_eq(svc.last_error, "Host must select a cube before starting the draft")
+
+
+func test_start_sealed() -> void:
+	await _open_table()
+	http.set_route(BASE + "/sealed", 200, '{"format":"sealed"}', JSON_H)
+	watch_signals(svc)
+	assert_true(await svc.start_sealed())
+	assert_signal_emitted_with_parameters(svc, "sealed_started", [LOBBY])
+	assert_signal_emit_count(svc, "sealed_started", 1)
+	svc.handle_envelope({"type": "DRAFT_COMPLETE", "payload": {"format": "sealed", "lobbyId": LOBBY, "pool": []}})
+	assert_signal_emit_count(svc, "sealed_started", 1, "il DRAFT_COMPLETE dopo l'avvio non lo ripete")
+
+
+func test_sealed_non_host() -> void:
+	await _open_table(GUEST)
+	watch_signals(svc)
+	svc.handle_envelope({"type": "DRAFT_COMPLETE", "payload": {"format": "sealed", "lobbyId": "altro", "pool": []}})
+	assert_signal_not_emitted(svc, "sealed_started")
+	svc.handle_envelope({"type": "DRAFT_COMPLETE", "payload": {"format": "sealed", "lobbyId": LOBBY, "pool": []}})
+	assert_signal_emitted_with_parameters(svc, "sealed_started", [LOBBY])
+
+
+func test_drafting_non_host() -> void:
+	await _open_table(GUEST)
+	watch_signals(svc)
+	var d := _fixd("lobby_detail")
+	d["status"] = "drafting"
+	d["config"]["format"] = "booster"
+	svc.handle_envelope({"type": "LOBBY_UPDATE", "payload": d})
+	svc.handle_envelope({"type": "LOBBY_UPDATE", "payload": d})
+	assert_signal_emit_count(svc, "draft_started", 1)
+	assert_signal_emitted_with_parameters(svc, "draft_started", [LOBBY, ""])

@@ -32,6 +32,11 @@ extends Node
 signal table_changed(table: TableInfo)
 signal closed(reason: String)
 signal match_started(match_id: String)
+## Draft avviato (dall'host con "Begin the draft", o visto da chi non è host con il tavolo in
+## `drafting`: allora `draft_id` è vuoto e lo stato si rilegge con `Draft`).
+signal draft_started(lobby_id: String, draft_id: String)
+## Sealed aperto (dall'host o con `DRAFT_COMPLETE` sealed del tavolo): pool da costruire.
+signal sealed_started(lobby_id: String)
 ## `launch` ha risposto 202: si aspettano gli altri (`waiting_for`).
 signal launch_waiting(waiting_for: Array)
 signal chat_changed()
@@ -68,6 +73,7 @@ var is_closed: bool = false
 var _socket: EndstepSocket = null
 var _lost := false
 var _started_match := ""
+var _limited_started := false
 var _refreshing := false
 ## `launch` o `leave` in volo: un secondo clic non manda nulla.
 var _busy := false
@@ -354,6 +360,57 @@ func launch() -> String:
 	return ""
 
 
+# --- Limited (fase 4) ---
+
+## "Begin the draft": `POST /lobbies/{id}/start`, una volta sola. Errore in `last_error` (testo
+## del server, altrimenti "Failed to start draft").
+func start_draft() -> bool:
+	if table == null or is_closed or _busy:
+		return false
+	last_error = ""
+	_busy = true
+	var r: Dictionary = await LimitedCore.start_draft(_cells(), table.id)
+	_busy = false
+	if not r["ok"]:
+		last_error = _limited_error(r, tr("Failed to start draft"))
+		return false
+	_limited_started = true
+	draft_started.emit(table.id, str(r["data"]))
+	return true
+
+
+## "Begin sealed": `POST /lobbies/{id}/sealed`, una volta sola.
+func start_sealed() -> bool:
+	if table == null or is_closed or _busy:
+		return false
+	last_error = ""
+	_busy = true
+	var r: Dictionary = await LimitedCore.start_sealed(_cells(), table.id)
+	_busy = false
+	if not r["ok"]:
+		last_error = _limited_error(r, tr("Failed to start sealed"))
+		return false
+	_limited_started = true
+	sealed_started.emit(table.id)
+	return true
+
+
+static func _limited_error(r: Dictionary, fallback: String) -> String:
+	var d: Variant = r.get("data")
+	if d is Dictionary and d.get("error") is String and d["error"] != "":
+		return d["error"]
+	return fallback
+
+
+func _check_limited() -> void:
+	if _limited_started or table == null or table.status != "drafting":
+		return
+	if str(table.config.get("format", "")) != "booster":
+		return
+	_limited_started = true
+	draft_started.emit(table.id, "")
+
+
 # --- chat del tavolo (U20) ---
 
 ## `CHAT {message, lobbyId, clientMessageId, replyToId?}` sul socket principale, una volta sola.
@@ -414,6 +471,10 @@ func handle_envelope(m: Dictionary) -> void:
 		"LOBBY_KICKED":
 			if _for_me(p):
 				_finish(_kicked_text(p))
+		"DRAFT_COMPLETE":
+			if str(p.get("format", "")) == "sealed" and str(p.get("lobbyId", "")) == table.id and not _limited_started:
+				_limited_started = true
+				sealed_started.emit(table.id)
 		"MATCH_STATUS":
 			if p.get("status") == "active" and str(p.get("matchId", "")) != "":
 				_start_match(str(p["matchId"]))
@@ -533,6 +594,7 @@ func _enter(d: Dictionary) -> void:
 	Log.info("TableService: tavolo aperto", {"id": t.id, "status": t.status, "cell": t.cell})
 	table_changed.emit(table)
 	_check_playing()
+	_check_limited()
 
 
 ## Nuovo stato del tavolo (LOBBY_UPDATE o risposta REST): la cell nota resta.
@@ -547,6 +609,7 @@ func _apply(d: Dictionary) -> void:
 		_load_chat(d)
 	table_changed.emit(table)
 	_check_playing()
+	_check_limited()
 
 
 func _check_playing() -> void:
