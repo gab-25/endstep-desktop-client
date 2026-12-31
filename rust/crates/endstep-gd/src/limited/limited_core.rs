@@ -288,7 +288,7 @@ impl LimitedCore {
 
     #[func]
     fn deck_name(source: GString, date: GString) -> GString {
-        let s = if source.to_string() == "sealed" { PoolSource::Sealed } else { PoolSource::Draft };
+        let s = if source == "sealed" { PoolSource::Sealed } else { PoolSource::Draft };
         GString::from(core::deck_name(s, &date.to_string()).as_str())
     }
 
@@ -367,7 +367,7 @@ impl LimitedCore {
     /// `source` "draft" (id = draftId) o "sealed" (id = lobbyId).
     #[func]
     fn fetch_pool(cells: Gd<CellApiCore>, source: GString, id: GString) -> Signal {
-        let src = if source.to_string() == "sealed" { PoolSource::Sealed } else { PoolSource::Draft };
+        let src = if source == "sealed" { PoolSource::Sealed } else { PoolSource::Draft };
         let id = id.to_string();
         cell_op(&cells, "Failed to load pool", conv_pool, move |c, s| Box::pin(async move { api::fetch_pool(&c, &s, src, &id).await }))
     }
