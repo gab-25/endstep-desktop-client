@@ -538,6 +538,7 @@ func _build_options() -> PanelContainer:
 	col.add_child(line)
 	_options = TableOptions.new()
 	_options.change_requested.connect(_on_option)
+	_options.cubes_requested.connect(_on_cubes_requested)
 	_options.game_requested.connect(_on_game_requested)
 	col.add_child(_options)
 	_chat = TableChat.new()
@@ -1666,6 +1667,16 @@ func _on_sealed_started(lobby_id: String) -> void:
 
 
 ## Edizioni e cube per il popup "Packs from" (una volta, solo per l'host di un tavolo Limited).
+## "Your cubes" senza cube: la scheda Cubes dell'elenco, per crearne uno.
+func _on_cubes_requested() -> void:
+	if shell == null:
+		return
+	shell.show_screen("decks")
+	var cur: Variant = shell.current_screen() if shell.has_method("current_screen") else null
+	if cur is Object and (cur as Object).has_method("set_kind"):
+		cur.set_kind("cube")
+
+
 func _load_limited_data() -> void:
 	if _limited_data or not is_limited() or not is_host() or session == null or not "api" in session \
 			or session.api == null:

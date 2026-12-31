@@ -106,3 +106,32 @@ func test_sola_lettura_non_host() -> void:
 		assert_true(opts.control(k) is Label, k)
 	assert_eq(opts.value_text("packs"), "3 × 15 · pick 1")
 	assert_string_contains(opts.value_text("packs_from"), "TRK")
+
+
+# --- "Your cubes" (fase 4, progetto C) ---
+
+func test_cubes_vuoto_porta_ai_cube() -> void:
+	opts.set_table(_table({"format": "booster", "podSize": 8}), true)
+	opts.cubes = []
+	watch_signals(opts)
+	opts.open_pack_source()
+	opts.pack_source_picker().cubes_note()
+	assert_not_null(opts.pack_source_picker().cubes_button())
+	opts.pack_source_picker().cubes_button().pressed.emit()
+	assert_signal_emitted(opts, "cubes_requested")
+
+
+func test_nome_del_cube() -> void:
+	opts.cubes = [{"id": "c1", "name": "My cube", "cardCount": 360}]
+	opts.set_table(_table({"format": "booster", "podSize": 8, "packSource": "cube", "cubeId": "c1"}), false)
+	assert_string_contains(opts.value_text("packs_from"), "My cube")
+
+
+func test_voce_cube() -> void:
+	opts.set_table(_table({"format": "booster", "podSize": 8}), true)
+	opts.cubes = [{"id": "c1", "name": "My cube", "cardCount": 360}]
+	opts.open_pack_source()
+	var labels: Array = opts.pack_source_picker().cube_labels()
+	assert_eq(labels.size(), 1)
+	assert_string_contains(labels[0], "My cube")
+	assert_string_contains(labels[0], tr("%d cards") % 360)

@@ -13,6 +13,8 @@ extends GridContainer
 
 signal change_requested(changes: Dictionary)
 signal game_requested(game: String)
+## "Your cubes" dal popup senza cube: la lobby apre la scheda Cubes.
+signal cubes_requested()
 
 ## Giochi del tavolo in fase 3 (Draft e Sealed con Limited, fase 4), con i testi del sito (`J`).
 const GAMES := ["constructed", "commander", "duelCommander", "canadianHighlander", "momir", "fish",
@@ -469,7 +471,13 @@ func source_text(c: Dictionary) -> String:
 		"chaos":
 			return tr("Chaos")
 		_:
-			return tr("Cube") if str(c.get("cubeId", "")) != "" else tr("Choose a cube")
+			var cid := str(c.get("cubeId", "")) if c.get("cubeId") != null else ""
+			if cid == "":
+				return tr("Choose a cube")
+			for cube in cubes:
+				if cube is Dictionary and str(cube.get("id", "")) == cid:
+					return tr("Cube") + " · " + str(cube.get("name", ""))
+			return tr("Cube")
 
 
 ## Avviso delle impostazioni personalizzate ("" se sono quelle del sito).
@@ -504,6 +512,7 @@ func open_pack_source() -> void:
 	if _picker == null:
 		_picker = PackSourcePicker.new()
 		_picker.chosen.connect(func(c: Dictionary) -> void: change_requested.emit(c))
+		_picker.cubes_requested.connect(func() -> void: cubes_requested.emit())
 		add_child(_picker, false, Node.INTERNAL_MODE_BACK)
 	_picker.open_for(_table.config, not _is_draft(), editions, cubes)
 

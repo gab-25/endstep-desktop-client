@@ -891,3 +891,21 @@ func test_draft_avviato_da_altri() -> void:
 	svc.draft_started.emit(svc.table.id, "")
 	assert_eq(s.draft.begun, [svc.table.id])
 	assert_eq(shell.drafts_opened, 1)
+
+
+
+class KindScreen extends Control:
+	var kinds: Array = []
+	func set_kind(k: String) -> void:
+		kinds.append(k)
+
+
+func test_cubes_requested_apre_la_scheda() -> void:
+	var s := _make_limited(_limited("booster"))
+	await wait_process_frames(2)
+	var ks := KindScreen.new()
+	add_child_autofree(ks)
+	shell.current = ks
+	s.options().cubes_requested.emit()
+	assert_has(shell.screens, "decks")
+	assert_eq(ks.kinds, ["cube"])
