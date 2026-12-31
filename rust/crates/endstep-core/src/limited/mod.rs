@@ -1,6 +1,7 @@
 //! Limited dai tavoli (fase 4, progetto B): stato del draft, pool, regole del tavolo e della
 //! costruzione del deck, sequenze REST.
 
+pub mod api;
 mod build;
 mod state;
 mod table;
@@ -11,3 +12,4 @@ pub use state::{
     seconds_left,
 };
 pub use table::{Blocked, blocked, editions, has_custom_settings, pack_source_body, reset_body, summary};
+pub use api::{SaveError, SaveProgress};
