@@ -88,21 +88,16 @@ func test_table_kind_tiles() -> void:
 	assert_eq(o.code_edit().placeholder_text, "ABCD1234")
 
 
-func test_draft_sealed_disabled_until_limited() -> void:
+func test_draft_sealed_attivi() -> void:
 	var o := _panel()
-	for k in ["draft", "sealed"]:
-		var t := o.tile(k)
-		assert_true(t.disabled, k + " disattivato fino alla fase 4")
-		assert_true(t.is_visible_in_tree(), k + " visibile")
-		assert_eq(t.badge_text(), "Coming soon")
-		assert_string_contains(t.tooltip_text, "Coming soon.")
-		assert_string_contains(t.tooltip_text, "arrive with Limited")
-		t.pressed.emit()
-	await wait_process_frames(3)
-	assert_eq(services.size(), 0, "nessun tavolo draft o sealed")
-	for k in ["constructed", "vs_bot", "commander", "momir", "forgetful_fish", "freeplay"]:
+	assert_eq(o.tile("draft").blurb_text(), "Open packs, pick cards, pass left.")
+	assert_eq(o.tile("sealed").blurb_text(), "Open six packs, build a 40-card deck.")
+	for k in ["draft", "sealed", "constructed", "vs_bot", "commander", "momir", "forgetful_fish", "freeplay"]:
 		assert_false(o.tile(k).disabled, k)
 		assert_eq(o.tile(k).badge_text(), "")
+	o.tile("draft").pressed.emit()
+	await wait_process_frames(3)
+	assert_eq(services.size(), 1, "il tavolo draft si crea come gli altri")
 
 
 func test_tile_creates_table_and_opens_lobby() -> void:

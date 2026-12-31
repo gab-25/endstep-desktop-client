@@ -9,7 +9,7 @@ extends VBoxContainer
 ##   table": i propri tavoli privati (`lobbiesMine`) che non sono nell'elenco, con "Open". Come il
 ##   sito (`FS(lobbies, "constructed")`, `wx`) si mostrano solo i tavoli della famiglia Constructed:
 ##   draft e sealed (Limited) sono nascosti, con la riga "N limited tables not shown" e "Show all
-##   tables". Fino alla fase 4 un tavolo Limited mostrato ha "Join" spento con "Coming soon". La
+##   tables"; mostrato, un tavolo Limited ha "Join" come gli altri. La
 ##   ricerca guarda nome, host, giocatori seduti e formato (`kx`, senza il codice d'invito).
 ## - **In queue** (`queue`): chi è in coda (anonimo se Ranked). "Queue" porta le sue scelte in
 ##   "Find a match" ("Set to theirs: …" con Undo), senza entrare in coda; niente "Queue" sulla
@@ -645,11 +645,6 @@ func _table_items() -> Array:
 		if mine:
 			item["verb"] = tr("Open")
 			item["action"] = _open_own.bind(t.id)
-		elif limited:
-			# Fase 4: la lobby di un pod Limited non c'è ancora.
-			item["verb"] = tr("Join")
-			item["off"] = true
-			item["tip"] = tr("Coming soon. Draft and Sealed tables arrive with Limited.")
 		elif full:
 			item["verb"] = tr("Full")
 			item["off"] = true

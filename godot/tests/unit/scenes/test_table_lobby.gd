@@ -137,6 +137,22 @@ class LobbyShell extends Fakes.FakeShell:
 		deck_returns.append(back)
 	func current_screen() -> Node:
 		return current
+	var drafts_opened := 0
+	var builds: Array = []
+	func open_draft() -> void:
+		drafts_opened += 1
+	func open_build(ref: Dictionary) -> void:
+		builds.append(ref)
+
+
+## Come l'autoload `Draft`: registra gli avvii.
+class FakeDraft extends Node:
+	var begun: Array = []
+	var sealed: Array = []
+	func begin(lid: String, _first: Dictionary = {}) -> void:
+		begun.append(lid)
+	func begin_sealed(lid: String) -> void:
+		sealed.append(lid)
 
 
 var session: Fakes.FakeSession
@@ -758,3 +774,120 @@ func test_blind_pairing_hides_visibility_and_invite() -> void:
 	_make(g, GUEST)
 	await wait_process_frames(2)
 	assert_eq(screen.set_by_text(), "Set by the host")
+
+
+
+# --- Limited (fase 4) ---
+
+class LimitedService extends FakeService:
+	var started: Array = []
+	var start_ok := true
+	func start_draft() -> bool:
+		started.append("draft")
+		await _frame()
+		if not start_ok:
+			last_error = "Host must select a cube before starting the draft"
+			return false
+		draft_started.emit(table.id, "D1")
+		return true
+	func start_sealed() -> bool:
+		started.append("sealed")
+		await _frame()
+		sealed_started.emit(table.id)
+		return true
+
+
+func _limited(fmt: String, extra: Dictionary = {}) -> Dictionary:
+	var d := _detail()
+	d["config"] = {"format": fmt, "formatId": "casual", "podSize": 8, "packSource": "set",
+		"packSets": ["TRK", "TRK", "TRK"], "allowSpectators": true}
+	for k in extra:
+		d["config"][k] = extra[k]
+	return d
+
+
+func _make_limited(table: Dictionary, me: String = ME) -> TableLobbyScreen:
+	session.user = {"id": me, "username": "player_a" if me == ME else "player_b"}
+	svc = LimitedService.new()
+	svc.session = session
+	svc.table = TableInfo.from_dict(table)
+	var s := TableLobbyScreen.new()
+	s.session = session
+	s.decks = decks
+	s.settings = settings
+	s.catalog = Fakes.FakeCatalog.new()
+	add_child_autofree(s.catalog)
+	s.shell = shell
+	s.draft = FakeDraft.new()
+	add_child_autofree(s.draft)
+	s.clock = func() -> float: return now[0]
+	s.bind(svc)
+	var host := Control.new()
+	host.size = Vector2(1280, 720)
+	add_child_autofree(host)
+	host.add_child(s)
+	shell.current = s
+	screen = s
+	return s
+
+
+func test_begin_draft_host() -> void:
+	var s := _make_limited(_limited("booster"))
+	await wait_process_frames(2)
+	assert_eq(s.action()["kind"], "begin")
+	assert_eq(s.begin_button().text, tr("Begin the draft"))
+	s.begin_button().pressed.emit()
+	await wait_process_frames(3)
+	assert_eq((svc as LimitedService).started, ["draft"])
+	assert_eq(s.draft.begun, [svc.table.id])
+	assert_eq(shell.drafts_opened, 1)
+
+
+func test_begin_sealed_host() -> void:
+	var s := _make_limited(_limited("sealed"))
+	await wait_process_frames(2)
+	assert_eq(s.begin_button().text, tr("Begin sealed"))
+	s.begin_button().pressed.emit()
+	await wait_process_frames(3)
+	assert_eq(s.draft.sealed, [svc.table.id])
+	assert_eq(shell.builds, [{"source": "sealed", "id": svc.table.id}])
+
+
+func test_avvio_fallito() -> void:
+	var s := _make_limited(_limited("booster"))
+	(svc as LimitedService).start_ok = false
+	await wait_process_frames(2)
+	s.begin_button().pressed.emit()
+	await wait_process_frames(3)
+	assert_eq(shell.drafts_opened, 0)
+	assert_has(shell.toasts, ["Host must select a cube before starting the draft", ""])
+
+
+func test_non_host() -> void:
+	var s := _make_limited(_limited("booster"), GUEST)
+	await wait_process_frames(2)
+	assert_eq(s.action()["kind"], "status")
+	assert_eq(s.status_text(), tr("Only the host begins"))
+	assert_false(s.begin_button().visible)
+
+
+func test_variante_bloccata() -> void:
+	var s := _make_limited(_limited("winston", {"podSize": 2}))
+	await wait_process_frames(2)
+	assert_eq(s.status_text(), tr("This draft variant isn't available in the desktop client yet."))
+	assert_false(s.begin_button().visible)
+
+
+func test_torneo_bloccato() -> void:
+	var s := _make_limited(_limited("booster", {"draftTournament": true}))
+	await wait_process_frames(2)
+	assert_eq(s.status_text(), tr("Tournament setup is now limited. Turn this off to use casual games."))
+	assert_false(s.begin_button().visible)
+
+
+func test_draft_avviato_da_altri() -> void:
+	var s := _make_limited(_limited("booster"), GUEST)
+	await wait_process_frames(2)
+	svc.draft_started.emit(svc.table.id, "")
+	assert_eq(s.draft.begun, [svc.table.id])
+	assert_eq(shell.drafts_opened, 1)

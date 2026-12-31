@@ -253,7 +253,7 @@ func test_text_never_below_11px_at_1280() -> void:
 
 
 ## Come il sito (`FS(lobbies, "constructed")`): i tavoli Draft e Sealed non si mostrano finché
-## l'utente non preme "Show all tables"; fino alla fase 4 il loro "Join" è spento.
+## l'utente non preme "Show all tables"; poi si entra con "Join" come negli altri.
 func test_limited_tables_hidden_by_default() -> void:
 	var n := _now()
 	n.show_tab("tables")
@@ -266,12 +266,11 @@ func test_limited_tables_hidden_by_default() -> void:
 	assert_not_null(d)
 	assert_eq(d.meta_text(), "Draft · Bo3 · 3/8 seated")
 	assert_eq(d.action_button().text, "Join")
-	assert_true(d.action_button().disabled, "fase 4: niente lobby di draft")
-	assert_string_contains(d.action_button().tooltip_text, "Coming soon")
+	assert_false(d.action_button().disabled, "Join attivo anche per i tavoli Limited")
 	assert_eq(n.hidden_text(), "")
 	d.action_button().pressed.emit()
 	await wait_process_frames(2)
-	assert_eq(services.size(), 0, "nessun join")
+	assert_eq(services.size(), 1, "join del tavolo draft")
 	# Solo tavoli Limited: il testo del sito per la famiglia vuota.
 	lobby.tables = Fakes.tables_of([Fakes.fixture("lobbies_get.json")[0]])
 	lobby.my_tables = Fakes.tables_of([])

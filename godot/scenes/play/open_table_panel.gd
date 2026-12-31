@@ -8,7 +8,7 @@ extends VBoxContainer
 ##   del tipo (`Formats.table_config`) e il nome predefinito ("{utente}'s {gioco} table", "vs Bot"
 ##   → "{utente}'s practice table", cioè un tavolo privato con il bot già seduto: `vsBot`,
 ##   `aiOpponent`), poi apre la lobby del tavolo (`PlayScreen.table_action`).
-## - Draft e Sealed sono visibili ma disattivati, con "Coming soon", fino alla fase 4 (Limited).
+## - Draft e Sealed creano il loro tavolo Limited come gli altri giochi (fase 4).
 ## - "Have an invite code?" accetta il codice o il link `…/join/<codice>` ("Join" attivo con un
 ##   codice valido, 4–16 lettere o cifre, come il sito); Invio nel campo vale "Join".
 ## - Gli errori (creazione, codice sconosciuto) restano nella riga di stato sotto il codice.
@@ -18,8 +18,8 @@ const TILE_TEXTS := {
 	"constructed": ["Constructed", "Bring your own deck."],
 	"vs_bot": ["vs Bot", "Solo practice against the AI."],
 	"commander": ["Commander", "100-card singleton, 40 life."],
-	"draft": ["Draft", "Open packs, pick, pass."],
-	"sealed": ["Sealed", "Build from six packs."],
+	"draft": ["Draft", "Open packs, pick cards, pass left."],
+	"sealed": ["Sealed", "Open six packs, build a 40-card deck."],
 	"momir": ["Momir Basic", "No deck, random creatures."],
 	"forgetful_fish": ["Forgetful Fish", "Two duelists, one shared library."],
 	"freeplay": ["Freeplay", "Any cards, no deck rules."],
@@ -32,7 +32,8 @@ const ART := {"constructed": "Llanowar Elves", "vs_bot": "Solemn Simulacrum",
 	"commander": "Sol Ring", "draft": "Opt", "sealed": "Treasure Map", "momir": "Momir Vig, Simic Visionary",
 	"forgetful_fish": "Dandân", "freeplay": "Forest"}
 ## Fino alla fase 4 (Limited).
-const LATER := ["draft", "sealed"]
+## Giochi non ancora disponibili (nessuno dalla fase 4).
+const LATER: Array = []
 const COLUMNS := 4
 
 var screen: PlayScreen

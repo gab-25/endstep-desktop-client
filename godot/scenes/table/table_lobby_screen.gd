@@ -74,6 +74,10 @@ var clipboard_set: Callable = func(t: String) -> void: DisplayServer.clipboard_s
 var open_id := ""
 
 var service: TableService = null
+## Sessione del draft (autoload `Draft`); iniettabile.
+var draft: Node = null
+var _limited_starting := false
+var _limited_data := false
 ## Legalità del deck per il formato del tavolo (`DeckLegality`, cache di 60 s); iniettabile.
 var legality: Node = null
 
@@ -161,6 +165,8 @@ func bind(svc: TableService) -> void:
 	svc.closed.connect(_on_closed)
 	svc.match_started.connect(_on_match_started)
 	svc.launch_waiting.connect(func(_w: Array) -> void: _render())
+	svc.draft_started.connect(_on_draft_started)
+	svc.sealed_started.connect(_on_sealed_started)
 	if _built:
 		_chat.bind(svc)
 		_render()
@@ -171,6 +177,7 @@ func _ready() -> void:
 	decks = _autoload(decks, "Decks")
 	settings = _autoload(settings, "Settings")
 	catalog = _autoload(catalog, "CardCatalog")
+	draft = _autoload(draft, "Draft")
 	_build()
 	if service != null:
 		_chat.bind(service)
@@ -777,6 +784,8 @@ func action() -> Dictionary:
 	var not_ready := humans.filter(func(s: SeatInfo) -> bool: return not t.is_ready(s.user_id))
 	if t.is_ready(me) and not not_ready.is_empty():
 		return {"kind": "status", "label": tr("You're in")}
+	if is_limited():
+		return _limited_action()
 	var mine := my_deck_id()
 	if f["vs_bot"]:
 		if not f["deck_free"] and mine == "":
@@ -910,6 +919,7 @@ func _render() -> void:
 	# Opzioni.
 	_opts_meta.text = _set_by(f, host)
 	_options.set_table(t, host and not f["blind"])
+	_load_limited_data()
 	# Barra.
 	_render_bar(f, host, link)
 
@@ -1403,6 +1413,9 @@ func fix_deck() -> void:
 
 func _on_begin() -> void:
 	var a := action()
+	if a["kind"] == "begin" and is_limited():
+		_begin_limited()
+		return
 	match a["kind"]:
 		"pick":
 			open_picker(str(a.get("target", "yours")))
@@ -1584,3 +1597,83 @@ func loading_visible() -> bool:
 
 func set_by_text() -> String:
 	return _opts_meta.text
+
+
+# --- Limited (fase 4) ---
+
+## true per i tavoli draft (`booster`) e sealed.
+func is_limited() -> bool:
+	var t := _table()
+	return t != null and str(t.config.get("format", "")) in ["booster", "sealed", "winston", "richman"]
+
+
+func _is_sealed() -> bool:
+	var t := _table()
+	return t != null and str(t.config.get("format", "")) == "sealed"
+
+
+## Azione principale di un tavolo Limited: solo l'host avvia; varianti e torneo non si avviano
+## dal client.
+func _limited_action() -> Dictionary:
+	var t := _table()
+	match LimitedCore.blocked(t.config):
+		"variant":
+			return {"kind": "status", "label": tr("This draft variant isn't available in the desktop client yet.")}
+		"tournament":
+			return {"kind": "status", "label": tr("Tournament setup is now limited. Turn this off to use casual games.")}
+	if _limited_starting:
+		return {"kind": "status", "label": tr("The packs are opening") if _is_sealed() else tr("The draft is starting")}
+	if t.status != "waiting":
+		return {"kind": "status", "label": tr("The packs are opening") if _is_sealed() else tr("The draft is starting")}
+	if not is_host():
+		return {"kind": "status", "label": tr("Only the host begins")}
+	return {"kind": "begin", "label": tr("Begin sealed") if _is_sealed() else tr("Begin the draft")}
+
+
+func _begin_limited() -> void:
+	if _limited_starting or service == null:
+		return
+	_limited_starting = true
+	_render()
+	var cfg: Dictionary = _table().config.duplicate(true)
+	var ok := false
+	if _is_sealed():
+		ok = await service.start_sealed()
+	else:
+		ok = await service.start_draft()
+	_limited_starting = false
+	if not is_inside_tree():
+		return
+	if ok:
+		TableMemory.remember(settings, cfg)
+	elif shell != null:
+		shell.show_toast(service.last_error)
+	_render()
+
+
+func _on_draft_started(lobby_id: String, _draft_id: String) -> void:
+	if draft != null and draft.has_method("begin"):
+		draft.begin(lobby_id)
+	if shell != null and shell.has_method("open_draft"):
+		shell.open_draft()
+
+
+func _on_sealed_started(lobby_id: String) -> void:
+	if draft != null and draft.has_method("begin_sealed"):
+		draft.begin_sealed(lobby_id)
+	if shell != null and shell.has_method("open_build"):
+		shell.open_build({"source": "sealed", "id": lobby_id})
+
+
+## Edizioni e cube per il popup "Packs from" (una volta, solo per l'host di un tavolo Limited).
+func _load_limited_data() -> void:
+	if _limited_data or not is_limited() or not is_host() or session == null or not "api" in session \
+			or session.api == null:
+		return
+	_limited_data = true
+	var ed: Dictionary = await LimitedCore.fetch_editions(session.api)
+	if ed["ok"] and is_inside_tree():
+		_options.editions = LimitedCore.editions(ed["data"])
+	var cubes: Dictionary = await LimitedCore.cubes(session.api)
+	if cubes["ok"] and is_inside_tree() and cubes["data"] is Array:
+		_options.cubes = cubes["data"]

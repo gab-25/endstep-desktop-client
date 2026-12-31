@@ -113,7 +113,7 @@ static func game_change(game: String, config: Dictionary) -> Dictionary:
 
 ## true per i tavoli Limited (draft `booster` e sealed).
 func is_limited() -> bool:
-	return _table != null and str(_table.config.get("format", "")) in ["booster", "sealed"]
+	return _table != null and str(_table.config.get("format", "")) in ["booster", "sealed", "winston", "richman"]
 
 
 func _is_draft() -> bool:
