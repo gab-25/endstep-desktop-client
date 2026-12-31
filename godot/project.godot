@@ -18,6 +18,7 @@ LocalCatalog="*res://src/services/local_catalog.gd"
 Decks="*res://src/services/decks.gd"
 Lobby="*res://src/services/lobby.gd"
 Matchmaking="*res://src/services/matchmaking.gd"
+Draft="*res://src/services/draft.gd"
 
 [display]
 
