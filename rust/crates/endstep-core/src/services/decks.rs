@@ -25,17 +25,25 @@ pub fn put_fields(payload: &Value) -> Value {
 /// Solo i campi cambiati rispetto a `base` (tutti se `base` è vuoto); `format` e `formatId`
 /// viaggiano insieme. Il confronto ignora l'ordine delle chiavi, come `JSON.stringify` ordinato.
 pub fn diff(base: &Value, want: &Value) -> Value {
-    let empty = base.as_object().is_none_or(|o| o.is_empty());
     let get = |v: &Value, k: &str| v.get(k).cloned().unwrap_or(Value::Null);
-    let mut out = Map::new();
-    for k in PUT_FIELDS {
-        if empty || crate::json::stringify(&get(base, k)) != crate::json::stringify(&get(want, k)) {
-            out.insert(k.into(), get(want, k));
-        }
-    }
+    let Value::Object(mut out) = diff_fields(base, want, &PUT_FIELDS) else { unreachable!() };
     if out.contains_key("format") || out.contains_key("formatId") {
         out.insert("format".into(), get(want, "format"));
         out.insert("formatId".into(), get(want, "formatId"));
+    }
+    Value::Object(out)
+}
+
+/// Solo i `fields` cambiati rispetto a `base` (tutti se `base` è vuoto), confrontati come JSON
+/// con le chiavi ordinate. Vale per deck e cube.
+pub fn diff_fields(base: &Value, want: &Value, fields: &[&str]) -> Value {
+    let empty = base.as_object().is_none_or(|o| o.is_empty());
+    let get = |v: &Value, k: &str| v.get(k).cloned().unwrap_or(Value::Null);
+    let mut out = Map::new();
+    for k in fields {
+        if empty || crate::json::stringify(&get(base, k)) != crate::json::stringify(&get(want, k)) {
+            out.insert((*k).into(), get(want, k));
+        }
     }
     Value::Object(out)
 }
