@@ -51,6 +51,9 @@ const CLOSE_WAIT := 2.0
 
 ## Iniettabili (test). Senza `api` si usa `Session.api`.
 var api: ApiClient = null
+## "deck" (autoload `Decks`) o "cube" (autoload `Cubes`, fase 4): sceglie percorsi, salvataggio
+## (`PUT` dei deck, `PATCH` dei cube con i soli campi dei cube) e conversione del dettaglio.
+var kind := "deck"
 var clock: Callable = func() -> float: return Time.get_ticks_msec() / 1000.0
 ## Iniettabili (test): uscita dal client, attesa massima alla chiusura e ritardo del `PUT` in coda.
 var quit: Callable = func() -> void: get_tree().quit()
@@ -132,8 +135,16 @@ func _quit_once() -> void:
 	quit.call()
 
 
-## true finché un salvataggio o un'eliminazione aspettano la risposta del server.
+## true finché un salvataggio o un'eliminazione aspettano la risposta del server, qui o
+## nell'altro servizio (`Cubes` per `Decks`): l'uscita aspetta entrambi.
 func _close_busy() -> bool:
+	if own_busy():
+		return true
+	var peer := get_node_or_null("/root/Cubes") if kind == "deck" else null
+	return peer != null and peer != self and peer.has_method("own_busy") and peer.own_busy()
+
+
+func own_busy() -> bool:
 	if not _saving.is_empty() or _deletes_in_flight > 0:
 		return true
 	if not _deleting.is_empty() or not _folder_deleting.is_empty():
@@ -180,11 +191,11 @@ func load_list() -> bool:
 		last_error = TranslationServer.translate("Not connected to Endstep yet.")
 		return false
 	var gen := _gen
-	var r := await a.request(HTTPClient.METHOD_GET, "/api/decks")
+	var r := await a.request(HTTPClient.METHOD_GET, _items_path())
 	if not r.ok or not (r.data is Array):
 		last_error = ApiErrors.describe(TranslationServer.translate("Couldn't load your decks"), r)
 		return false
-	var fr := await a.request(HTTPClient.METHOD_GET, "/api/folders")
+	var fr := await a.request(HTTPClient.METHOD_GET, _folders_path())
 	if gen != _gen:
 		return false
 	if not fr.ok or not (fr.data is Dictionary):
@@ -193,7 +204,7 @@ func load_list() -> bool:
 	var list: Array[Deck] = []
 	for e in r.data:
 		if e is Dictionary:
-			var d := Deck.from_dict(e)
+			var d := _from_server(e)
 			if d.id != "" and not _deleting.has(d.id) and not _gone.has(d.id):
 				list.append(d)
 	var fl: Array[Dictionary] = []
@@ -233,13 +244,13 @@ func fetch(id: String) -> Deck:
 		last_error = TranslationServer.translate("Not connected to Endstep yet.")
 		return null
 	var gen := _gen
-	var r := await a.request(HTTPClient.METHOD_GET, "/api/decks/" + id.uri_encode())
+	var r := await a.request(HTTPClient.METHOD_GET, _items_path() + "/" + id.uri_encode())
 	if gen != _gen:
 		return null
 	if not r.ok or not (r.data is Dictionary) or Card.to_str(r.data.get("id")) == "":
 		last_error = ApiErrors.describe(TranslationServer.translate("Couldn't open the deck"), r)
 		return null
-	var d := Deck.from_dict(r.data)
+	var d := _from_server(r.data)
 	if not _dirty.has(d.id):
 		_base[d.id] = _put_fields(d)
 	return d
@@ -267,7 +278,7 @@ func create(deck: Deck) -> String:
 	if (body.get("commanders") as Array).is_empty():
 		body.erase("commanders")
 	var gen := _gen
-	var r := await a.request(HTTPClient.METHOD_POST, "/api/decks", body)
+	var r := await a.request(HTTPClient.METHOD_POST, _items_path(), body)
 	if gen != _gen:
 		return ""
 	if not r.ok or not (r.data is Dictionary) or Card.to_str(r.data.get("id")) == "":
@@ -352,7 +363,7 @@ func _pump(id: String) -> void:
 			_fail_save(id, want, TranslationServer.translate("Not connected to Endstep yet."))
 			return
 		_saving[id] = true
-		var r := await a.request(HTTPClient.METHOD_PUT, "/api/decks/" + id.uri_encode(), body)
+		var r := await a.request(_write_method(), _items_path() + "/" + id.uri_encode(), body)
 		if gen != _gen:
 			return
 		_saving.erase(id)
@@ -365,7 +376,7 @@ func _pump(id: String) -> void:
 		base.merge(want, true)
 		_base[id] = base
 		if r.data is Dictionary and Card.to_str(r.data.get("id")) == id:
-			_replace_entry(Deck.from_dict(r.data))
+			_replace_entry(_from_server(r.data))
 		put_saved.emit(id)
 		if _want.has(id) and not _closing:
 			# Come il sito: il PUT in coda parte dopo un nuovo ritardo (le modifiche di questo
@@ -428,7 +439,7 @@ func _send_delete(id: String, client: ApiClient = null) -> void:
 	var r: ApiResult = null
 	if a != null:
 		_deletes_in_flight += 1
-		r = await a.request(HTTPClient.METHOD_DELETE, "/api/decks/" + id.uri_encode())
+		r = await a.request(HTTPClient.METHOD_DELETE, _items_path() + "/" + id.uri_encode())
 		if gen == _gen:
 			_deletes_in_flight -= 1
 	if gen != _gen:
@@ -474,7 +485,7 @@ func create_folder(folder_name: String, parent_id: String = "") -> String:
 	if a == null:
 		last_error = TranslationServer.translate("Not connected to Endstep yet.")
 		return ""
-	var r := await a.request(HTTPClient.METHOD_POST, "/api/folders",
+	var r := await a.request(HTTPClient.METHOD_POST, _folders_path(),
 			{"name": folder_name, "parentId": parent_id if parent_id != "" else null})
 	if not r.ok or not (r.data is Dictionary) or Card.to_str(r.data.get("id")) == "":
 		last_error = ApiErrors.describe(TranslationServer.translate("Couldn't create the folder"), r)
@@ -496,7 +507,7 @@ func rename_folder(id: String, folder_name: String) -> bool:
 	if a == null:
 		last_error = TranslationServer.translate("Not connected to Endstep yet.")
 		return false
-	var r := await a.request(HTTPClient.METHOD_PATCH, "/api/folders/" + id.uri_encode(), {"name": folder_name})
+	var r := await a.request(HTTPClient.METHOD_PATCH, _folders_path() + "/" + id.uri_encode(), {"name": folder_name})
 	if not r.ok:
 		last_error = ApiErrors.describe(TranslationServer.translate("Couldn't rename the folder"), r)
 		return false
@@ -515,7 +526,7 @@ func delete_folder(id: String) -> bool:
 	if a == null:
 		last_error = TranslationServer.translate("Not connected to Endstep yet.")
 		return false
-	var r := await a.request(HTTPClient.METHOD_DELETE, "/api/folders/" + id.uri_encode())
+	var r := await a.request(HTTPClient.METHOD_DELETE, _folders_path() + "/" + id.uri_encode())
 	if not r.ok:
 		last_error = ApiErrors.describe(TranslationServer.translate("Couldn't delete the folder"), r)
 		return false
@@ -545,13 +556,13 @@ func move_to_folder(deck_id: String, folder_id: String) -> bool:
 	if a == null:
 		last_error = TranslationServer.translate("Not connected to Endstep yet.")
 		return false
-	var r := await a.request(HTTPClient.METHOD_PATCH, "/api/decks/" + deck_id.uri_encode(),
+	var r := await a.request(HTTPClient.METHOD_PATCH, _items_path() + "/" + deck_id.uri_encode(),
 			{"folderId": folder_id if folder_id != "" else null})
 	if not r.ok:
 		last_error = ApiErrors.describe(TranslationServer.translate("Couldn't move the deck"), r)
 		return false
 	if r.data is Dictionary and Card.to_str(r.data.get("id")) == deck_id:
-		_replace_entry(Deck.from_dict(r.data))
+		_replace_entry(_from_server(r.data))
 	else:
 		var i := _index_of(deck_id)
 		if i >= 0:
@@ -567,7 +578,7 @@ func move_folder(id: String, parent_id: String) -> bool:
 	if a == null:
 		last_error = TranslationServer.translate("Not connected to Endstep yet.")
 		return false
-	var r := await a.request(HTTPClient.METHOD_PATCH, "/api/folders/" + id.uri_encode(),
+	var r := await a.request(HTTPClient.METHOD_PATCH, _folders_path() + "/" + id.uri_encode(),
 			{"parentId": parent_id if parent_id != "" else null})
 	if not r.ok:
 		last_error = ApiErrors.describe(TranslationServer.translate("Couldn't move the folder"), r)
@@ -651,7 +662,7 @@ func _send_folder_delete(id: String, client: ApiClient = null) -> void:
 	var r: ApiResult = null
 	if a != null:
 		_deletes_in_flight += 1
-		r = await a.request(HTTPClient.METHOD_DELETE, "/api/folders/" + id.uri_encode())
+		r = await a.request(HTTPClient.METHOD_DELETE, _folders_path() + "/" + id.uri_encode())
 		if gen == _gen:
 			_deletes_in_flight -= 1
 	if gen != _gen:
@@ -681,7 +692,7 @@ func reorder(folder_id: String, ordered_ids: Array) -> bool:
 	if a == null:
 		last_error = TranslationServer.translate("Not connected to Endstep yet.")
 		return false
-	var r := await a.request(HTTPClient.METHOD_PATCH, "/api/decks/reorder",
+	var r := await a.request(HTTPClient.METHOD_PATCH, _items_path() + "/reorder",
 			{"folderId": folder_id if folder_id != "" else null, "orderedIds": ordered_ids})
 	if not r.ok:
 		last_error = ApiErrors.describe(TranslationServer.translate("Couldn't move the deck"), r)
@@ -719,7 +730,7 @@ func _put_entry(id: String, fields: Dictionary, what: String) -> bool:
 		if gen != _gen:
 			return false
 	_saving[id] = true
-	var r := await a.request(HTTPClient.METHOD_PUT, "/api/decks/" + id.uri_encode(), fields)
+	var r := await a.request(_write_method(), _items_path() + "/" + id.uri_encode(), fields)
 	if gen != _gen:
 		return false
 	_saving.erase(id)
@@ -736,7 +747,7 @@ func _put_entry(id: String, fields: Dictionary, what: String) -> bool:
 		(_want[id] as Dictionary).merge(fields, true)
 	_resume_pump(id)
 	if r.data is Dictionary and Card.to_str(r.data.get("id")) == id:
-		_replace_entry(Deck.from_dict(r.data))
+		_replace_entry(_from_server(r.data))
 	# I campi mandati valgono anche se la risposta non li riporta.
 	var i := _index_of(id)
 	if i >= 0:
@@ -764,14 +775,14 @@ func set_cover(id: String, cover: Variant) -> bool:
 		last_error = TranslationServer.translate("Not connected to Endstep yet.")
 		return false
 	var gen := _gen
-	var r := await a.request(HTTPClient.METHOD_PATCH, "/api/decks/" + id.uri_encode(), {"cover": cover})
+	var r := await a.request(HTTPClient.METHOD_PATCH, _items_path() + "/" + id.uri_encode(), {"cover": cover})
 	if gen != _gen:
 		return false
 	if not r.ok:
 		last_error = ApiErrors.describe(TranslationServer.translate("Couldn't change the cover"), r)
 		return false
 	if r.data is Dictionary and Card.to_str(r.data.get("id")) == id:
-		_replace_entry(Deck.from_dict(r.data))
+		_replace_entry(_from_server(r.data))
 	list_changed.emit()
 	return true
 
@@ -808,7 +819,7 @@ func search_cards(q: String) -> Variant:
 	if a == null:
 		return null
 	var gen := _gen
-	var r := await a.request(HTTPClient.METHOD_GET, "/api/decks/search?q=" + q.uri_encode())
+	var r := await a.request(HTTPClient.METHOD_GET, _items_path() + "/search?q=" + q.uri_encode())
 	if gen != _gen or not r.ok or not (r.data is Dictionary):
 		return null
 	var out := {}
@@ -908,13 +919,86 @@ func _now() -> float:
 
 ## Campi del `PUT` (U2): `formatId` e `companion` sempre presenti (null se vuoti), niente `folderId`.
 func _put_fields(d: Deck) -> Dictionary:
-	return DecksCore.put_fields(d)
+	return DecksCore.cube_fields(d) if kind == "cube" else DecksCore.put_fields(d)
 
 
 ## Solo i campi cambiati rispetto a `base` (tutti se `base` è vuoto); `format` e `formatId`
 ## viaggiano insieme.
 func _diff(base: Dictionary, want: Dictionary) -> Dictionary:
+	if kind == "cube":
+		return DecksCore.diff_fields(base, want, DecksCore.cube_field_names())
 	return DecksCore.diff(base, want)
+
+
+# --- tipo (deck o cube) ---
+
+func _items_path() -> String:
+	return "/api/cubes" if kind == "cube" else "/api/decks"
+
+
+func _folders_path() -> String:
+	return "/api/cube-folders" if kind == "cube" else "/api/folders"
+
+
+## Metodo dei salvataggi: `PUT` per i deck, `PATCH` per i cube (come il sito).
+func _write_method() -> int:
+	return HTTPClient.METHOD_PATCH if kind == "cube" else HTTPClient.METHOD_PUT
+
+
+## Deck del client da una risposta del server (i cube passano dalla conversione del sito).
+func _from_server(d: Dictionary) -> Deck:
+	return Deck.from_dict(DecksCore.cube_to_deck(d) if kind == "cube" else d)
+
+
+# --- solo cube (fase 4, progetto C) ---
+
+## "New cube": `POST /api/cubes {name:"Untitled Cube", cards:[], source:"manual", folderId?}`.
+## L'id del cube nuovo, "" se fallisce ("The cube could not be made.").
+func create_cube(folder_id: String = "") -> String:
+	last_error = ""
+	var a := _api()
+	if a == null:
+		last_error = TranslationServer.translate("Not connected to Endstep yet.")
+		return ""
+	var r := await a.request(HTTPClient.METHOD_POST, "/api/cubes", DecksCore.new_cube_body(folder_id))
+	if not r.ok or not (r.data is Dictionary) or Card.to_str(r.data.get("id")) == "":
+		last_error = TranslationServer.translate("The cube could not be made.")
+		return ""
+	var d := _from_server(r.data)
+	decks.insert(0, d)
+	list_changed.emit()
+	return d.id
+
+
+## Legge un cube da Cube Cobra (`POST /api/cubes/import-cubecobra`, non crea nulla):
+## `{ok, error, cube: {name, description, cubecobraId, cards}}`.
+func import_cubecobra(text: String) -> Dictionary:
+	var id := DecksCore.cubecobra_id(text)
+	if id == "":
+		return {"ok": false, "error": TranslationServer.translate("Enter a Cube Cobra link or ID."), "cube": {}}
+	var a := _api()
+	if a == null:
+		return {"ok": false, "error": TranslationServer.translate("Not connected to Endstep yet."), "cube": {}}
+	var r := await a.request(HTTPClient.METHOD_POST, "/api/cubes/import-cubecobra", DecksCore.import_body(id))
+	if not r.ok or not (r.data is Dictionary) or not (r.data.get("cards") is Array):
+		return {"ok": false, "error": ApiErrors.describe(TranslationServer.translate("The cube could not be made."), r), "cube": {}}
+	return {"ok": true, "error": "", "cube": r.data}
+
+
+## `PATCH /api/cubes/{id}` con `fields` (import nell'editor); aggiorna la voce dell'elenco.
+func update_cube(id: String, fields: Dictionary) -> bool:
+	last_error = ""
+	var a := _api()
+	if a == null:
+		last_error = TranslationServer.translate("Not connected to Endstep yet.")
+		return false
+	var r := await a.request(HTTPClient.METHOD_PATCH, "/api/cubes/" + id.uri_encode(), fields)
+	if not r.ok:
+		last_error = ApiErrors.describe(TranslationServer.translate("The cube could not be made."), r)
+		return false
+	if r.data is Dictionary and Card.to_str(r.data.get("id")) == id:
+		_replace_entry(_from_server(r.data))
+	return true
 
 
 func _replace_entry(d: Deck) -> void:
