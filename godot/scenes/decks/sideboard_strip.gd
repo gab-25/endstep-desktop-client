@@ -117,6 +117,8 @@ class Row extends PanelContainer:
 signal card_menu(card_name: String, zone: String, at: Vector2)
 
 var draft: DeckDraft = null
+## Titolo con il conto (`%d`); vuoto = "Sideboard · %d" dell'editor.
+var title_format := ""
 
 var _title: Label
 var _empty: Label
@@ -187,7 +189,8 @@ func refresh() -> void:
 
 
 func title_text() -> String:
-	return tr("Sideboard · %d") % (draft.count("sideboard") if draft != null else 0)
+	var fmt := title_format if title_format != "" else "Sideboard · %d"
+	return tr(fmt) % (draft.count("sideboard") if draft != null else 0)
 
 
 func row(card_name: String) -> Row:
