@@ -123,6 +123,12 @@ func _on_close_request() -> void:
 	get_tree().create_timer(close_wait + 0.5, true, false, true).timeout.connect(_quit_once)
 	closing.emit()
 	flush_pending_deletes()
+	# L'editor di un cube salva su `Cubes.closing`: lo si avvisa subito (l'avviso di sistema gli
+	# arriverebbe dopo l'uscita), e si lascia partire il suo salvataggio prima di controllare.
+	var peer := get_node_or_null("/root/Cubes") if kind == "deck" else null
+	if peer != null and peer != self and peer.has_method("_on_close_request"):
+		peer._on_close_request()
+	await get_tree().process_frame
 	while _close_busy() and Time.get_ticks_msec() < deadline:
 		await get_tree().process_frame
 	_quit_once()

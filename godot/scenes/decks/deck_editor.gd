@@ -156,7 +156,7 @@ func _ready() -> void:
 	# Carica il catalogo locale (e la prima volta lo scarica) per i filtri della ricerca.
 	if local != null and local.has_method("ensure"):
 		local.ensure()
-	DeckToasts.of(shell, decks)
+	_toasts()
 	_render()
 
 
@@ -779,7 +779,8 @@ func _on_texture_ready(card_name: String, _size: String) -> void:
 func _on_draft_changed() -> void:
 	if _closed:
 		return
-	_check_legality()
+	if not is_cube:
+		_check_legality()
 	if _draft.dirty:
 		# Una modifica nuova dopo un errore riparte dalla versione del server mostrata.
 		_failed = false
@@ -801,7 +802,7 @@ func _commit_name(text: String) -> void:
 		return
 	_draft.set_name(n)
 	# L'Undo vive in `DeckToasts` (figlio della Shell): funziona anche dopo l'uscita dall'editor.
-	var notes := DeckToasts.of(shell, decks)
+	var notes := _toasts()
 	if notes != null:
 		notes.toast(tr("Renamed to %s.") % n, notes.undo_rename.bind(weakref(self), deck_id, old))
 
@@ -985,6 +986,11 @@ func _render_cube(d: Deck, full: bool) -> void:
 
 
 ## Testo sotto il nome del cube ("N cards · Made here" o "… · Imported from Cube Cobra").
+## Gestore dei toast della libreria dell'editor (deck o cube).
+func _toasts() -> DeckToasts:
+	return DeckToasts.of(shell, decks, "CubeToasts" if is_cube else DeckToasts.NODE_NAME)
+
+
 func meta_text() -> String:
 	return _count.text
 
@@ -1273,7 +1279,7 @@ func remove_card(card_name: String, zones: Array = DeckDraft.ZONES) -> void:
 			_draft.remove(card_name, z, n)
 	if total == 0:
 		return
-	var notes := DeckToasts.of(shell, decks)
+	var notes := _toasts()
 	if notes != null:
 		notes.toast(tr("Removed %d %s.") % [total, card_name], _undo_remove.bind(card_name, taken))
 
@@ -1336,7 +1342,7 @@ func set_format_label(label: String) -> void:
 	if prev[0] == c["bucket"] and prev[1] == c["format_id"]:
 		return
 	_draft.set_format(c["bucket"], c["format_id"])
-	var notes := DeckToasts.of(shell, decks)
+	var notes := _toasts()
 	if notes != null:
 		notes.toast(tr("%s is now %s.") % [d.name, tr(label)], _undo_format.bind(prev[0], prev[1]))
 
@@ -1379,7 +1385,7 @@ func apply_cover(cover: Variant) -> void:
 ## si sistema solo se l'editor c'è ancora.
 static func _cover_then(dk: Node, sh: Node, id: String, cover: Variant, done: Callable) -> void:
 	var ok: bool = await dk.set_cover(id, cover)
-	var notes := DeckToasts.of(sh, dk) if sh != null and is_instance_valid(sh) else null
+	var notes := DeckToasts.of(sh, dk, "CubeToasts" if dk.get("kind") == "cube" else DeckToasts.NODE_NAME) if sh != null and is_instance_valid(sh) else null
 	if notes != null:
 		notes.toast(TranslationServer.translate("Changed the cover.") if ok
 				else TranslationServer.translate("The cover could not be changed. Try again in a moment."))
@@ -1476,7 +1482,7 @@ func _set_companion(card_name: String) -> void:
 		return
 	var old := _draft.deck().companion
 	_draft.set_companion(card_name)
-	var notes := DeckToasts.of(shell, decks)
+	var notes := _toasts()
 	if notes != null:
 		notes.toast(tr("%s is your companion.") % card_name if card_name != "" \
 				else tr("%s is no longer your companion.") % old, _set_companion_quiet.bind(old))
@@ -1549,7 +1555,7 @@ func _on_import_ready(p: Dictionary) -> void:
 		_draft.set_name(n.left(NAME_MAX))
 	_io.finish()
 	var count := DeckDraft.total(p["main"]) + DeckDraft.total(p["sideboard"]) + (p["commanders"] as Array).size()
-	var notes := DeckToasts.of(shell, decks)
+	var notes := _toasts()
 	if notes != null:
 		notes.toast((tr("1 card imported from %s.") % p.get("source_label", "")) if count == 1
 				else tr("%d cards imported from %s.") % [count, p.get("source_label", "")])

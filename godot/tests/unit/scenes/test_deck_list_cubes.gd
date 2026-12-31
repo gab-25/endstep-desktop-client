@@ -109,3 +109,39 @@ func test_librerie_separate() -> void:
 	assert_eq(decks.calls.filter(func(c: Array) -> bool: return c[0] == "delete").size(), 0)
 	s.kind_button("deck").pressed.emit()
 	assert_eq(s.shown_deck_ids(), ["d1"])
+
+
+
+func test_ricorda_la_scheda() -> void:
+	var s := _screen()
+	s.kind_button("cube").pressed.emit()
+	var settings: Node = s.settings
+	var s2 := DeckListScreen.new()
+	s2.decks = decks
+	s2.cubes = cubes
+	s2.shell = shell
+	s2.settings = settings
+	s2.catalog = s.catalog
+	add_child_autofree(s2)
+	assert_eq(s2.title_text(), tr("Your cubes"), "tornando all'elenco si riapre la scheda dei cube")
+
+
+func test_tornando_ai_deck_riprende_la_legalita() -> void:
+	decks.decks = [Deck.from_dict({"id": "d1", "name": "Elves", "format": "constructed", "formatId": "Modern",
+		"cardCount": 60, "updatedAt": "2026-12-29T10:00:00Z"})]
+	var s := _screen()
+	await wait_process_frames(2)
+	var n: int = decks.legality_calls.size()
+	s.kind_button("cube").pressed.emit()
+	s.kind_button("deck").pressed.emit()
+	await wait_process_frames(2)
+	assert_gt(decks.legality_calls.size(), n, "la legalità dei deck riparte")
+
+
+func test_non_salvato_apre_il_cube() -> void:
+	var notes := DeckToasts.of(shell, cubes, "CubeToasts")
+	shell.cubes_opened.clear()
+	notes._on_save_failed("c1", "boom")
+	var t: ShellToast = shell.toasts.back()
+	t.action_button().pressed.emit()
+	assert_eq(shell.cubes_opened, ["c1"])

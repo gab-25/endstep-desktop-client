@@ -109,7 +109,11 @@ func _on_save_failed(id: String, message: String) -> void:
 	if message != "":
 		text += "\n" + message
 	_close_save_toast(id)
-	var open: Callable = shell.open_deck.bind(id) if shell.has_method("open_deck") else Callable()
+	var open := Callable()
+	if decks.get("kind") == "cube" and shell.has_method("open_cube"):
+		open = shell.open_cube.bind(id)
+	elif decks.get("kind") != "cube" and shell.has_method("open_deck"):
+		open = shell.open_deck.bind(id)
 	var t: Variant = shell.show_toast(text, tr("Open"), open, 0.0) if open.is_valid() else toast(text)
 	if t is ShellToast:
 		_save_toasts[id] = t

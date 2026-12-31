@@ -153,6 +153,9 @@ func _ready() -> void:
 	cubes = _autoload(cubes, "Cubes")
 	catalog = _autoload(catalog, "CardCatalog")
 	settings = _autoload(settings, "Settings")
+	# Si torna alla scheda lasciata (per esempio uscendo dall'editor di un cube).
+	if settings != null and cubes != null and settings.get_value("deck_list", "kind") == "cube":
+		_kind = "cube"
 	_load_prefs()
 	_build()
 	if decks != null:
@@ -561,6 +564,8 @@ func set_kind(kind: String) -> void:
 		_sync_toolbar()
 		return
 	_kind = k
+	if settings != null:
+		settings.set_value("deck_list", "kind", k)
 	_flat_limit = 0
 	_query = ""
 	_hits = {}
@@ -570,6 +575,8 @@ func set_kind(kind: String) -> void:
 	_load_prefs()
 	_render()
 	_reload()
+	if k == "deck":
+		refresh_legality(true)
 
 
 ## Servizio della scheda aperta: `Decks` o `Cubes`.

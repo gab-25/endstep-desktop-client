@@ -190,3 +190,25 @@ func test_crea_da_cube_cobra() -> void:
 	assert_eq(body["name"], "The Pauper Cube")
 	assert_eq((body["cards"] as Array).size(), 12)
 	assert_false(body.has("folderId"))
+
+
+func test_chiusura_avvisa_i_cube_prima_di_uscire() -> void:
+	var quits := [0]
+	var decks := DecksScript.new()
+	decks.api = client
+	decks.close_wait = 2.0
+	decks.quit = func() -> void: quits[0] += 1
+	add_child_autofree(decks)
+	var cubes: Node = get_tree().root.get_node("Cubes")
+	# Come l'editor di un cube con una modifica non ancora mandata: il salvataggio parte su `closing`.
+	var on_close := func() -> void:
+		cubes._saving["c1"] = true
+		get_tree().create_timer(0.3).timeout.connect(func() -> void: cubes._saving.erase("c1"))
+	cubes.closing.connect(on_close)
+	decks._on_close_request()
+	await wait_process_frames(3)
+	assert_eq(quits[0], 0, "non esce mentre il cube si salva")
+	await wait_seconds(0.6)
+	assert_eq(quits[0], 1)
+	cubes.closing.disconnect(on_close)
+	cubes._closing = false

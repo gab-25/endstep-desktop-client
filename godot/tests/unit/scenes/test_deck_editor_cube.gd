@@ -145,3 +145,21 @@ func test_import_nell_editor() -> void:
 	assert_eq(fields["cubecobraId"], "thepaupercube")
 	assert_eq((fields["cards"] as Array).size(), 3)
 	assert_has(shell.toasts, tr("Imported %d cards from Cube Cobra.") % 3)
+
+
+func test_avvisi_sul_servizio_dei_cube() -> void:
+	var e := await _editor()
+	e._commit_name("New name")
+	var cube_notes := shell.get_node_or_null("CubeToasts")
+	assert_not_null(cube_notes, "l'editor del cube usa il gestore dei cube")
+	assert_eq(cube_notes.decks, cubes)
+	var deck_notes := shell.get_node_or_null("DeckToasts")
+	assert_true(deck_notes == null or deck_notes.decks != cubes)
+
+
+func test_niente_legalita_alle_modifiche() -> void:
+	var e := await _editor()
+	var before: int = e.legality.checks.size()
+	e.build_draft().add("Lightning Bolt", "main")
+	await wait_seconds(0.2)
+	assert_eq(e.legality.checks.size(), before)
