@@ -1,0 +1,29 @@
+{
+  "request": {
+    "cards": [
+      {
+        "count": 1,
+        "name": "Lightning Bolt"
+      },
+      {
+        "count": 1,
+        "name": "Counterspell"
+      }
+    ]
+  },
+  "response": {
+    "cardCount": 2,
+    "cover": {
+      "cardName": "Lightning Bolt",
+      "chosen": false,
+      "collectorNumber": null,
+      "setCode": null
+    },
+    "folderId": null,
+    "id": "33b54a88-5469-476c-95cf-4c018e493dac",
+    "name": "recon cube",
+    "source": "manual",
+    "updatedAt": "2026-12-31T16:45:39.281Z"
+  },
+  "status": 200
+}

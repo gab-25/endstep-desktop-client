@@ -1,0 +1,17 @@
+{
+  "request": {
+    "cards": [],
+    "name": "Untitled Cube",
+    "source": "manual"
+  },
+  "response": {
+    "cardCount": 0,
+    "cover": null,
+    "folderId": null,
+    "id": "33b54a88-5469-476c-95cf-4c018e493dac",
+    "name": "Untitled Cube",
+    "source": "manual",
+    "updatedAt": "2026-12-31T16:45:37.920Z"
+  },
+  "status": 201
+}

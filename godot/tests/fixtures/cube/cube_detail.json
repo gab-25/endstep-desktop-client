@@ -1,0 +1,15 @@
+{
+  "response": {
+    "cards": [],
+    "cover": null,
+    "createdAt": "2026-12-31T16:45:37.920Z",
+    "cubecobraId": null,
+    "description": null,
+    "folderId": null,
+    "id": "33b54a88-5469-476c-95cf-4c018e493dac",
+    "name": "Untitled Cube",
+    "source": "manual",
+    "updatedAt": "2026-12-31T16:45:37.920Z"
+  },
+  "status": 200
+}

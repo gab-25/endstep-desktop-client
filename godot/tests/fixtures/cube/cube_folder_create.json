@@ -1,0 +1,15 @@
+{
+  "request": {
+    "name": "recon folder",
+    "parentId": null
+  },
+  "response": {
+    "createdAt": "2026-12-31T16:45:40.198Z",
+    "id": "51e9c982-692b-4298-9cba-dd30be68d869",
+    "name": "recon folder",
+    "parentId": null,
+    "sortOrder": 0,
+    "updatedAt": "2026-12-31T16:45:40.198Z"
+  },
+  "status": 201
+}

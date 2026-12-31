@@ -1,0 +1,61 @@
+{
+  "request": {
+    "url": "https://cubecobra.com/cube/overview/thepaupercube"
+  },
+  "response": {
+    "cards": [
+      {
+        "count": 1,
+        "name": "Deftblade Elite"
+      },
+      {
+        "count": 1,
+        "name": "Doomed Traveler"
+      },
+      {
+        "count": 1,
+        "name": "Elite Interceptor"
+      },
+      {
+        "count": 1,
+        "name": "Elite Vanguard"
+      },
+      {
+        "count": 1,
+        "name": "Faerie Guidemother"
+      },
+      {
+        "count": 1,
+        "name": "Gideon's Lawkeeper"
+      },
+      {
+        "count": 1,
+        "name": "Miner's Guidewing"
+      },
+      {
+        "count": 1,
+        "name": "Novice Inspector"
+      },
+      {
+        "count": 1,
+        "name": "Savannah Lions"
+      },
+      {
+        "count": 1,
+        "name": "Thraben Inspector"
+      },
+      {
+        "count": 1,
+        "name": "Wolf Cove Villager"
+      },
+      {
+        "count": 1,
+        "name": "Ainok Bond-Kin"
+      }
+    ],
+    "cubecobraId": "thepaupercube",
+    "description": null,
+    "name": "The Pauper Cube"
+  },
+  "status": 200
+}
