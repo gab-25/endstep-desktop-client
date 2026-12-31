@@ -7,6 +7,7 @@ pub mod convert;
 pub mod core;
 pub mod decks;
 pub mod game;
+pub mod limited;
 pub mod net;
 pub mod protocol;
 pub mod runtime;

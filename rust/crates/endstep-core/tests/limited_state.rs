@@ -117,3 +117,16 @@ fn stampa() {
     );
     assert_eq!(printing_of(&s.art, "Nessuna"), None);
 }
+
+#[test]
+fn numeri_decimali() {
+    // Da GDScript (JSON.parse_string) i numeri arrivano come decimali.
+    let mut v = json("draft_state_first");
+    v["serverNow"] = serde_json::json!(1798710163305.0);
+    v["pickDeadline"] = serde_json::json!(1798710193305.0);
+    v["timerSeconds"] = serde_json::json!(60.0);
+    let s = parse_state(&v).unwrap();
+    assert_eq!(s.server_now, 1798710163305);
+    assert_eq!(s.pick_deadline, Some(1798710193305));
+    assert_eq!(s.timer_seconds, 60);
+}

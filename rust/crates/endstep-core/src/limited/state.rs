@@ -65,8 +65,17 @@ fn s(v: &Value, k: &str) -> String {
     v.get(k).and_then(Value::as_str).unwrap_or_default().to_string()
 }
 
+/// Intero anche se arriva come decimale (da GDScript `JSON.parse_string`).
+fn num(v: &Value) -> Option<i64> {
+    v.as_i64().or_else(|| v.as_f64().filter(|f| f.is_finite()).map(|f| f as i64))
+}
+
+fn opt_int(v: &Value, k: &str) -> Option<i64> {
+    v.get(k).and_then(num)
+}
+
 fn int(v: &Value, k: &str) -> i64 {
-    v.get(k).and_then(Value::as_i64).unwrap_or(0)
+    opt_int(v, k).unwrap_or(0)
 }
 
 fn names(v: &Value, k: &str) -> Vec<String> {
@@ -86,7 +95,7 @@ fn art(v: &Value) -> BTreeMap<String, Printing> {
             }
             let collector_number = match p.get("collectorNumber") {
                 Some(Value::String(x)) => x.clone(),
-                Some(Value::Number(n)) => n.to_string(),
+                Some(Value::Number(n)) => num(&Value::Number(n.clone())).map(|i| i.to_string()).unwrap_or_default(),
                 _ => String::new(),
             };
             out.insert(name.to_lowercase(), Printing { set_code, collector_number });
@@ -122,9 +131,9 @@ pub fn parse_state(v: &Value) -> Option<DraftState> {
         picks_remaining_in_pack: int(v, "picksRemainingInPack"),
         total_picks: int(v, "totalPicks"),
         timer_seconds: int(v, "timerSeconds"),
-        pick_deadline: v.get("pickDeadline").and_then(Value::as_i64),
-        wait_deadline: v.get("waitDeadline").and_then(Value::as_i64),
-        idle_kick_at: v.get("idleKickAt").and_then(Value::as_i64),
+        pick_deadline: opt_int(v, "pickDeadline"),
+        wait_deadline: opt_int(v, "waitDeadline"),
+        idle_kick_at: opt_int(v, "idleKickAt"),
         server_now: int(v, "serverNow"),
         can_undo: v.get("canUndo").and_then(Value::as_bool),
         players,
