@@ -44,10 +44,10 @@ const TITLES := {
 	"history": "History", "metagame": "Metagame", "leaderboard": "Leaderboard",
 	"social": "Social", "reports": "Reports", "profile": "Profile", "settings": "Settings",
 	"devlog": "Dev log", "report": "Report a problem", "table": "Table", "deck": "Deck",
-	"draft": "Draft", "build": "Build your deck",
+	"draft": "Draft", "build": "Build your deck", "cube": "Cube",
 }
 ## Voce della barra accesa per le schermate che non sono voci.
-const NAV_OF := {"table": "play", "deck": "decks", "draft": "play", "build": "play"}
+const NAV_OF := {"table": "play", "deck": "decks", "draft": "play", "build": "play", "cube": "decks"}
 
 ## Iniettabili (test, strumenti); se null, gli autoload.
 var session: Node = null
@@ -215,7 +215,7 @@ func _build() -> void:
 ## Mostra la schermata `id`: una voce della barra (`ShellTopBar.NAV_IDS`) oppure "social",
 ## "reports", "profile", "settings", "devlog", "report".
 func show_screen(id: String) -> void:
-	if not TITLES.has(id) or id in ["table", "deck", "draft", "build"]:
+	if not TITLES.has(id) or id in ["table", "deck", "draft", "build", "cube"]:
 		push_warning("Shell: schermata sconosciuta " + id)
 		return
 	var node: Control
@@ -348,6 +348,19 @@ func _on_draft_message(message: String) -> void:
 		show_toast(message)
 
 
+## Editor del cube `cube_id` (deck editor in modalità cube): `screen_factories["cube"]`.
+func open_cube(cube_id: String) -> void:
+	if cube_id == "":
+		return
+	var node: Control
+	if screen_factories.has("cube"):
+		node = screen_factories["cube"].call(cube_id)
+	else:
+		node = _placeholder("cube")
+	_set_screen("cube", node)
+	current_deck_id = cube_id
+
+
 func current_screen() -> Control:
 	return _screen
 
@@ -371,6 +384,7 @@ func _make_play() -> Control:
 func _make_decks() -> Control:
 	var d := DeckListScreen.new()
 	d.decks = decks
+	d.cubes = _autoload(null, "Cubes")
 	d.catalog = catalog
 	d.settings = settings
 	d.shell = self

@@ -319,6 +319,10 @@ func format_text() -> String:
 	return _fmt.text
 
 
+func meta_text() -> String:
+	return _meta.text
+
+
 func sub_text() -> String:
 	return _sub.text
 

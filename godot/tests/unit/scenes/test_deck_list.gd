@@ -192,6 +192,10 @@ func before_each() -> void:
 func _screen() -> DeckListScreen:
 	var s := DeckListScreen.new()
 	s.decks = decks
+	var cb := FakeDecks.new()
+	cb.set_meta("cube", true)
+	add_child_autofree(cb)
+	s.cubes = cb
 	s.shell = shell
 	s.settings = settings
 	s.catalog = catalog
@@ -384,15 +388,14 @@ func test_delete_folder_has_undo() -> void:
 	assert_eq(fm, [tr("New deck here"), tr("New folder inside"), tr("Rename"), tr("Move to…"), tr("Delete folder")])
 
 
-func test_cube_toggle_placeholder() -> void:
+func test_cube_toggle() -> void:
 	var s := _screen()
-	assert_false(s.cube_placeholder().visible)
 	s.kind_button("cube").pressed.emit()
-	assert_true(s.cube_placeholder().visible)
-	assert_false(s.library().visible)
-	s.kind_button("deck").pressed.emit()
-	assert_false(s.cube_placeholder().visible)
 	assert_true(s.library().visible)
+	assert_eq(s.search_field().placeholder_text, tr("Search cubes or a card in them"))
+	s.kind_button("deck").pressed.emit()
+	assert_true(s.library().visible)
+	assert_eq(s.search_field().placeholder_text, tr("Search decks or a card in them"))
 
 
 func test_empty_state_text() -> void:

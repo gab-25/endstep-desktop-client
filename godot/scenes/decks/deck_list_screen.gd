@@ -79,6 +79,8 @@ const MONTHS := ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", 
 
 ## Iniettabili (test, strumenti); se null, gli autoload. `shell` ha `open_deck` e `show_toast`.
 var decks: Node = null
+## Servizio dei cube (autoload `Cubes`, fase 4): la scheda "Cubes" usa lo stesso elenco.
+var cubes: Node = null
 var catalog: Node = null
 var settings: Node = null
 var shell: Node = null
@@ -100,6 +102,10 @@ var _folder_rows: Dictionary = {} # folder id -> PanelContainer
 var _grids: Array[GridContainer] = []
 ## Toast con "Undo" ed errori, figlio della Shell: vive più della schermata.
 var _notes: DeckToasts = null
+var _cube_notes: DeckToasts = null
+var _title: Label
+var _import_button: Button
+var _new_button: Button
 ## "Show N more" (`limits` del sito): id della cartella ("" i deck senza cartella) -> quanti se ne
 ## vedono; `_flat_limit` per l'elenco piatto (ricerca e "One list").
 var _limits: Dictionary = {}
@@ -122,7 +128,6 @@ var _empty_new: Button
 var _empty_import: Button
 var _scroll: ScrollContainer
 var _rows_box: VBoxContainer
-var _cube: PlaceholderScreen
 var _menu: PopupMenu
 var _rename: AcceptDialog
 var _rename_edit: LineEdit
@@ -145,6 +150,7 @@ var _list_loading := false
 
 func _ready() -> void:
 	decks = _autoload(decks, "Decks")
+	cubes = _autoload(cubes, "Cubes")
 	catalog = _autoload(catalog, "CardCatalog")
 	settings = _autoload(settings, "Settings")
 	_load_prefs()
@@ -154,6 +160,10 @@ func _ready() -> void:
 		if decks.has_signal("formats_changed"):
 			decks.formats_changed.connect(_render)
 	_notes = DeckToasts.of(shell, decks)
+	if cubes != null:
+		if cubes.has_signal("list_changed"):
+			cubes.list_changed.connect(_on_list_changed)
+		_cube_notes = DeckToasts.of(shell, cubes, "CubeToasts")
 	if catalog != null and catalog.has_signal("texture_ready"):
 		catalog.texture_ready.connect(_on_texture_ready)
 	_render()
@@ -170,13 +180,13 @@ func _autoload(v: Node, n: String) -> Node:
 
 ## Come la `staleTime` del sito: l'elenco si rilegge solo se è più vecchio di 30 s.
 func _reload() -> void:
-	if decks == null or not decks.has_method("load_list"):
+	if _svc() == null or not _svc().has_method("load_list"):
 		return
-	var age: float = decks.list_age() if decks.has_method("list_age") else INF
+	var age: float = _svc().list_age() if _svc().has_method("list_age") else INF
 	if age <= DECKS_STALE_SECS:
 		return
 	_list_loading = true
-	var ok: bool = await decks.load_list()
+	var ok: bool = await _svc().load_list()
 	if not is_instance_valid(self):
 		return
 	_list_loading = false
@@ -188,17 +198,17 @@ func _reload() -> void:
 
 ## I formati che l'elenco statico non conosce prendono il nome dal catalogo del server.
 func _need_catalog() -> void:
-	if decks != null and decks.has_method("format_catalog") and _items().any(func(d: Deck) -> bool:
+	if _svc() != null and _svc().has_method("format_catalog") and _items().any(func(d: Deck) -> bool:
 			return d.format_id != "" and not FormatChoices.is_static(d.format_id)):
-		decks.format_catalog()
+		_svc().format_catalog()
 
 
 ## Lasciando Decks le eliminazioni in attesa partono subito, come lo smontaggio della pagina del
 ## sito (`DecksPage`: i `DELETE` in sospeso si eseguono all'uscita e su `pagehide`).
 func before_leave() -> void:
 	_close_popups()
-	if decks != null and decks.has_method("flush_pending_deletes"):
-		decks.flush_pending_deletes()
+	if _svc() != null and _svc().has_method("flush_pending_deletes"):
+		_svc().flush_pending_deletes()
 
 
 func _close_popups() -> void:
@@ -212,7 +222,7 @@ func _close_popups() -> void:
 func _pref(key: String, def: Variant) -> Variant:
 	if settings == null:
 		return def
-	var v: Variant = settings.get_value("decks", key)
+	var v: Variant = settings.get_value(_pref_section(), key)
 	return def if v == null or typeof(v) != typeof(def) else v
 
 
@@ -232,7 +242,7 @@ func _load_prefs() -> void:
 
 func _save_pref(key: String, v: Variant) -> void:
 	if settings != null:
-		settings.set_value("decks", key, v)
+		settings.set_value(_pref_section(), key, v)
 
 
 # --- costruzione --------------------------------------------------------------------------------
@@ -255,6 +265,7 @@ func _build() -> void:
 	head.add_theme_constant_override("separation", 10)
 	col.add_child(head)
 	var title := Label.new()
+	_title = title
 	title.text = tr("Your decks")
 	title.add_theme_font_override("font", PlayScreen.cinzel(700, 1))
 	title.add_theme_font_size_override("font_size", 24)
@@ -273,10 +284,12 @@ func _build() -> void:
 	nf.pressed.connect(func() -> void: new_folder(""))
 	head.add_child(nf)
 	var imp := PlayScreen.ghost_button(tr("Import"), 14, Vector2(16, 6))
+	_import_button = imp
 	imp.tooltip_text = tr("A list, or a Moxfield, Archidekt, MTGGoldfish or TappedOut link")
 	imp.pressed.connect(_on_import)
 	head.add_child(imp)
 	var nd := PlayScreen.gold_button(tr("New deck").to_upper(), 14, Vector2(22, 8))
+	_new_button = nd
 	nd.pressed.connect(func() -> void: new_deck(""))
 	head.add_child(nd)
 
@@ -360,10 +373,6 @@ func _build() -> void:
 	_rows_box.add_theme_constant_override("separation", 10)
 	pad.add_child(_rows_box)
 
-	_cube = PlaceholderScreen.new(tr("Cubes"), tr("Coming in a later update"))
-	_cube.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	_cube.visible = false
-	col.add_child(_cube)
 
 	_menu = PopupMenu.new()
 	_style_menu(_menu)
@@ -527,23 +536,58 @@ func _sync_toolbar() -> void:
 		(_kind_buttons[k] as Button).set_pressed_no_signal(k == _kind)
 	for k in _view_buttons:
 		(_view_buttons[k] as Button).set_pressed_no_signal(k == _view)
-	var n: int = decks.decks.size() if decks != null else 0
-	(_kind_buttons["deck"] as Button).text = "%s  %d" % [tr("Decks"), n]
-	_count.text = str(n)
+	var nd: int = decks.decks.size() if decks != null else 0
+	var nc: int = cubes.decks.size() if cubes != null and cubes.get("decks") != null else 0
+	(_kind_buttons["deck"] as Button).text = "%s  %d" % [tr("Decks"), nd]
+	(_kind_buttons["cube"] as Button).text = "%s  %d" % [tr("Cubes"), nc]
+	var cube := _kind == "cube"
+	_count.text = str(nc if cube else nd)
 	_view_button.text = (tr("In folders") if _by_folder else tr("One list")) + " · " + tr(SORT_LABELS[_sort]) + " ▾"
-	var deck := _kind == "deck"
-	_library.visible = deck
-	_cube.visible = not deck
-	_search.editable = deck
-	_view_button.disabled = not deck
+	_title.text = tr("Your cubes") if cube else tr("Your decks")
+	_search.placeholder_text = tr("Search cubes or a card in them") if cube else tr("Search decks or a card in them")
+	_import_button.text = tr("Import from Cube Cobra") if cube else tr("Import")
+	_import_button.tooltip_text = "" if cube else tr("A list, or a Moxfield, Archidekt, MTGGoldfish or TappedOut link")
+	_new_button.text = (tr("New cube") if cube else tr("New deck")).to_upper()
+	_empty_new.text = tr("New cube") if cube else tr("New deck")
+	_empty_import.text = tr("Import from Cube Cobra") if cube else tr("Import")
+	_library.visible = true
 
 
 # --- comandi pubblici (anche per i test) --------------------------------------------------------
 
 func set_kind(kind: String) -> void:
-	_kind = "cube" if kind == "cube" else "deck"
+	var k := "cube" if kind == "cube" else "deck"
+	if k == _kind:
+		_sync_toolbar()
+		return
+	_kind = k
 	_flat_limit = 0
-	_sync_toolbar()
+	_query = ""
+	_hits = {}
+	_hits_q = ""
+	if _search != null:
+		_search.text = ""
+	_load_prefs()
+	_render()
+	_reload()
+
+
+## Servizio della scheda aperta: `Decks` o `Cubes`.
+func _svc() -> Node:
+	return cubes if _kind == "cube" else decks
+
+
+func _pref_section() -> String:
+	return "cubes" if _kind == "cube" else "decks"
+
+
+## Toast della libreria aperta (deck o cube).
+func _toasts() -> DeckToasts:
+	return _cube_notes if _kind == "cube" else _notes
+
+
+func title_text() -> String:
+	return _title.text
 
 
 func set_view(v: String) -> void:
@@ -622,10 +666,6 @@ func kind_button(kind: String) -> Button:
 
 func view_mode_button(v: String) -> Button:
 	return _view_buttons.get(v)
-
-
-func cube_placeholder() -> Control:
-	return _cube
 
 
 func library() -> Control:
@@ -895,11 +935,11 @@ static func short_date(iso: String, now_unix: float = -1.0) -> String:
 # --- disegno ------------------------------------------------------------------------------------
 
 func _items() -> Array:
-	return decks.decks if decks != null else []
+	return _svc().decks if _svc() != null else []
 
 
 func _folders() -> Array:
-	return decks.folders if decks != null and decks.get("folders") != null else []
+	return _svc().folders if _svc() != null and _svc().get("folders") != null else []
 
 
 func _render() -> void:
@@ -924,11 +964,14 @@ func _render() -> void:
 	# Stato: caricamento, errore, nessun deck, nessun risultato.
 	var status := ""
 	var empty := _items().is_empty() and _folders().is_empty()
-	var loaded: bool = decks == null or decks.get("loaded_at") == null or float(decks.get("loaded_at")) >= 0.0
+	var loaded: bool = _svc() == null or _svc().get("loaded_at") == null or float(_svc().get("loaded_at")) >= 0.0
+	var cube := _kind == "cube"
 	if _load_failed and empty:
-		status = tr("Your decks could not be loaded.")
+		status = tr("Your cubes could not be loaded.") if cube else tr("Your decks could not be loaded.")
 	elif empty and not loaded:
-		status = tr("Reading your decks…")
+		status = tr("Reading your cubes…") if cube else tr("Reading your decks…")
+	elif empty and cube:
+		status = tr("No cubes yet.") + " " + tr("Start one card by card, paste a list, or bring one from Cube Cobra.")
 	elif empty:
 		status = tr("No decks yet.") + " " + tr("Start one, or import a list or a link.")
 	elif q != "" and built["matched"] == 0:
@@ -1056,7 +1099,10 @@ func _make_tile(r: Dictionary) -> DeckTile:
 		sub.append(r["path"])
 	if not (r["hits"] as Array).is_empty():
 		sub.append(tr("has %s") % ", ".join(r["hits"]))
-	t.setup(d, {"format_label": _format_label(d), "sub": " · ".join(sub),
+	var fl := _format_label(d)
+	if _kind == "cube":
+		fl = "From Cube Cobra" if str(d.raw.get("source", "")) == "cubecobra" else "Cube"
+	t.setup(d, {"format_label": fl, "sub": " · ".join(sub),
 		"date": short_date(d.updated_at), "not_legal": not_legal(d.id)})
 	t.issues_requested.connect(open_issues)
 	t.set_cover(_cover_tex(d.cover))
@@ -1209,9 +1255,9 @@ func _on_query(text: String) -> void:
 
 func _search_cards() -> void:
 	var q := _query.strip_edges()
-	if q.length() < SEARCH_MIN or decks == null or not decks.has_method("search_cards"):
+	if q.length() < SEARCH_MIN or _svc() == null or not _svc().has_method("search_cards"):
 		return
-	var res: Variant = await decks.search_cards(q)
+	var res: Variant = await _svc().search_cards(q)
 	if not is_instance_valid(self) or _query.strip_edges() != q:
 		return
 	_hits_q = q
@@ -1221,7 +1267,10 @@ func _search_cards() -> void:
 
 
 func _open(id: String) -> void:
-	if shell != null and shell.has_method("open_deck"):
+	if _kind == "cube":
+		if shell != null and shell.has_method("open_cube"):
+			shell.open_cube(id)
+	elif shell != null and shell.has_method("open_deck"):
 		shell.open_deck(id)
 
 
@@ -1232,14 +1281,22 @@ func open_issues(id: String) -> void:
 
 
 func _on_import() -> void:
+	if _kind == "cube":
+		open_cube_import()
+		return
 	_io.open_import()
+
+
+## "Import from Cube Cobra" della scheda Cubes (dialogo del Task 5 del piano dei cube).
+func open_cube_import() -> void:
+	pass
 
 
 ## Import dall'elenco: un deck nuovo con la lista letta, poi l'editor (`xe` del sito: nome della
 ## lista o "Untitled", commander se ha comandanti). Il `POST` parte una volta; un errore resta nel
 ## dialogo.
 func _on_import_ready(p: Dictionary) -> void:
-	if decks == null:
+	if _svc() == null:
 		_io.fail(tr("Not connected to Endstep yet."))
 		return
 	var d := Deck.new()
@@ -1264,7 +1321,7 @@ static func _create_then(dk: Node, d: Deck, done: Callable) -> void:
 
 func _on_import_created(id: String) -> void:
 	if id == "":
-		var err := str(decks.get("last_error")) if decks.get("last_error") != null else ""
+		var err := str(_svc().get("last_error")) if _svc().get("last_error") != null else ""
 		_io.fail(err if err != "" else tr("The deck did not bind. Try again."))
 		return
 	_io.finish()
@@ -1430,6 +1487,9 @@ func open_deck_menu(id: String, at: Vector2) -> void:
 	var d := _find(id)
 	if d == null:
 		return
+	if _kind == "cube":
+		_open_cube_menu(d, at)
+		return
 	_menu_start()
 	_menu_head(d.name)
 	var bad := not_legal(id)
@@ -1459,6 +1519,32 @@ func open_deck_menu(id: String, at: Vector2) -> void:
 	_menu.add_separator()
 	_menu_item(tr("Delete"), delete_deck.bind(id))
 	_menu_show(at)
+
+
+## Menu di un cube: Open, Rename, Move to…, ordine manuale, "Open a draft", Delete cube.
+func _open_cube_menu(d: Deck, at: Vector2) -> void:
+	var id := d.id
+	_menu_start()
+	_menu_head(d.name)
+	_menu_item(tr("Open"), _open.bind(id))
+	_menu_item(tr("Rename"), _ask_rename.bind("deck", id))
+	_menu_item(tr("Move to…"), func() -> void: _open_move_menu(id, at))
+	if _sort == "manual" and _by_folder and _query.strip_edges() == "":
+		var ids := _folder_order(_folder_of(d))
+		var i := ids.find(id)
+		if i > 0:
+			_menu_item(tr("Move up"), _move_step.bind(id, -1))
+		if i >= 0 and i < ids.size() - 1:
+			_menu_item(tr("Move down"), _move_step.bind(id, 1))
+	_menu_item(tr("Open a draft"), open_cube_draft.bind(id))
+	_menu.add_separator()
+	_menu_item(tr("Delete cube"), delete_deck.bind(id))
+	_menu_show(at)
+
+
+## "Open a draft" da un cube (Task 7 del piano dei cube).
+func open_cube_draft(_id: String) -> void:
+	pass
 
 
 func _folder_of(d: Deck) -> String:
@@ -1493,7 +1579,7 @@ func _open_format_menu(id: String, _at: Vector2) -> void:
 	var d := _find(id)
 	if d == null:
 		return
-	if decks != null and decks.has_method("format_catalog"):
+	if _svc() != null and _svc().has_method("format_catalog"):
 		DeckEditor._catalog_then(decks, _show_format_picker.bind(id))
 	else:
 		_show_format_picker([], id)
@@ -1521,7 +1607,7 @@ func _on_format_picked(label: String) -> void:
 
 
 func _server_formats() -> Array:
-	return decks.formats_known() if decks != null and decks.has_method("formats_known") else []
+	return _svc().formats_known() if _svc() != null and _svc().has_method("formats_known") else []
 
 
 ## Nome del formato di un deck, con i nomi del catalogo del server ("" senza formato).
@@ -1532,9 +1618,9 @@ func _format_label(d: Deck) -> String:
 ## "Change cover": la griglia d'arte con "Automatic" e le carte del deck.
 func _open_cover_menu(id: String, _at: Vector2) -> void:
 	var d := _find(id)
-	if d == null or decks == null:
+	if d == null or _svc() == null:
 		return
-	var full: Deck = await decks.fetch(id)
+	var full: Deck = await _svc().fetch(id)
 	if not is_instance_valid(self):
 		return
 	if full == null:
@@ -1555,7 +1641,7 @@ func open_folder_menu(id: String, at: Vector2) -> void:
 		return
 	_menu_start()
 	_menu_head(f["name"])
-	_menu_item(tr("New deck here"), new_deck.bind(id))
+	_menu_item(tr("New cube here") if _kind == "cube" else tr("New deck here"), new_deck.bind(id))
 	_menu_item(tr("New folder inside"), new_folder.bind(id))
 	_menu_item(tr("Rename"), _ask_rename.bind("folder", id))
 	_menu_item(tr("Move to…"), func() -> void: _open_folder_move_menu(id, at))
@@ -1597,42 +1683,42 @@ func _folder(id: String) -> Dictionary:
 
 ## Toast della Shell attraverso `DeckToasts`: gli "Undo" non dipendono dalla schermata.
 func _toast(text: String, undo: Callable = Callable(), secs: float = 5.0) -> ShellToast:
-	return _notes.toast(text, undo, secs) if _notes != null else null
+	return _toasts().toast(text, undo, secs) if _toasts() != null else null
 
 
 ## Errore di un'azione, con il "Try again in a moment." del sito.
 func _error(text: String) -> void:
-	if _notes != null:
-		_notes.error(text)
+	if _toasts() != null:
+		_toasts().error(text)
 
 
 ## "Undo" che, se fallisce, mostra `fail` (testo del sito).
 func _undo(action: Callable, fail: String) -> Callable:
-	return _notes.undo(action, fail) if _notes != null else action
+	return _toasts().undo(action, fail) if _toasts() != null else action
 
 
 func delete_deck(id: String) -> void:
 	var d := _find(id)
-	if d == null or decks == null:
+	if d == null or _svc() == null:
 		return
-	decks.delete_with_undo(id)
-	if _notes != null:
-		_notes.deck_deleted(id, d.name)
+	_svc().delete_with_undo(id)
+	if _toasts() != null:
+		_toasts().deck_deleted(id, d.name)
 
 
 func delete_folder(id: String) -> void:
 	var f := _folder(id)
-	if f.is_empty() or decks == null:
+	if f.is_empty() or _svc() == null:
 		return
 	var subs := subtree(id, folder_tree(_folders())).size() - 1
-	decks.delete_folder_with_undo(id)
-	if _notes != null:
-		_notes.folder_deleted(id, f["name"], subs)
+	_svc().delete_folder_with_undo(id)
+	if _toasts() != null:
+		_toasts().folder_deleted(id, f["name"], subs)
 
 
 func move_deck(id: String, folder_id: String) -> void:
 	var d := _find(id)
-	if d == null or decks == null:
+	if d == null or _svc() == null:
 		return
 	var from := _folder_of(d)
 	if from == folder_id:
@@ -1640,7 +1726,7 @@ func move_deck(id: String, folder_id: String) -> void:
 	if folder_id != "" and _collapsed.has(folder_id):
 		toggle_folder(folder_id)
 	var name_ := d.name
-	var ok: bool = await decks.move_to_folder(id, folder_id)
+	var ok: bool = await _svc().move_to_folder(id, folder_id)
 	if not is_instance_valid(self):
 		return
 	if not ok:
@@ -1648,21 +1734,21 @@ func move_deck(id: String, folder_id: String) -> void:
 		return
 	var where := folder_path(folder_id, _folders())
 	var text := tr("Moved %s to %s.") % [name_, where] if folder_id != "" else tr("Moved %s to no folder.") % name_
-	_toast(text, _undo(decks.move_to_folder.bind(id, from), tr("%s could not be moved back.") % name_))
+	_toast(text, _undo(_svc().move_to_folder.bind(id, from), tr("%s could not be moved back.") % name_))
 
 
 func move_folder(id: String, parent_id: String) -> void:
 	var f := _folder(id)
-	if f.is_empty() or decks == null or f["parent_id"] == parent_id:
+	if f.is_empty() or _svc() == null or f["parent_id"] == parent_id:
 		return
 	var from: String = f["parent_id"]
-	var ok: bool = await decks.move_folder(id, parent_id)
+	var ok: bool = await _svc().move_folder(id, parent_id)
 	if not is_instance_valid(self):
 		return
 	if not ok:
 		_error(tr("%s could not be moved.") % f["name"])
 		return
-	_toast(tr("Moved %s.") % f["name"], _undo(decks.move_folder.bind(id, from),
+	_toast(tr("Moved %s.") % f["name"], _undo(_svc().move_folder.bind(id, from),
 			tr("The folder could not be moved back.")))
 
 
@@ -1681,20 +1767,20 @@ func _move_step(id: String, step: int) -> void:
 
 
 func _reorder(d: Deck, ids: Array) -> void:
-	var ok: bool = await decks.reorder(_folder_of(d), ids)
+	var ok: bool = await _svc().reorder(_folder_of(d), ids)
 	if is_instance_valid(self) and not ok:
 		_error(tr("%s could not be moved.") % d.name)
 
 
 func set_deck_format(id: String, bucket: String, format_id: String) -> void:
 	var d := _find(id)
-	if d == null or decks == null:
+	if d == null or _svc() == null:
 		return
 	if d.format == bucket and d.format_id == format_id:
 		return
 	var prev := [d.format, d.format_id]
 	var name_ := d.name
-	var ok: bool = await decks.set_format(id, bucket, format_id)
+	var ok: bool = await _svc().set_format(id, bucket, format_id)
 	if not is_instance_valid(self):
 		return
 	if not ok:
@@ -1702,47 +1788,47 @@ func set_deck_format(id: String, bucket: String, format_id: String) -> void:
 		return
 	var text := tr("%s is now %s.") % [name_, tr(FormatChoices.deck_label(bucket, format_id, _server_formats()))] if format_id != "" \
 			else tr("%s has no format.") % name_
-	_toast(text, _undo(decks.set_format.bind(id, prev[0], prev[1]), tr("The format could not be put back.")))
+	_toast(text, _undo(_svc().set_format.bind(id, prev[0], prev[1]), tr("The format could not be put back.")))
 
 
 func set_deck_cover(id: String, cover: Variant) -> void:
 	var d := _find(id)
-	if d == null or decks == null:
+	if d == null or _svc() == null:
 		return
 	var prev: Variant = null
 	if d.cover_chosen and d.cover != "":
 		prev = {"cardName": d.cover, "setCode": d.cover_set_code if d.cover_set_code != "" else null,
 			"collectorNumber": d.cover_collector_number if d.cover_collector_number != "" else null}
 	var name_ := d.name
-	var ok: bool = await decks.set_cover(id, cover)
+	var ok: bool = await _svc().set_cover(id, cover)
 	if not is_instance_valid(self):
 		return
 	if not ok:
 		_error(tr("The cover of %s could not be changed.") % name_)
 		return
-	_toast(tr("Changed the cover of %s.") % name_, _undo(decks.set_cover.bind(id, prev),
+	_toast(tr("Changed the cover of %s.") % name_, _undo(_svc().set_cover.bind(id, prev),
 			tr("The cover could not be put back.")))
 
 
 func duplicate_deck(id: String) -> void:
 	var d := _find(id)
-	if d == null or decks == null:
+	if d == null or _svc() == null:
 		return
 	var name_ := d.name
-	var new_id: String = await decks.duplicate_deck(id)
+	var new_id: String = await _svc().duplicate_deck(id)
 	if not is_instance_valid(self):
 		return
 	if new_id == "":
 		_error(tr("%s could not be duplicated.") % name_)
 		return
-	_toast(tr("Duplicated %s.") % name_, decks.delete_with_undo.bind(new_id))
+	_toast(tr("Duplicated %s.") % name_, _svc().delete_with_undo.bind(new_id))
 
 
 func export_deck(id: String) -> void:
 	var d := _find(id)
-	if d == null or decks == null:
+	if d == null or _svc() == null:
 		return
-	var full: Deck = await decks.fetch(id)
+	var full: Deck = await _svc().fetch(id)
 	if not is_instance_valid(self):
 		return
 	if full == null:
@@ -1758,13 +1844,22 @@ func export_text() -> String:
 ## Nuovo deck "Untitled" (come `/decks/new` del sito), nella cartella `folder_id` se c'è; poi
 ## l'editor.
 func new_deck(folder_id: String) -> void:
-	if decks == null:
+	if _svc() == null:
+		return
+	if _kind == "cube":
+		var cid: String = await _svc().create_cube(folder_id)
+		if not is_instance_valid(self):
+			return
+		if cid == "":
+			_toast(tr("The cube could not be made."))
+			return
+		_open(cid)
 		return
 	var d := Deck.new()
 	d.name = "Untitled"
 	d.format = "constructed"
 	d.folder_id = folder_id
-	var id: String = await decks.create(d)
+	var id: String = await _svc().create(d)
 	if not is_instance_valid(self):
 		return
 	if id == "":
@@ -1776,13 +1871,13 @@ func new_deck(folder_id: String) -> void:
 
 ## Nuova cartella "New folder" (dentro `parent_id` se c'è), poi il nome, come il sito.
 func new_folder(parent_id: String) -> void:
-	if decks == null:
+	if _svc() == null:
 		return
 	if not _by_folder:
 		set_by_folder(true)
 	if parent_id != "" and _collapsed.has(parent_id):
 		toggle_folder(parent_id)
-	var id: String = await decks.create_folder("New folder", parent_id)
+	var id: String = await _svc().create_folder("New folder", parent_id)
 	if not is_instance_valid(self):
 		return
 	if id == "":
@@ -1826,25 +1921,25 @@ func _apply_rename() -> void:
 
 func rename(kind: String, id: String, new_name: String) -> void:
 	var n := new_name.strip_edges()
-	if decks == null or n == "":
+	if _svc() == null or n == "":
 		return
 	if kind == "deck":
 		var d := _find(id)
 		if d == null or d.name == n:
 			return
 		var old := d.name
-		var ok: bool = await decks.rename(id, n)
+		var ok: bool = await _svc().rename(id, n)
 		if not is_instance_valid(self):
 			return
 		if not ok:
 			_error(tr("%s could not be renamed.") % old)
 			return
-		_toast(tr("Renamed to %s.") % n, _undo(decks.rename.bind(id, old), tr("The old name could not be put back.")))
+		_toast(tr("Renamed to %s.") % n, _undo(_svc().rename.bind(id, old), tr("The old name could not be put back.")))
 	else:
 		var f := _folder(id)
 		if f.is_empty() or f["name"] == n:
 			return
-		var ok: bool = await decks.rename_folder(id, n)
+		var ok: bool = await _svc().rename_folder(id, n)
 		if is_instance_valid(self) and not ok:
 			_error(tr("The folder could not be renamed."))
 
@@ -1892,7 +1987,7 @@ func legality_key() -> String:
 ## Problemi del deck `id` nel suo formato (0 se legale, senza formato o non ancora controllato).
 func not_legal(id: String) -> int:
 	var d := _find(id)
-	if d == null or _format_label(d) == "":
+	if d == null or _kind == "cube" or _format_label(d) == "":
 		return 0
 	var v: Variant = (_legal_data.get("verdicts", {}) as Dictionary).get(id)
 	if not v is Dictionary or v.get("legal") != false:
@@ -1903,7 +1998,7 @@ func not_legal(id: String) -> int:
 ## Legge la legalità se i deck sono cambiati (`force`: la rilettura del `refetchInterval`). Una
 ## lettura alla volta; solo se almeno un deck ha un formato, come il sito.
 func refresh_legality(force: bool = false) -> void:
-	if decks == null or not decks.has_method("library_legality") or _list_loading:
+	if _kind == "cube" or _svc() == null or not _svc().has_method("library_legality") or _list_loading:
 		return
 	if not _items().any(func(d: Deck) -> bool: return _format_label(d) != ""):
 		_legal_timer.stop()
@@ -1918,7 +2013,7 @@ func refresh_legality(force: bool = false) -> void:
 		_legal_updates = 0
 		_legal_timer.stop()
 	_legal_busy = true
-	var data: Variant = await decks.library_legality(key, force)
+	var data: Variant = await _svc().library_legality(key, force)
 	if not is_instance_valid(self):
 		return
 	_legal_busy = false

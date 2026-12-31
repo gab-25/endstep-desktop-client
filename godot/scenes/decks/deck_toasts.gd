@@ -21,13 +21,14 @@ var _save_toasts: Dictionary = {} # id -> ShellToast "Not saved"
 
 
 ## Il gestore della Shell `sh` (creato la prima volta).
-static func of(sh: Node, dk: Node) -> DeckToasts:
+## `node_name` distingue il gestore dei cube ("CubeToasts") da quello dei deck.
+static func of(sh: Node, dk: Node, node_name: String = NODE_NAME) -> DeckToasts:
 	if sh == null:
 		return null
-	var n := sh.get_node_or_null(NODE_NAME) as DeckToasts
+	var n := sh.get_node_or_null(node_name) as DeckToasts
 	if n == null:
 		n = DeckToasts.new()
-		n.name = NODE_NAME
+		n.name = node_name
 		n.shell = sh
 		n.decks = dk
 		sh.add_child(n)
@@ -136,11 +137,14 @@ func deck_deleted(id: String, deck_name: String) -> ShellToast:
 ## `subfolders`: quante cartelle se ne vanno con lei. Testi interi per variante (tr()).
 func folder_deleted(id: String, folder_name: String, subfolders: int) -> ShellToast:
 	_folder_names[id] = folder_name
-	var text := tr("Deleted %s. Its decks are in no folder now.") % folder_name
+	var cube: bool = decks != null and decks.get("kind") == "cube"
+	var text := (tr("Deleted %s. Its cubes are in no folder now.") if cube else tr("Deleted %s. Its decks are in no folder now.")) % folder_name
 	if subfolders == 1:
-		text = tr("Deleted %s. Its decks are in no folder now; its subfolder goes with it.") % folder_name
+		text = (tr("Deleted %s. Its cubes are in no folder now; its subfolder goes with it.") if cube
+			else tr("Deleted %s. Its decks are in no folder now; its subfolder goes with it.")) % folder_name
 	elif subfolders > 1:
-		text = tr("Deleted %s. Its decks are in no folder now; its %d subfolders go with it.") % [folder_name, subfolders]
+		text = (tr("Deleted %s. Its cubes are in no folder now; its %d subfolders go with it.") if cube
+			else tr("Deleted %s. Its decks are in no folder now; its %d subfolders go with it.")) % [folder_name, subfolders]
 	var t := toast(text, decks.undo_delete_folder.bind(id), _secs())
 	if t != null:
 		_folder_toasts[id] = t
