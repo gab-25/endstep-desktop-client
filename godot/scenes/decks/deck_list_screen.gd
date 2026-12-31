@@ -1563,9 +1563,11 @@ func _open_cube_menu(d: Deck, at: Vector2) -> void:
 	_menu_show(at)
 
 
-## "Open a draft" da un cube (Task 7 del piano dei cube).
-func open_cube_draft(_id: String) -> void:
-	pass
+## "Open a draft" da un cube: tavolo Draft privato con quel cube (Shell).
+func open_cube_draft(id: String) -> void:
+	var d := _find(id)
+	if d != null and shell != null and shell.has_method("open_cube_draft"):
+		shell.open_cube_draft(id, d.name)
 
 
 func _folder_of(d: Deck) -> String:

@@ -504,6 +504,12 @@ func _build_header() -> Control:
 	_play.pressed.connect(_on_play)
 	row.add_child(_play)
 	if is_cube:
+		var od := PlayScreen.gold_button(tr("Open a draft").to_upper(), 15, Vector2(24, 10))
+		od.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		od.pressed.connect(func() -> void:
+			if shell != null and shell.has_method("open_cube_draft") and _draft != null:
+				shell.open_cube_draft(deck_id, _draft.deck().name))
+		row.add_child(od)
 		_name.max_length = CUBE_NAME_MAX
 		_name.placeholder_text = tr("Cube name")
 		_name.tooltip_text = tr("Cube name")

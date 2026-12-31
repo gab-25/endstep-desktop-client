@@ -59,6 +59,9 @@ var catalog: Node = null
 ## Sessione del draft (autoload `Draft`): i suoi avvisi diventano toast fuori dalla schermata del
 ## draft (il draft continua in background).
 var draft: Node = null
+## Servizio del tavolo per "Open a draft" da un cube (iniettabile nei test).
+var make_table_service: Callable = func() -> Node: return TableService.new()
+var _cube_draft_busy := false
 ## Registra da sé le schermate pronte (Gioca); false nei test della Shell, che usano le proprie.
 var default_screens := true
 ## Dialoghi di sistema per "Open a replay…" (false nei test).
@@ -311,6 +314,33 @@ func open_build(pool_ref: Dictionary) -> void:
 	_set_screen("build", node)
 	if node.has_method("open"):
 		node.open(pool_ref)
+
+
+## "Open a draft" da un cube (solo client): tavolo Draft privato con la config ricordata e quel
+## cube come fonte dei pacchetti, poi la schermata del tavolo. Con un draft in corso non crea
+## nulla; una seconda chiamata mentre la prima è in corso non fa nulla.
+func open_cube_draft(cube_id: String, cube_name: String) -> void:
+	if _cube_draft_busy or cube_id == "":
+		return
+	if draft != null and draft.has_method("is_active") and draft.is_active():
+		show_toast(tr("Finish or leave your current draft first."), tr("Rejoin"), open_draft)
+		return
+	_cube_draft_busy = true
+	var svc: Node = make_table_service.call()
+	add_child(svc)
+	var cfg: Dictionary = TableMemory.config_for("draft", TableMemory.read(settings, "draft"))
+	var ok: bool = await svc.create("draft", tr("%s draft") % cube_name, true, cfg)
+	if not ok:
+		_cube_draft_busy = false
+		show_toast(str(svc.get("last_error")) if str(svc.get("last_error")) != "" else tr("Failed to open table"))
+		svc.queue_free()
+		return
+	var src_ok: bool = await svc.update(LimitedCore.pack_source_body("cube", [], 3, false, cube_id))
+	_cube_draft_busy = false
+	var table_id := str(svc.table.id) if svc.get("table") != null else ""
+	open_table(table_id, svc)
+	if not src_ok:
+		show_toast(str(svc.get("last_error")))
 
 
 func _bind_draft() -> void:

@@ -713,3 +713,85 @@ func test_apri_cube() -> void:
 	assert_eq(made, ["c1"])
 	assert_eq(shell.current_id, "cube")
 	assert_eq(shell.top_bar().active_id(), "decks")
+
+
+# --- "Open a draft" da un cube (fase 4, progetto C) ---
+
+class FakeTable extends Node:
+	var calls: Array = []
+	var update_ok := true
+	var last_error := ""
+	var table: TableInfo = null
+	func create(kind: String, name: String, is_private: bool = true, config: Dictionary = {}) -> bool:
+		calls.append(["create", kind, name, is_private, config])
+		await (Engine.get_main_loop() as SceneTree).process_frame
+		table = TableInfo.from_dict({"id": "L9", "status": "waiting", "seats": [], "config": {"format": "booster"}})
+		return true
+	func update(changes: Dictionary) -> bool:
+		calls.append(["update", changes])
+		await (Engine.get_main_loop() as SceneTree).process_frame
+		if not update_ok:
+			last_error = "Failed to set cube"
+		return update_ok
+
+
+class ActiveDraft extends FakeDraftSvc:
+	var active := true
+	func is_active() -> bool:
+		return active
+
+
+func _cube_draft_shell(active: bool) -> Array:
+	var d := ActiveDraft.new()
+	d.active = active
+	add_child_autofree(d)
+	shell.queue_free()
+	shell = _make_with(d)
+	var tables: Array = []
+	shell.make_table_service = func() -> Node:
+		var t := FakeTable.new()
+		tables.append(t)
+		return t
+	shell.screen_factories["table"] = func(_id: String, _svc: Node) -> Control: return Control.new()
+	return tables
+
+
+func test_draft_dal_cube() -> void:
+	var tables := _cube_draft_shell(false)
+	await shell.open_cube_draft("c1", "My cube")
+	assert_eq(tables.size(), 1)
+	var t: FakeTable = tables[0]
+	assert_eq(t.calls[0][1], "draft")
+	assert_eq(t.calls[0][2], "My cube draft")
+	assert_true(t.calls[0][3])
+	assert_eq(t.calls[1], ["update", {"packSource": "cube", "cubeId": "c1"}])
+	assert_eq(shell.current_id, "table")
+
+
+func test_draft_in_corso() -> void:
+	var tables := _cube_draft_shell(true)
+	await shell.open_cube_draft("c1", "My cube")
+	assert_eq(tables.size(), 0)
+	var t: ShellToast = shell.toasts().back()
+	assert_eq(t.text(), tr("Finish or leave your current draft first."))
+	assert_not_null(t.action_button())
+
+
+func test_doppio_clic() -> void:
+	var tables := _cube_draft_shell(false)
+	shell.open_cube_draft("c1", "My cube")
+	await shell.open_cube_draft("c1", "My cube")
+	await wait_process_frames(4)
+	assert_eq(tables.size(), 1)
+
+
+func test_fonte_fallita() -> void:
+	var tables := _cube_draft_shell(false)
+	shell.make_table_service = func() -> Node:
+		var t := FakeTable.new()
+		t.update_ok = false
+		tables.append(t)
+		return t
+	await shell.open_cube_draft("c1", "My cube")
+	assert_eq(shell.current_id, "table")
+	assert_eq(shell.toasts().back().text(), "Failed to set cube")
