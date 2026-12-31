@@ -2,6 +2,7 @@ pub mod catalog;
 pub mod decks;
 pub mod game;
 pub mod json;
+pub mod limited;
 pub mod log;
 pub mod net;
 pub mod protocol;
