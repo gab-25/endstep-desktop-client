@@ -5,7 +5,7 @@ extends GutTest
 
 const FIX := "res://tests/fixtures/lobby/"
 const SETTINGS_PATH := "user://test_find_match.cfg"
-const PLAY_LISTS := ["lobbies", "lobbiesMine", "activeMatches", "queue"]
+const PLAY_LISTS := ["lobbies", "lobbiesMine", "activeMatches", "activeDrafts", "queue"]
 const MatchmakingScript := preload("res://src/services/matchmaking.gd")
 
 

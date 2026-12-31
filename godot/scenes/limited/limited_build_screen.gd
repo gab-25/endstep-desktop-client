@@ -242,6 +242,8 @@ func save() -> void:
 		return
 	if r["ok"]:
 		var id := _deck_id
+		if draft_service != null and draft_service.has_method("clear_pool"):
+			draft_service.clear_pool()
 		if shell != null:
 			shell.show_toast(tr("Saved to your decks"), tr("Open"), func() -> void:
 				if shell.has_method("open_deck"):

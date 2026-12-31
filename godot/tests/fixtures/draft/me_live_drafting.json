@@ -1,0 +1,26 @@
+{
+  "claims": {
+    "draftSeat": true,
+    "liveMatch": false,
+    "lobbySeat": false,
+    "queued": false,
+    "tournament": false
+  },
+  "drafts": [
+    {
+      "draftId": "7501e239-b903-4b90-8b62-a63cd75d4ff1",
+      "format": "booster",
+      "lobbyId": "733dfa30-dd21-4de4-86db-d0b431b14f07",
+      "packNumber": 0,
+      "pickNumber": 2,
+      "picksCount": 2,
+      "playerCount": 8,
+      "startedAt": "2026-12-31T11:35:00.468Z",
+      "status": "drafting",
+      "totalPicks": 42,
+      "yourPick": true
+    }
+  ],
+  "lobbies": [],
+  "matches": []
+}

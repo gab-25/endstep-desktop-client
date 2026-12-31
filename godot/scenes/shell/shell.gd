@@ -44,9 +44,10 @@ const TITLES := {
 	"history": "History", "metagame": "Metagame", "leaderboard": "Leaderboard",
 	"social": "Social", "reports": "Reports", "profile": "Profile", "settings": "Settings",
 	"devlog": "Dev log", "report": "Report a problem", "table": "Table", "deck": "Deck",
+	"draft": "Draft", "build": "Build your deck",
 }
 ## Voce della barra accesa per le schermate che non sono voci.
-const NAV_OF := {"table": "play", "deck": "decks"}
+const NAV_OF := {"table": "play", "deck": "decks", "draft": "play", "build": "play"}
 
 ## Iniettabili (test, strumenti); se null, gli autoload.
 var session: Node = null
@@ -55,6 +56,9 @@ var matchmaking: Node = null
 var settings: Node = null
 var decks: Node = null
 var catalog: Node = null
+## Sessione del draft (autoload `Draft`): i suoi avvisi diventano toast fuori dalla schermata del
+## draft (il draft continua in background).
+var draft: Node = null
 ## Registra da sé le schermate pronte (Gioca); false nei test della Shell, che usano le proprie.
 var default_screens := true
 ## Dialoghi di sistema per "Open a replay…" (false nei test).
@@ -104,6 +108,7 @@ func _ready() -> void:
 	settings = _autoload(settings, "Settings")
 	decks = _autoload(decks, "Decks")
 	catalog = _autoload(catalog, "CardCatalog")
+	draft = _autoload(draft, "Draft")
 	if default_screens and not screen_factories.has("play"):
 		screen_factories["play"] = _make_play
 	if default_screens and not screen_factories.has("table"):
@@ -113,6 +118,7 @@ func _ready() -> void:
 	if default_screens and not screen_factories.has("deck"):
 		screen_factories["deck"] = _make_deck
 	_build()
+	_bind_draft()
 	if lobby != null and lobby.has_signal("figures_changed"):
 		lobby.figures_changed.connect(_on_figures)
 		_on_figures()
@@ -209,7 +215,7 @@ func _build() -> void:
 ## Mostra la schermata `id`: una voce della barra (`ShellTopBar.NAV_IDS`) oppure "social",
 ## "reports", "profile", "settings", "devlog", "report".
 func show_screen(id: String) -> void:
-	if not TITLES.has(id) or id in ["table", "deck"]:
+	if not TITLES.has(id) or id in ["table", "deck", "draft", "build"]:
 		push_warning("Shell: schermata sconosciuta " + id)
 		return
 	var node: Control
@@ -269,6 +275,74 @@ func open_deck(deck_id: String, return_to: Dictionary = {}) -> void:
 		node = _placeholder("deck")
 	_set_screen("deck", node)
 	current_deck_id = deck_id
+
+
+# --- draft in background (fase 4) ---------------------------------------------------------------
+
+## Schermata del draft in corso (sessione dell'autoload `Draft`).
+func open_draft() -> void:
+	var node: Control
+	if screen_factories.has("draft"):
+		node = screen_factories["draft"].call()
+	else:
+		var d := DraftScreen.new()
+		d.draft = draft
+		d.catalog = catalog
+		d.shell = self
+		node = d
+	_set_screen("draft", node)
+
+
+## Costruzione del deck limited del pool `{source: "draft"|"sealed", id}`.
+func open_build(pool_ref: Dictionary) -> void:
+	var node: Control
+	if screen_factories.has("build"):
+		node = screen_factories["build"].call(pool_ref)
+	else:
+		var b := LimitedBuildScreen.new()
+		b.session = session
+		b.draft_service = draft
+		b.catalog = catalog
+		b.settings = settings
+		b.shell = self
+		node = b
+	_set_screen("build", node)
+	if node.has_method("open"):
+		node.open(pool_ref)
+
+
+func _bind_draft() -> void:
+	if draft == null:
+		return
+	for pair in [["pack_ready", _on_draft_pack], ["idle_warning", _on_draft_idle], ["completed", _on_draft_completed],
+			["ended", _on_draft_message], ["seat_released", _on_draft_message]]:
+		if draft.has_signal(pair[0]):
+			draft.connect(pair[0], pair[1])
+
+
+func _in_draft() -> bool:
+	return current_id == "draft" and _game == null
+
+
+func _on_draft_pack() -> void:
+	if not _in_draft():
+		show_toast(tr("Your next pack is ready"), tr("Rejoin"), open_draft)
+
+
+func _on_draft_idle(seconds: int) -> void:
+	if not _in_draft():
+		show_toast(tr("Your pick is due in %d seconds") % seconds, tr("Rejoin"), open_draft)
+
+
+func _on_draft_completed(ref: Dictionary) -> void:
+	if _in_draft() or current_id == "build":
+		return
+	show_toast(tr("Draft complete"), tr("Build"), open_build.bind(ref), 10.0)
+
+
+func _on_draft_message(message: String) -> void:
+	if message != "" and not _in_draft():
+		show_toast(message)
 
 
 func current_screen() -> Control:

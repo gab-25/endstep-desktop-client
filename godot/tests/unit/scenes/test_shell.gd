@@ -586,3 +586,111 @@ func test_decks_screen_factory() -> void:
 	assert_eq(d.get("shell"), shell)
 	assert_eq(d.get("settings"), settings)
 	d.free()
+
+
+# --- draft in background (fase 4) ---
+
+class FakeDraftSvc extends Node:
+	signal state_changed(state: Dictionary)
+	signal pack_ready()
+	signal idle_warning(seconds: int)
+	signal completed(pool_ref: Dictionary)
+	signal ended(message: String)
+	signal seat_released(message: String)
+	signal failed(message: String)
+	var state: Dictionary = {}
+	var on_side: Array[String] = []
+	var selected := ""
+	var picking := false
+	func is_active() -> bool:
+		return true
+	func seconds_left() -> Variant:
+		return null
+	func pool_ref() -> Dictionary:
+		return {}
+
+
+func _shell_with_draft() -> FakeDraftSvc:
+	var d := FakeDraftSvc.new()
+	add_child_autofree(d)
+	shell.queue_free()
+	shell = _make_with(d)
+	return d
+
+
+func _make_with(d: Node) -> Shell:
+	var s: Shell = load("res://scenes/shell/shell.tscn").instantiate()
+	s.session = session
+	s.lobby = lobby
+	s.matchmaking = mm
+	s.settings = settings
+	s.default_screens = false
+	s.native_dialogs = false
+	s.draft = d
+	s.screen_factories["draft"] = func() -> Control: return Control.new()
+	s.screen_factories["build"] = func(_ref: Dictionary) -> Control: return Control.new()
+	add_child_autofree(s)
+	return s
+
+
+func test_toast_pacchetto_fuori_dal_draft() -> void:
+	var d := _shell_with_draft()
+	shell.show_screen("decks")
+	d.pack_ready.emit()
+	var t: ShellToast = shell.toasts().back()
+	assert_eq(t.text(), tr("Your next pack is ready"))
+	assert_not_null(t.action_button())
+	t.action_button().pressed.emit()
+	assert_eq(shell.current_id, "draft")
+
+
+func test_nessun_toast_nel_draft() -> void:
+	var d := _shell_with_draft()
+	shell.open_draft()
+	var n := shell.toasts().size()
+	d.pack_ready.emit()
+	d.idle_warning.emit(20)
+	d.completed.emit({"source": "draft", "id": "D1"})
+	assert_eq(shell.toasts().size(), n)
+
+
+func test_toast_inattivita() -> void:
+	var d := _shell_with_draft()
+	shell.show_screen("play")
+	d.idle_warning.emit(25)
+	assert_eq(shell.toasts().back().text(), tr("Your pick is due in %d seconds") % 25)
+
+
+func test_toast_fine() -> void:
+	var d := _shell_with_draft()
+	var opened: Array = []
+	shell.screen_factories["build"] = func(ref: Dictionary) -> Control:
+		opened.append(ref)
+		return Control.new()
+	shell.show_screen("decks")
+	d.completed.emit({"source": "draft", "id": "D1"})
+	var t: ShellToast = shell.toasts().back()
+	assert_eq(t.text(), tr("Draft complete"))
+	t.action_button().pressed.emit()
+	assert_eq(opened, [{"source": "draft", "id": "D1"}])
+	assert_eq(shell.current_id, "build")
+
+
+func test_toast_fine_sessione() -> void:
+	var d := _shell_with_draft()
+	shell.show_screen("play")
+	d.ended.emit("This draft was closed")
+	assert_eq(shell.toasts().back().text(), "This draft was closed")
+	var n := shell.toasts().size()
+	d.ended.emit("")
+	assert_eq(shell.toasts().size(), n, "uscita voluta: nessun toast")
+
+
+func test_barra_play() -> void:
+	_shell_with_draft()
+	shell.open_draft()
+	assert_eq(shell.current_id, "draft")
+	assert_eq(shell.top_bar().active_id(), "play")
+	shell.open_build({"source": "sealed", "id": "L1"})
+	assert_eq(shell.current_id, "build")
+	assert_eq(shell.top_bar().active_id(), "play")

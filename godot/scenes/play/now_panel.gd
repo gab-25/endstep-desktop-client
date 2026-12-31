@@ -45,6 +45,8 @@ const PAGE := 8
 const PAGED := ["tables", "queue", "live"]
 
 var screen: PlayScreen
+## Sessione del draft (autoload `Draft`); iniettabile (test).
+var draft: Node = null
 
 var _user_tab := ""
 var _query := ""
@@ -511,7 +513,7 @@ func _queue_rows() -> Array:
 
 
 func _yours_count() -> int:
-	return _list_of("mine").size() + _list_of("matches").size()
+	return _list_of("mine").size() + _list_of("matches").size() + _limited_items().size()
 
 
 func _me() -> Dictionary:
@@ -791,9 +793,52 @@ static func _started(m: MatchListing) -> float:
 	return iso_to_unix(str(m.raw.get("startedAt", m.raw.get("createdAt", ""))))
 
 
+func _draft_svc() -> Node:
+	return draft if draft != null else get_node_or_null("/root/Draft")
+
+
+## Voci del Limited in "Yours": draft in corso ("Rejoin") e pool finito da costruire ("Build").
+func _limited_items() -> Array:
+	var out := []
+	var drafts: Variant = _lobby_get("active_drafts", [])
+	if drafts is Array:
+		for e in drafts:
+			if not (e is Dictionary) or str(e.get("lobbyId", "")) == "":
+				continue
+			var meta := tr("Pack %d · pick %d") % [int(e.get("packNumber", 0)) + 1, int(e.get("pickNumber", 0)) + 1]
+			if e.get("yourPick") == true:
+				meta += " · " + tr("Your pick")
+			out.append({"key": "d-" + str(e["lobbyId"]), "title": tr("Booster draft"), "meta": meta,
+				"verb": tr("Rejoin"), "gold": true, "action": _rejoin.bind(str(e["lobbyId"])),
+				"search": "draft"})
+	var svc := _draft_svc()
+	var ref: Dictionary = svc.pool_ref() if svc != null and svc.has_method("pool_ref") else {}
+	if not ref.is_empty():
+		var sealed := str(ref.get("source", "")) == "sealed"
+		out.append({"key": "b-" + str(ref.get("id", "")), "title": tr("Sealed pool") if sealed else tr("Draft pool"),
+			"meta": tr("Ready to build"), "verb": tr("Build"), "gold": true, "action": _build_pool.bind(ref),
+			"search": "sealed" if sealed else "draft"})
+	return out
+
+
+func _rejoin(lobby_id: String) -> void:
+	var svc := _draft_svc()
+	if svc == null or screen == null or screen.shell == null:
+		return
+	if await svc.resume_from_lobby(lobby_id):
+		screen.shell.open_draft()
+	elif screen.shell.has_method("show_toast"):
+		screen.shell.show_toast(str(svc.get("last_error")) if svc.get("last_error") != null else tr("This draft isn't running"))
+
+
+func _build_pool(ref: Dictionary) -> void:
+	if screen != null and screen.shell != null and screen.shell.has_method("open_build"):
+		screen.shell.open_build(ref)
+
+
 func _yours_items() -> Array:
 	var me := str(_me().get("id", ""))
-	var out := []
+	var out := _limited_items()
 	for m: MatchListing in _list_of("matches"):
 		var opp := m.players[0] if not m.players.is_empty() else tr("Opponent")
 		var fmt := short_format(str(m.raw.get("format", "")), str(m.raw.get("formatId", "")))

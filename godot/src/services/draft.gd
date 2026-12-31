@@ -142,6 +142,11 @@ func seconds_left() -> Variant:
 	return LimitedCore.seconds_left(state, clock.call())
 
 
+## Pool salvato nella libreria: niente più da costruire.
+func clear_pool() -> void:
+	_pool = {}
+
+
 ## Sealed avviato (o finito per chi non è host): il pool del tavolo è da costruire.
 func begin_sealed(lid: String) -> void:
 	var ref := {"source": "sealed", "id": lid}

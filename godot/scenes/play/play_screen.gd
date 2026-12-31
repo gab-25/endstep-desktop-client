@@ -293,7 +293,7 @@ func _apply_tab() -> void:
 
 ## Elenchi di `Lobby` mostrati (contratto della Shell).
 func interest_lists() -> Array:
-	var lists := ["lobbies", "lobbiesMine", "activeMatches", "queue"]
+	var lists := ["lobbies", "lobbiesMine", "activeMatches", "activeDrafts", "queue"]
 	if _now != null and _now.current_tab() == "live":
 		lists.append("spectatable")
 	return lists

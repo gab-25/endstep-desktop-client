@@ -24,6 +24,7 @@ class FakeLobby extends Node:
 	var my_tables: Array[TableInfo] = []
 	var live_matches: Array[MatchListing] = []
 	var my_matches: Array[MatchListing] = []
+	var active_drafts: Array = []
 	var owners: Dictionary = {}
 	func set_interest(lists: Array, owner: String = "screen") -> void:
 		if lists.is_empty():

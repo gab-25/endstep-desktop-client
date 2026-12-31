@@ -2,7 +2,7 @@ extends SceneTree
 ## Osservazione dal vivo di draft e sealed (fase 4, progetto A): registra messaggi e risposte per
 ## la mappa delle API. Non è una prova del client: le chiamate draft/sealed sono fatte a mano.
 ##
-## Uso: bash scripts/godot.sh --headless --audio-driver Dummy -s res://tools/recon_draft.gd [-- draft|sealed]
+## Uso: bash scripts/godot.sh --headless --audio-driver Dummy -s res://tools/recon_draft.gd [-- draft|sealed|rejoin]
 ## (senza argomento: draft e poi sealed).
 ##
 ## Stesse regole di smoke_lobby.gd: solo un account ospite creato da questo strumento (cookie jar in
@@ -66,8 +66,8 @@ func _run() -> void:
 	for m in modes:
 		_open_log(m)
 		var ok := false
-		if m == "draft":
-			ok = await _draft()
+		if m == "draft" or m == "rejoin":
+			ok = await _draft(m == "rejoin")
 		else:
 			ok = await _sealed()
 		await _close_round()
@@ -227,7 +227,9 @@ func _edition(data: Variant) -> String:
 	return ""
 
 
-func _draft() -> bool:
+## `probe`: dopo 2 scelte registra come il server elenca il draft in corso (rientro da "Yours"):
+## `GET /drafts/active` e `GET /me/live`, salvati anche in `rejoin_*.json`.
+func _draft(probe := false) -> bool:
 	if not await _open_table("draft"):
 		return false
 	var lid := _table.table.id
@@ -271,6 +273,13 @@ func _draft() -> bool:
 			return await _fail("pick %d %s" % [p.status, JSON.stringify(p.data)])
 		picks += 1
 		last_key = key
+		if probe and picks == 2:
+			for path in ["/drafts/active", "/me/live"]:
+				var r := await _req(HTTPClient.METHOD_GET, path)
+				var f := FileAccess.open(_dir.path_join("rejoin_%s.json" % path.get_file()), FileAccess.WRITE)
+				f.store_string(JSON.stringify(_redact(r.data), "  "))
+				f.close()
+				print("OK rientro %s: %s" % [path, JSON.stringify(_redact(r.data)).left(400)])
 		if picks == 3 and not undo_tried:
 			undo_tried = true
 			await _req(HTTPClient.METHOD_POST, "/drafts/%s/undo" % _draft_id, null, true)

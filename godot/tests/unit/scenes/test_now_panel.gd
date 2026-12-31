@@ -123,7 +123,7 @@ func test_tab_counts_from_lobby() -> void:
 
 func test_interest_by_tab() -> void:
 	watch_signals(play)
-	var base := ["lobbies", "lobbiesMine", "activeMatches", "queue"]
+	var base := ["lobbies", "lobbiesMine", "activeMatches", "activeDrafts", "queue"]
 	assert_eq(play.interest_lists(), base, "i conteggi delle quattro schede, su ogni scheda")
 	_now().show_tab("live")
 	assert_signal_emitted(play, "interest_changed")
@@ -369,3 +369,63 @@ func test_paging_rows_text_size() -> void:
 	var n := _now()
 	for c in [n.waiting_button(), n.more_button()]:
 		assert_true((c as Button).get_theme_font_size("font_size") >= 11)
+
+
+# --- draft in "Yours" (fase 4) ---
+
+class YoursDraft extends Node:
+	var resumed: Array = []
+	var ref: Dictionary = {}
+	func resume_from_lobby(lid: String) -> bool:
+		resumed.append(lid)
+		return true
+	func pool_ref() -> Dictionary:
+		return ref
+
+
+class DraftShell extends Fakes.FakeShell:
+	var drafts := 0
+	var builds: Array = []
+	func open_draft() -> void:
+		drafts += 1
+	func open_build(r: Dictionary) -> void:
+		builds.append(r)
+
+
+func test_yours_draft_in_corso() -> void:
+	var running: Array = JSON.parse_string(FileAccess.get_file_as_string("res://tests/fixtures/draft/drafts_active_running.json"))
+	lobby.active_drafts = running
+	var sh := DraftShell.new()
+	add_child_autofree(sh)
+	play.shell = sh
+	var d := YoursDraft.new()
+	add_child_autofree(d)
+	var n := _now()
+	n.draft = d
+	n.show_tab("yours")
+	var r := _row(tr("Booster draft"))
+	assert_not_null(r)
+	assert_eq(r.action_button().text, tr("Rejoin"))
+	assert_string_contains(r.meta_text(), "Pack 1 · pick 3")
+	r.action_button().pressed.emit()
+	await wait_process_frames(2)
+	assert_eq(d.resumed, [running[0]["lobbyId"]])
+	assert_eq(sh.drafts, 1)
+	assert_true(n.tab_count("yours").to_int() >= 1)
+
+
+func test_yours_build() -> void:
+	var sh := DraftShell.new()
+	add_child_autofree(sh)
+	play.shell = sh
+	var d := YoursDraft.new()
+	d.ref = {"source": "sealed", "id": "L7"}
+	add_child_autofree(d)
+	var n := _now()
+	n.draft = d
+	n.show_tab("yours")
+	var r := _row(tr("Sealed pool"))
+	assert_not_null(r)
+	assert_eq(r.action_button().text, tr("Build"))
+	r.action_button().pressed.emit()
+	assert_eq(sh.builds, [{"source": "sealed", "id": "L7"}])
