@@ -31,6 +31,11 @@ const DEFAULTS := {
 	# Editor dei deck (`deck:view-preference` e `endstep:deck:cardWidth` del sito): "Layout",
 	# "Group by" e "Card size" (larghezza in px).
 	"deck_editor": {"layout": "stacks", "group": "cost", "card_width": 128},
+	# Fase 4, cube: scheda dell'elenco lasciata ("deck" o "cube"), preferenze dell'elenco dei cube e
+	# dell'editor dei cube (`cube:view-preference` del sito: pile per colore).
+	"deck_list": {"kind": "deck"},
+	"cubes": {"by_folder": true, "sort": "edited", "view": "grid", "collapsed": []},
+	"cube_editor": {"layout": "stacks", "group": "color", "card_width": 128},
 }
 const DECKS_SORTS := ["edited", "name", "format", "manual"]
 const DECKS_VIEWS := ["grid", "list"]
@@ -98,22 +103,25 @@ func get_value(section: String, key: String) -> Variant:
 						and t.get("length") in PLAY_LENGTHS:
 					terms[k] = {"stakes": t["stakes"], "length": t["length"]}
 			return terms
-		["decks", "sort"]:
+		["decks", "sort"], ["cubes", "sort"]:
 			if not v in DECKS_SORTS:
 				return def
-		["decks", "view"]:
+		["decks", "view"], ["cubes", "view"]:
 			if not v in DECKS_VIEWS:
 				return def
-		["deck_editor", "layout"]:
+		["deck_editor", "layout"], ["cube_editor", "layout"]:
 			if not v in EDITOR_LAYOUTS:
 				return def
-		["deck_editor", "group"]:
+		["deck_editor", "group"], ["cube_editor", "group"]:
 			if not v in EDITOR_GROUPS:
 				return def
-		["deck_editor", "card_width"]:
+		["deck_editor", "card_width"], ["cube_editor", "card_width"]:
 			if v < EDITOR_CARD_MIN or v > EDITOR_CARD_MAX:
 				return def
-		["decks", "collapsed"]:
+		["deck_list", "kind"]:
+			if not v in ["deck", "cube"]:
+				return def
+		["decks", "collapsed"], ["cubes", "collapsed"]:
 			return (v as Array).filter(func(x: Variant) -> bool: return x is String)
 		["play", "decks"]:
 			var out := {}

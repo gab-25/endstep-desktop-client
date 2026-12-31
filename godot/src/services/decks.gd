@@ -54,6 +54,9 @@ var api: ApiClient = null
 ## "deck" (autoload `Decks`) o "cube" (autoload `Cubes`, fase 4): sceglie percorsi, salvataggio
 ## (`PUT` dei deck, `PATCH` dei cube con i soli campi dei cube) e conversione del dettaglio.
 var kind := "deck"
+## Servizio dei cube da avvisare e aspettare alla chiusura dell'app: l'autoload `Cubes` se questo è
+## l'autoload `Decks`; iniettabile (test).
+var close_peer: Node = null
 var clock: Callable = func() -> float: return Time.get_ticks_msec() / 1000.0
 ## Iniettabili (test): uscita dal client, attesa massima alla chiusura e ritardo del `PUT` in coda.
 var quit: Callable = func() -> void: get_tree().quit()
@@ -125,8 +128,8 @@ func _on_close_request() -> void:
 	flush_pending_deletes()
 	# L'editor di un cube salva su `Cubes.closing`: lo si avvisa subito (l'avviso di sistema gli
 	# arriverebbe dopo l'uscita), e si lascia partire il suo salvataggio prima di controllare.
-	var peer := get_node_or_null("/root/Cubes") if kind == "deck" else null
-	if peer != null and peer != self and peer.has_method("_on_close_request"):
+	var peer := _close_peer()
+	if peer != null and peer.has_method("_on_close_request"):
 		peer._on_close_request()
 	await get_tree().process_frame
 	while _close_busy() and Time.get_ticks_msec() < deadline:
@@ -146,8 +149,17 @@ func _quit_once() -> void:
 func _close_busy() -> bool:
 	if own_busy():
 		return true
-	var peer := get_node_or_null("/root/Cubes") if kind == "deck" else null
-	return peer != null and peer != self and peer.has_method("own_busy") and peer.own_busy()
+	var peer := _close_peer()
+	return peer != null and peer.has_method("own_busy") and peer.own_busy()
+
+
+func _close_peer() -> Node:
+	if close_peer != null:
+		return close_peer
+	if kind == "deck" and get_node_or_null("/root/Decks") == self:
+		var p := get_node_or_null("/root/Cubes")
+		return p if p != self else null
+	return null
 
 
 func own_busy() -> bool:

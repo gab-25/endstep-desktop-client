@@ -172,6 +172,7 @@ func test_chiusura_aspetta_i_cube() -> void:
 	decks.quit = func() -> void: pass
 	add_child_autofree(decks)
 	var cubes: Node = get_tree().root.get_node("Cubes")
+	decks.close_peer = cubes
 	assert_false(decks._close_busy())
 	cubes._saving["c1"] = true
 	assert_true(decks._close_busy(), "Decks aspetta il salvataggio di un cube prima di uscire")
@@ -200,6 +201,8 @@ func test_chiusura_avvisa_i_cube_prima_di_uscire() -> void:
 	decks.quit = func() -> void: quits[0] += 1
 	add_child_autofree(decks)
 	var cubes: Node = get_tree().root.get_node("Cubes")
+	cubes._closing = false
+	decks.close_peer = cubes
 	# Come l'editor di un cube con una modifica non ancora mandata: il salvataggio parte su `closing`.
 	var on_close := func() -> void:
 		cubes._saving["c1"] = true
