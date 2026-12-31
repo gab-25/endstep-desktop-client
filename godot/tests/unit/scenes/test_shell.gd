@@ -702,3 +702,14 @@ func test_sealed_dal_tavolo_senza_toast() -> void:
 	var n := shell.toasts().size()
 	d.completed.emit({"source": "sealed", "id": "L1"})
 	assert_eq(shell.toasts().size(), n, "il tavolo apre da sé la costruzione del sealed")
+
+
+func test_apri_cube() -> void:
+	var made: Array = []
+	shell.screen_factories["cube"] = func(id: String) -> Control:
+		made.append(id)
+		return Control.new()
+	shell.open_cube("c1")
+	assert_eq(made, ["c1"])
+	assert_eq(shell.current_id, "cube")
+	assert_eq(shell.top_bar().active_id(), "decks")

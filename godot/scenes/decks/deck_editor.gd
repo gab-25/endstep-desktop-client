@@ -100,6 +100,13 @@ var _menu_actions: Dictionary = {}
 var _format_picker: FormatPicker
 var _art: PrintingPicker
 var _io: ImportExportDialog
+## Modalità cube (fase 4): `decks` è il servizio `Cubes`; niente formato, legalità, sideboard,
+## copertina, stampe né "Play with this deck".
+var is_cube := false
+const CUBE_NAME_MAX := 80
+var _cube_link: LinkButton
+var _cover_frame: Control
+var _io_menu: PopupMenu
 ## Ultimo verdetto di `DeckLegality` e se se ne aspetta uno nuovo.
 var _verdict: Dictionary = {}
 var _checking := false
@@ -225,6 +232,8 @@ func _on_fetched(d: Deck, id: String, gen: int) -> void:
 		catalog.request(names)
 	_set_message("")
 	_render(true)
+	if is_cube:
+		return
 	_check_legality()
 	# Il catalogo dei formati, come `Ue=de()` del sito all'apertura (cache di 5 minuti in
 	# `Decks`): nomi dei formati del server e compagno ("Make companion").
@@ -310,6 +319,9 @@ func _build() -> void:
 	_search_slot.visible = false
 	body.add_child(_search_slot)
 	_piles = DeckPiles.new()
+	if is_cube:
+		_piles.settings_key = "cube_editor"
+		_piles.group_by = "color"
 	_piles.card_menu.connect(open_card_menu)
 	_piles.settings = settings
 	_piles.texture_of = _pile_texture
@@ -392,6 +404,7 @@ func _build_header() -> Control:
 	cover_frame.custom_minimum_size = Vector2(56, 56)
 	cover_frame.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	cover_frame.clip_children = CanvasItem.CLIP_CHILDREN_AND_DRAW
+	_cover_frame = cover_frame
 	cover_frame.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 	cover_frame.tooltip_text = tr("Change cover art")
 	cover_frame.gui_input.connect(func(ev: InputEvent) -> void:
@@ -449,6 +462,13 @@ func _build_header() -> Control:
 	meta.add_child(_label(14, DIM, 400, "·"))
 	_count = _label(14, DIM, 500)
 	meta.add_child(_count)
+	_cube_link = LinkButton.new()
+	_cube_link.add_theme_font_size_override("font_size", 14)
+	_cube_link.add_theme_color_override("font_color", GOLD2)
+	_cube_link.visible = false
+	_cube_link.pressed.connect(func() -> void:
+		OS.shell_open("https://cubecobra.com/cube/overview/%s" % _cube_link.text.uri_encode()))
+	meta.add_child(_cube_link)
 	meta.add_child(_label(14, DIM, 400, "·"))
 	_status = _label(14, DIM, 600)
 	_status.mouse_filter = Control.MOUSE_FILTER_PASS
@@ -483,6 +503,13 @@ func _build_header() -> Control:
 	_play.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	_play.pressed.connect(_on_play)
 	row.add_child(_play)
+	if is_cube:
+		_name.max_length = CUBE_NAME_MAX
+		_name.placeholder_text = tr("Cube name")
+		_name.tooltip_text = tr("Cube name")
+		_format.visible = false
+		_play.visible = false
+		cover_frame.visible = false
 	return head
 
 
@@ -581,6 +608,9 @@ func _render(full: bool = false) -> void:
 	_name.editable = true
 	if not _name.has_focus():
 		_name.text = d.name
+	if is_cube:
+		_render_cube(d, full)
+		return
 	_format.disabled = false
 	var fl := format_label()
 	_format.text = fl if fl != "" else tr("Set format")
@@ -756,7 +786,7 @@ func _on_draft_changed() -> void:
 func _commit_name(text: String) -> void:
 	if _draft == null:
 		return
-	var n := text.strip_edges().left(NAME_MAX)
+	var n := text.strip_edges().left(CUBE_NAME_MAX if is_cube else NAME_MAX)
 	if n == "":
 		_name.text = _draft.deck().name
 		return
@@ -923,7 +953,123 @@ func _on_play() -> void:
 
 
 func _on_import_export() -> void:
+	if is_cube:
+		_open_cube_io_menu()
+		return
 	open_import_export("import")
+
+
+# --- modalità cube (fase 4) ----------------------------------------------------------------------
+
+func _render_cube(d: Deck, full: bool) -> void:
+	_format.visible = false
+	_legal.visible = false
+	_issues_box.visible = false
+	_play.visible = false
+	_side.visible = false
+	_back.visible = false
+	var n := d.count("main")
+	var meta: Array = DecksCore.cube_meta(n, str(d.raw.get("source", "manual")), str(d.raw.get("cubecobraId", "")) if d.raw.get("cubecobraId") != null else "")
+	_count.text = str(meta[0])
+	_cube_link.text = str(meta[1])
+	_cube_link.visible = str(meta[1]) != ""
+	_piles.render(full)
+	_stats.update(_draft)
+	_sync_status()
+
+
+## Testo sotto il nome del cube ("N cards · Made here" o "… · Imported from Cube Cobra").
+func meta_text() -> String:
+	return _count.text
+
+
+func cubecobra_link() -> LinkButton:
+	return _cube_link
+
+
+func build_draft() -> DeckDraft:
+	return _draft
+
+
+func _open_cube_card_menu(card_name: String, at: Vector2) -> void:
+	_menu_args = [card_name, "main", at]
+	var n := _draft.copies(card_name, "main")
+	if n <= 0:
+		return
+	_card_menu.clear()
+	_menu_actions.clear()
+	_card_menu.add_separator(card_name)
+	_card_menu.add_item(tr("%d in this cube") % n)
+	_card_menu.set_item_disabled(_card_menu.item_count - 1, true)
+	_card_item(tr("One fewer"), func() -> void: _draft.remove(card_name, "main"))
+	_card_item(tr("One more"), func() -> void: _draft.add(card_name, "main"))
+	_card_menu.add_separator()
+	_card_item(tr("Remove all %d from the cube") % n if n > 1 else tr("Remove from the cube"),
+			remove_card.bind(card_name, ["main"]))
+	_card_menu.reset_size()
+	if is_inside_tree():
+		_card_menu.popup(Rect2i(Vector2i(at), Vector2i.ZERO))
+
+
+## Menu "Import / Export" del cube: una lista, Cube Cobra, export.
+func _open_cube_io_menu() -> void:
+	if _draft == null or _closed:
+		return
+	if _io_menu == null:
+		_io_menu = PopupMenu.new()
+		_io_menu.id_pressed.connect(_on_cube_io_menu)
+		add_child(_io_menu)
+	_io_menu.clear()
+	_io_menu.add_item(tr("Paste a list…"), 0)
+	_io_menu.add_item(tr("Import from Cube Cobra…"), 1)
+	var n := _draft.count("main")
+	_io_menu.set_item_tooltip(1, tr("Replaces the %d cards in this cube") % n if n > 0 else tr("Fills this cube"))
+	_io_menu.add_item(tr("Export…"), 2)
+	_io_menu.reset_size()
+	var r := _import.get_global_rect()
+	_io_menu.popup(Rect2i(Vector2i(r.position + Vector2(0, r.size.y)), Vector2i.ZERO))
+
+
+func _on_cube_io_menu(i: int) -> void:
+	if i == 0:
+		open_import_export("import")
+	elif i == 1:
+		open_cubecobra_import()
+	elif i == 2:
+		open_import_export("export")
+
+
+## "Import from Cube Cobra…" dell'editor: aggiorna questo cube come il sito (nome, descrizione,
+## carte e provenienza) e lo rilegge.
+func open_cubecobra_import() -> void:
+	if _draft == null or _closed:
+		return
+	_io.cube_importer = decks
+	if not _io.cubecobra_ready.is_connected(_on_cube_imported):
+		_io.cubecobra_ready.connect(_on_cube_imported)
+	_io.open_cubecobra(_draft.count("main"))
+
+
+func _on_cube_imported(cube: Dictionary) -> void:
+	if decks == null or not decks.has_method("update_cube"):
+		return
+	var cards: Array = cube.get("cards", [])
+	var fields := {"name": cube.get("name", _draft.deck().name if _draft != null else ""),
+		"description": cube.get("description"), "cards": cards, "source": "cubecobra",
+		"cubecobraId": cube.get("cubecobraId")}
+	var ok: bool = await decks.update_cube(deck_id, fields)
+	if not is_instance_valid(self):
+		return
+	if not ok:
+		if shell != null:
+			shell.show_toast(str(decks.get("last_error")) if decks.get("last_error") != null else tr("The cube could not be made."))
+		return
+	var total := 0
+	for c in cards:
+		total += int(c.get("count", 1)) if c is Dictionary else 0
+	if shell != null:
+		shell.show_toast(tr("Imported %d cards from Cube Cobra.") % total)
+	await open(deck_id, return_to)
 
 
 # --- Task 18: ricerca, legalità, formato, copertina, menu della carta, import/export ------------
@@ -935,6 +1081,8 @@ func _build_search() -> void:
 	_search_panel.local = local
 	_search_panel.draft = _draft
 	_search_slot.add_child(_search_panel)
+	if is_cube and _search_panel.zone_button("sideboard") != null:
+		_search_panel.zone_button("sideboard").visible = false
 	_search_slot.visible = true
 
 
@@ -1025,6 +1173,10 @@ func _on_verdict(result: Dictionary) -> void:
 
 
 func _render_legality() -> void:
+	if is_cube:
+		_legal.visible = false
+		_issues_box.visible = false
+		return
 	var vl := verdict_label()
 	var n := _draft.deck().count("main") + _draft.deck().commanders.size() if _draft != null else 0
 	if _draft == null or vl == "" or n == 0:
@@ -1252,6 +1404,9 @@ func _show_cover(cover: Variant) -> void:
 func open_card_menu(card_name: String, zone: String, at: Vector2) -> void:
 	if _draft == null or _closed:
 		return
+	if is_cube:
+		_open_cube_card_menu(card_name, at)
+		return
 	_menu_args = [card_name, zone, at]
 	var n := _draft.copies(card_name, zone)
 	if n <= 0:
@@ -1373,6 +1528,11 @@ func _on_import_ready(p: Dictionary) -> void:
 		return
 	var d := _draft.deck()
 	var old_name := d.name
+	if is_cube:
+		# Un cube ha solo il main: la sideboard della lista vi si aggiunge, comandanti a parte.
+		_draft.set_cards((p["main"] as Array) + (p["sideboard"] as Array), [], [], "")
+		_io.hide()
+		return
 	_draft.set_cards(p["main"], p["sideboard"], p["commanders"], str(p.get("companion", "")))
 	# Come `Rt` del sito: con i comandanti cambia solo il bucket; il nome dell'import solo se il
 	# deck non ne ha uno (`$t`: vuoto o "Untitled").

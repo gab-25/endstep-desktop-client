@@ -117,6 +117,8 @@ func _ready() -> void:
 		screen_factories["decks"] = _make_decks
 	if default_screens and not screen_factories.has("deck"):
 		screen_factories["deck"] = _make_deck
+	if default_screens and not screen_factories.has("cube"):
+		screen_factories["cube"] = _make_cube
 	_build()
 	_bind_draft()
 	if lobby != null and lobby.has_signal("figures_changed"):
@@ -398,6 +400,18 @@ func _make_deck(deck_id: String, return_to: Dictionary) -> Control:
 	e.settings = settings
 	e.shell = self
 	e.open(deck_id, return_to)
+	return e
+
+
+## Editor del cube: il deck editor in modalità cube sul servizio `Cubes`.
+func _make_cube(cube_id: String) -> Control:
+	var e := DeckEditor.new()
+	e.decks = _autoload(null, "Cubes")
+	e.is_cube = true
+	e.catalog = catalog
+	e.settings = settings
+	e.shell = self
+	e.open(cube_id)
 	return e
 
 

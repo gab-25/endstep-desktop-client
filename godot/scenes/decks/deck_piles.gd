@@ -27,6 +27,8 @@ const PREFS := "deck_editor"
 
 var draft: DeckDraft = null
 var settings: Node = null
+## Sezione delle preferenze: "deck_editor" (deck) o "cube_editor" (cube, raggruppati per colore).
+var settings_key := PREFS
 ## Callable(nome) -> Texture2D o null.
 var texture_of: Callable
 
@@ -96,20 +98,20 @@ func _ready() -> void:
 func _load_prefs() -> void:
 	if settings == null:
 		return
-	var l: Variant = settings.get_value(PREFS, "layout")
+	var l: Variant = settings.get_value(settings_key, "layout")
 	if l is String and LAYOUTS.any(func(x: Array) -> bool: return x[0] == l):
 		layout = l
-	var g: Variant = settings.get_value(PREFS, "group")
+	var g: Variant = settings.get_value(settings_key, "group")
 	if g is String and GROUPS.any(func(x: Array) -> bool: return x[0] == g):
 		group_by = g
-	var w: Variant = settings.get_value(PREFS, "card_width")
+	var w: Variant = settings.get_value(settings_key, "card_width")
 	if (w is int or w is float) and w >= CARD_MIN and w <= CARD_MAX:
 		card_w = int(w)
 
 
 func _save_pref(k: String, v: Variant) -> void:
 	if settings != null:
-		settings.set_value(PREFS, k, v)
+		settings.set_value(settings_key, k, v)
 
 
 func _sync_tools() -> void:
