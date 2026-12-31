@@ -48,8 +48,9 @@ class FakeDraft extends Node:
 			on_side.erase(card)
 	func seconds_left() -> Variant:
 		return secs
+	var ref: Dictionary = {}
 	func pool_ref() -> Dictionary:
-		return {"source": "draft", "id": DRAFT}
+		return ref
 
 
 class BuildShell extends Fakes.FakeShell:
@@ -197,3 +198,22 @@ func test_before_leave_non_blocca() -> void:
 	s.before_leave()
 	assert_true(draft.is_active(), "uscire dalla schermata non abbandona il draft")
 	assert_false(draft.left)
+
+
+func test_sessione_finita_apre_costruzione() -> void:
+	var st: Dictionary = LimitedCore.parse_state(_fx("draft_pick_complete")["response"])
+	var d := FakeDraft.new()
+	d.state = st
+	d.ref = {"source": "draft", "id": DRAFT}
+	add_child_autofree(d)
+	shell = BuildShell.new()
+	add_child_autofree(shell)
+	var s := DraftScreen.new()
+	s.draft = d
+	s.shell = shell
+	s.catalog = Fakes.FakeCatalog.new()
+	add_child_autofree(s.catalog)
+	add_child_autofree(s)
+	assert_eq(s.note_text(), tr("Draft complete") + " · " + tr("Opening deck building…"))
+	await wait_seconds(0.8)
+	assert_eq(shell.builds, [{"source": "draft", "id": DRAFT}])

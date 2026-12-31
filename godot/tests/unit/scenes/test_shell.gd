@@ -694,3 +694,11 @@ func test_barra_play() -> void:
 	shell.open_build({"source": "sealed", "id": "L1"})
 	assert_eq(shell.current_id, "build")
 	assert_eq(shell.top_bar().active_id(), "play")
+
+
+func test_sealed_dal_tavolo_senza_toast() -> void:
+	var d := _shell_with_draft()
+	shell.open_table("L1")
+	var n := shell.toasts().size()
+	d.completed.emit({"source": "sealed", "id": "L1"})
+	assert_eq(shell.toasts().size(), n, "il tavolo apre da sé la costruzione del sealed")

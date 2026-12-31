@@ -63,6 +63,10 @@ func _ready() -> void:
 		draft.failed.connect(_toast)
 		draft.seat_released.connect(_toast)
 		draft.idle_warning.connect(_on_idle_warning)
+		# Riaperta a draft già finito (rientro da Yours, scelta automatica in background): il
+		# segnale `completed` è già partito, si va comunque alla costruzione.
+		if _state().get("isComplete") == true and draft.has_method("pool_ref") and not draft.pool_ref().is_empty():
+			_on_completed(draft.pool_ref())
 	if catalog != null and catalog.has_signal("texture_ready"):
 		catalog.texture_ready.connect(_on_texture_ready)
 	if catalog != null and catalog.has_signal("info_ready"):

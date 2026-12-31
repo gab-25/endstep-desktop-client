@@ -337,6 +337,9 @@ func _on_draft_idle(seconds: int) -> void:
 func _on_draft_completed(ref: Dictionary) -> void:
 	if _in_draft() or current_id == "build":
 		return
+	# Sealed avviato dal tavolo aperto: la lobby apre da sé la costruzione.
+	if str(ref.get("source", "")) == "sealed" and current_id == "table":
+		return
 	show_toast(tr("Draft complete"), tr("Build"), open_build.bind(ref), 10.0)
 
 

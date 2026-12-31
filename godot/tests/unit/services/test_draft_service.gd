@@ -225,3 +225,29 @@ func test_pacchetto_senza_sessione_avvia() -> void:
 	sock.message.emit("DRAFT_PACK", _state("draft_state_first"))
 	assert_true(svc.is_active(), "il primo pacchetto apre la sessione (chi non è host)")
 	assert_eq(svc.lobby_id, LOBBY)
+
+
+func test_403_chiude_la_sessione() -> void:
+	svc.begin(LOBBY, _state("draft_state_first"))
+	http.set_route("/api/lobbies/%s/draft" % LOBBY, 403, '{"error":"forbidden"}', JSON_H)
+	svc.refresh()
+	await wait_for_signal(svc.ended, 5)
+	assert_signal_emitted_with_parameters(svc, "ended", [tr("You're not in this draft")])
+	assert_false(svc.is_active())
+
+
+func test_404_ripetuti_chiudono() -> void:
+	svc.begin(LOBBY, _state("draft_state_first"))
+	http.set_route("/api/lobbies/%s/draft" % LOBBY, 404, '{"error":"not found"}', JSON_H)
+	for i in 3:
+		svc.refresh()
+		await wait_until(func() -> bool: return not svc._refreshing, 3.0)
+		await wait_process_frames(2)
+	assert_signal_emitted_with_parameters(svc, "ended", [tr("This draft isn't running")])
+	assert_false(svc.is_active())
+
+
+func test_deck_in_attesa_per_pool() -> void:
+	svc.set_pending_deck({"source": "draft", "id": "D9"}, "deck-1")
+	assert_eq(svc.pending_deck({"source": "draft", "id": "D9"}), "deck-1")
+	assert_eq(svc.pending_deck({"source": "sealed", "id": "D9"}), "")

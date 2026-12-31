@@ -39,6 +39,7 @@ var settings: Node = null
 var shell: Node = null
 
 var _pool: Dictionary = {}
+var _ref: Dictionary = {}
 var _draft: LimitedDraft = null
 var _deck_id := ""
 var _saving := false
@@ -136,6 +137,9 @@ func _build() -> void:
 	_side.title_format = "Pool (%d)"
 	_side.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	right.add_child(_side)
+	# Menu della carta (clic destro): la carta passa dall'altra parte ("To sideboard" / "To the deck").
+	_piles.card_menu.connect(func(n: String, _z: String, _at: Vector2) -> void: move(n, false))
+	_side.card_menu.connect(func(n: String, _z: String, _at: Vector2) -> void: move(n, true))
 	_back_dialog = ConfirmationDialog.new()
 	_back_dialog.title = tr("Leave without saving?")
 	_back_dialog.dialog_text = tr("Your pool stays on the server: you can build it later from Yours.")
@@ -172,10 +176,11 @@ func open(ref: Dictionary) -> bool:
 	for n in split["pool"]:
 		_draft.load_card(n, "sideboard")
 	_draft.changed.connect(func() -> void: _render(false))
+	_ref = ref.duplicate()
 	_piles.draft = _draft
 	_side.draft = _draft
 	_basics.draft = _draft
-	_deck_id = ""
+	_deck_id = draft_service.pending_deck(ref) if draft_service != null and draft_service.has_method("pending_deck") else ""
 	if catalog != null and catalog.has_method("request"):
 		catalog.request(_pool["cards"])
 	_render(true)
@@ -209,6 +214,7 @@ func _render(full: bool) -> void:
 	_rule.text = tr("Mainboard must be at least 40 cards") if n < min_deck else ""
 	_save.disabled = _saving or _draft == null or n < min_deck
 	_save.text = tr("Saving…") if _saving else tr("Save deck")
+	_back.disabled = _saving
 	if _draft != null:
 		_piles.render(full)
 		_stats.update(_draft)
@@ -238,12 +244,16 @@ func save() -> void:
 	var r: Dictionary = await LimitedCore.save_deck(api, cells, _pool, body, _deck_id)
 	_saving = false
 	_deck_id = str(r.get("deck_id", ""))
+	# Prima di tutto (anche a schermata chiusa nel frattempo): il pool reclamato non è più da
+	# costruire; un deck creato con claim fallito resta da riprendere da qualunque schermata.
+	if draft_service != null and draft_service.has_method("set_pending_deck"):
+		draft_service.set_pending_deck(_ref, "" if r["ok"] else _deck_id)
+	if r["ok"] and draft_service != null and draft_service.has_method("clear_pool"):
+		draft_service.clear_pool()
 	if not is_inside_tree():
 		return
 	if r["ok"]:
 		var id := _deck_id
-		if draft_service != null and draft_service.has_method("clear_pool"):
-			draft_service.clear_pool()
 		if shell != null:
 			shell.show_toast(tr("Saved to your decks"), tr("Open"), func() -> void:
 				if shell.has_method("open_deck"):
@@ -329,6 +339,18 @@ func basics_panel() -> BasicLandsPanel:
 
 func build_draft() -> LimitedDraft:
 	return _draft
+
+
+func back_button() -> Button:
+	return _back
+
+
+func piles() -> DeckPiles:
+	return _piles
+
+
+func pool_strip() -> SideboardStrip:
+	return _side
 
 
 func back_dialog() -> ConfirmationDialog:

@@ -23,6 +23,14 @@ class FakeSession extends Node:
 
 class SideDraft extends Node:
 	var on_side: Array[String] = []
+	var pending: Dictionary = {}
+	var cleared := 0
+	func pending_deck(ref: Dictionary) -> String:
+		return str(pending.get("%s:%s" % [ref.get("source"), ref.get("id")], ""))
+	func set_pending_deck(ref: Dictionary, id: String) -> void:
+		pending["%s:%s" % [ref.get("source"), ref.get("id")]] = id
+	func clear_pool() -> void:
+		cleared += 1
 
 
 class BuildShell extends Fakes.FakeShell:
@@ -184,3 +192,37 @@ func test_indietro_conferma() -> void:
 	assert_true(s.back_dialog().visible)
 	s.back_dialog().confirmed.emit()
 	assert_eq(shell.screens, ["play"])
+
+
+func test_claim_ripreso_da_un_altra_schermata() -> void:
+	var s := _make()
+	await s.open({"source": "draft", "id": DRAFT})
+	http.set_route("/api/decks", 201, JSON.stringify(JSON.parse_string(FileAccess.get_file_as_string(FIX + "draft_deck_save.json"))["response"]), JSON_H)
+	http.set_route_seq("/api/drafts/%s/pool/claim" % DRAFT, [{"status": 500, "body": "{}", "headers": JSON_H},
+		{"status": 200, "body": '{"ok":true}', "headers": JSON_H}])
+	await s.save()
+	s.queue_free()
+	await wait_process_frames(1)
+	var s2 := _make()
+	await s2.open({"source": "draft", "id": DRAFT})
+	await s2.save()
+	assert_eq(_reqs("/api/decks").size(), 1, "riaperta la costruzione, il deck non si duplica")
+	assert_eq(side.cleared, 1)
+
+
+func test_indietro_spento_durante_il_salvataggio() -> void:
+	var s := _make()
+	await s.open({"source": "draft", "id": DRAFT})
+	http.set_route("/api/decks", 201, JSON.stringify(JSON.parse_string(FileAccess.get_file_as_string(FIX + "draft_deck_save.json"))["response"]), JSON_H)
+	http.set_route("/api/drafts/%s/pool/claim" % DRAFT, 200, '{"ok":true}', JSON_H)
+	s.save()
+	assert_true(s.back_button().disabled)
+
+
+func test_menu_della_carta_sposta() -> void:
+	var s := _make()
+	await s.open({"source": "draft", "id": DRAFT})
+	s.piles().card_menu.emit("Temporal Conqueror", "main", Vector2.ZERO)
+	assert_has(s.pool_names(), "Temporal Conqueror")
+	s.pool_strip().card_menu.emit("Temporal Conqueror", "sideboard", Vector2.ZERO)
+	assert_does_not_have(s.pool_names(), "Temporal Conqueror")

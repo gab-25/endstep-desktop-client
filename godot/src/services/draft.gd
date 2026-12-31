@@ -47,6 +47,12 @@ var _idle: Timer
 var _refreshing := false
 var _idle_warned_for := ""
 var _gen := 0
+## 404 consecutivi della rilettura: oltre `MAX_404` il draft non c'è più.
+var _not_found := 0
+## Deck già creati per un pool il cui claim non è riuscito ("source:id" → deckId): ripresi da
+## qualunque schermata di costruzione, così il deck non si duplica.
+var _pending_decks: Dictionary = {}
+const MAX_404 := 3
 
 
 func _ready() -> void:
@@ -147,6 +153,22 @@ func clear_pool() -> void:
 	_pool = {}
 
 
+static func _pool_key(ref: Dictionary) -> String:
+	return "%s:%s" % [ref.get("source", ""), ref.get("id", "")]
+
+
+## Deck già creato per il pool `ref` (claim da ripetere), "" se nessuno.
+func pending_deck(ref: Dictionary) -> String:
+	return str(_pending_decks.get(_pool_key(ref), ""))
+
+
+func set_pending_deck(ref: Dictionary, deck_id: String) -> void:
+	if deck_id == "":
+		_pending_decks.erase(_pool_key(ref))
+	else:
+		_pending_decks[_pool_key(ref)] = deck_id
+
+
 ## Sealed avviato (o finito per chi non è host): il pool del tavolo è da costruire.
 func begin_sealed(lid: String) -> void:
 	var ref := {"source": "sealed", "id": lid}
@@ -168,9 +190,17 @@ func refresh() -> void:
 	if gen != _gen or not _active:
 		return
 	if r["ok"]:
+		_not_found = 0
 		_apply(r["data"])
-	else:
-		last_error = _load_error(int(r["status"]), str(r["error"]))
+		return
+	var status := int(r["status"])
+	last_error = _load_error(status, str(r["error"]))
+	if status == 403:
+		_end(tr(NOT_IN))
+	elif status == 404:
+		_not_found += 1
+		if _not_found >= MAX_404:
+			_end(tr(NOT_RUNNING))
 
 
 func _load_error(status: int, fallback: String) -> String:
@@ -231,6 +261,7 @@ func _complete() -> void:
 ## Chiude la sessione senza segnali.
 func _close() -> void:
 	_gen += 1
+	_not_found = 0
 	_active = false
 	state = {}
 	draft_id = ""
