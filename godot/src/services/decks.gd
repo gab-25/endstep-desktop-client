@@ -970,6 +970,28 @@ func create_cube(folder_id: String = "") -> String:
 	return d.id
 
 
+## Cube nuovo con i dati di Cube Cobra (`import_cubecobra`): `POST /api/cubes {name,
+## description, cards, source:"cubecobra", cubecobraId, folderId?}`. L'id, "" se fallisce.
+func create_cube_from(cube: Dictionary, folder_id: String = "") -> String:
+	last_error = ""
+	var a := _api()
+	if a == null:
+		last_error = TranslationServer.translate("Not connected to Endstep yet.")
+		return ""
+	var body := {"name": cube.get("name", "Untitled Cube"), "description": cube.get("description"),
+		"cards": cube.get("cards", []), "source": "cubecobra", "cubecobraId": cube.get("cubecobraId")}
+	if folder_id != "":
+		body["folderId"] = folder_id
+	var r := await a.request(HTTPClient.METHOD_POST, "/api/cubes", body)
+	if not r.ok or not (r.data is Dictionary) or Card.to_str(r.data.get("id")) == "":
+		last_error = TranslationServer.translate("The cube could not be made.")
+		return ""
+	var d := _from_server(r.data)
+	decks.insert(0, d)
+	list_changed.emit()
+	return d.id
+
+
 ## Legge un cube da Cube Cobra (`POST /api/cubes/import-cubecobra`, non crea nulla):
 ## `{ok, error, cube: {name, description, cubecobraId, cards}}`.
 func import_cubecobra(text: String) -> Dictionary:

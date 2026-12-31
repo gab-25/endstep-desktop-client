@@ -177,3 +177,16 @@ func test_chiusura_aspetta_i_cube() -> void:
 	assert_true(decks._close_busy(), "Decks aspetta il salvataggio di un cube prima di uscire")
 	cubes._saving.erase("c1")
 	assert_false(decks._close_busy())
+
+
+func test_crea_da_cube_cobra() -> void:
+	server.set_route("/api/cubes", 201, JSON.stringify(_fx("cube_create")["response"]), JSON_H)
+	var cube: Dictionary = _fx("cube_import_cubecobra")["response"]
+	var id: String = await svc.create_cube_from(cube)
+	assert_ne(id, "")
+	var body: Dictionary = JSON.parse_string(_reqs("POST", "/api/cubes")[0]["body"])
+	assert_eq(body["source"], "cubecobra")
+	assert_eq(body["cubecobraId"], "thepaupercube")
+	assert_eq(body["name"], "The Pauper Cube")
+	assert_eq((body["cards"] as Array).size(), 12)
+	assert_false(body.has("folderId"))

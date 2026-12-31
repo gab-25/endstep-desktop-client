@@ -18,6 +18,8 @@ extends DeckDialog
 
 ## Il deck letto, pronto da applicare: la forma di `DeckText.parse` (più `label` per un link).
 signal import_ready(result: Dictionary)
+## Cube letto da Cube Cobra (`{name, description, cubecobraId, cards}`), modalità "cubecobra".
+signal cubecobra_ready(cube: Dictionary)
 
 const KINDS := [["text", "Plain text"], ["mtga", "MTGA"], ["mtgo", "MTGO"]]
 const HINTS := {
@@ -33,6 +35,8 @@ const REVIEW_MAX := 12
 ## Iniettabili (test): `importer` (`from_link`, `unknown_names`, `unchecked`), la copia negli appunti
 ## e la cartella Download.
 var importer: Variant = null
+## Per "Import from Cube Cobra": il servizio `Cubes` (`import_cubecobra(text) -> Dictionary`).
+var cube_importer: Node = null
 var copy_fn: Callable = func(t: String) -> void: DisplayServer.clipboard_set(t)
 var download_dir := ""
 
@@ -58,6 +62,9 @@ var _sources: Dictionary = {}
 var _list_box: VBoxContainer
 var _list: TextEdit
 var _link_box: VBoxContainer
+var _from_row: Control
+var _link_label: Label
+var _link_hint: Label
 var _link: LineEdit
 var _error: Label
 var _paste_instead: Button
@@ -116,6 +123,7 @@ func _build_import() -> void:
 	_import_box.add_theme_constant_override("separation", 10)
 	body().add_child(_import_box)
 	var from := HBoxContainer.new()
+	_from_row = from
 	from.add_theme_constant_override("separation", 12)
 	_import_box.add_child(from)
 	from.add_child(label(tr("From"), 14, INK, 600))
@@ -138,7 +146,8 @@ func _build_import() -> void:
 	_link_box = VBoxContainer.new()
 	_link_box.add_theme_constant_override("separation", 4)
 	_import_box.add_child(_link_box)
-	_link_box.add_child(label(tr("The deck's link"), 14, INK, 600))
+	_link_label = label(tr("The deck's link"), 14, INK, 600)
+	_link_box.add_child(_link_label)
 	_link = LineEdit.new()
 	_link.placeholder_text = "https://moxfield.com/decks/…"
 	_link.add_theme_font_size_override("font_size", 14)
@@ -148,6 +157,7 @@ func _build_import() -> void:
 	_link.text_submitted.connect(func(_t: String) -> void: press_import())
 	_link_box.add_child(_link)
 	var kh := label(tr("From %s.") % LINK_SITES, 13, DIM)
+	_link_hint = kh
 	kh.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_link_box.add_child(kh)
 	var er := HBoxContainer.new()
@@ -210,7 +220,69 @@ func _build_export() -> void:
 # --- apertura -----------------------------------------------------------------------------------
 
 ## Import dall'elenco: crea un deck nuovo.
+## "Import from Cube Cobra" (fase 4): indirizzo o id di un cube di Cube Cobra. `replaces` >= 0 =
+## dall'editor (con le carte attuali del cube); -1 = dall'elenco (cube nuovo).
+func open_cubecobra(replaces: int = -1) -> void:
+	context = "cubecobra"
+	_deck = null
+	_current_cards = maxi(replaces, 0)
+	_deck_name = ""
+	_tab_row.visible = false
+	_reset_import()
+	source = "cubecobra"
+	_from_row.visible = false
+	_link_label.text = tr("Cube Cobra link or ID")
+	_link.placeholder_text = "https://cubecobra.com/cube/overview/…"
+	_link_hint.text = ""
+	tab = "import"
+	var sub := ""
+	if replaces > 0:
+		sub = tr("Replaces the %d cards in this cube") % replaces
+	elif replaces == 0:
+		sub = tr("Fills this cube")
+	set_heading(tr("Import from Cube Cobra"), sub)
+	_sync()
+	open_centered()
+
+
+## Testo del campo del link (test e strumenti).
+func set_link_text(t: String) -> void:
+	_link.text = t
+	_on_input_changed()
+
+
+func subheading_text() -> String:
+	return sub_text()
+
+
+func _press_cubecobra() -> void:
+	var text := _link.text.strip_edges()
+	if DecksCore.cubecobra_id(text) == "":
+		_error.text = tr("Enter a Cube Cobra link or ID.")
+		_sync()
+		return
+	if cube_importer == null:
+		return
+	var gen := _gen
+	_busy = true
+	_sync()
+	var r: Dictionary = await cube_importer.import_cubecobra(text)
+	if gen != _gen or not is_instance_valid(self):
+		return
+	_busy = false
+	if not r.get("ok", false):
+		_error.text = str(r.get("error", "")) if str(r.get("error", "")) != "" else tr("The cube could not be made.")
+		_sync()
+		return
+	hide()
+	cubecobra_ready.emit(r.get("cube", {}))
+
+
 func open_import() -> void:
+	_from_row.visible = true
+	_link_label.text = tr("The deck's link")
+	_link.placeholder_text = "https://moxfield.com/decks/…"
+	_link_hint.text = tr("From %s.") % LINK_SITES
 	context = "list"
 	_deck = null
 	_current_cards = 0
@@ -234,6 +306,9 @@ func open_export(deck: Deck) -> void:
 
 ## Dall'editor: le due schede; Import sostituisce il contenuto di `deck`.
 func open_editor(deck: Deck, start_tab: String = "import") -> void:
+	_from_row.visible = true
+	_link_label.text = tr("The deck's link")
+	_link_hint.text = tr("From %s.") % LINK_SITES
 	context = "editor"
 	_deck = deck
 	_deck_name = deck.name
@@ -261,7 +336,7 @@ func set_tab(t: String) -> void:
 
 
 func set_source(s: String) -> void:
-	source = s if s in ["list", "link"] else "list"
+	source = s if s in ["list", "link", "cubecobra"] else "list"
 	DeckDialog.set_segment(_sources, source)
 	_error.text = ""
 	_paste_instead.visible = false
@@ -297,7 +372,7 @@ func _sync() -> void:
 	_export_box.visible = not imp
 	var reviewing := imp and not _pending.is_empty()
 	_list_box.visible = imp and source == "list" and not reviewing
-	_link_box.visible = imp and source == "link" and not reviewing
+	_link_box.visible = imp and source in ["link", "cubecobra"] and not reviewing
 	_review.visible = reviewing or (imp and _unreadable)
 	_cancel.text = tr("Cancel") if imp else tr("Close")
 	_back.visible = reviewing
@@ -305,6 +380,8 @@ func _sync() -> void:
 	_save_btn.visible = not imp
 	_copy_btn.visible = not imp
 	var empty_in := _list.text.strip_edges() == "" if source == "list" else _link.text.strip_edges() == ""
+	if source == "cubecobra":
+		empty_in = false
 	_import_btn.disabled = _busy or (not reviewing and empty_in)
 	if _busy:
 		_import_btn.text = tr("Reading…")
@@ -334,6 +411,9 @@ func _on_input_changed() -> void:
 ## `_names_then`, statiche): chiuso o liberato il dialogo, la risposta si scarta.
 func press_import() -> void:
 	if _busy:
+		return
+	if source == "cubecobra":
+		await _press_cubecobra()
 		return
 	if not _pending.is_empty():
 		_apply(_pending)

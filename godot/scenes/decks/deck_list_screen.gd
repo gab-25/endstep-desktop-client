@@ -1287,9 +1287,30 @@ func _on_import() -> void:
 	_io.open_import()
 
 
-## "Import from Cube Cobra" della scheda Cubes (dialogo del Task 5 del piano dei cube).
+## "Import from Cube Cobra" della scheda Cubes: il cube letto diventa un cube nuovo (come il
+## sito: `POST /api/cubes` con nome, descrizione, carte e provenienza) e si apre l'editor.
 func open_cube_import() -> void:
-	pass
+	_io.cube_importer = cubes
+	if not _io.cubecobra_ready.is_connected(_on_cubecobra_ready):
+		_io.cubecobra_ready.connect(_on_cubecobra_ready)
+	_io.open_cubecobra(-1)
+
+
+func _on_cubecobra_ready(cube: Dictionary) -> void:
+	if cubes == null:
+		return
+	var id: String = await cubes.create_cube_from(cube, "")
+	if not is_instance_valid(self):
+		return
+	if id == "":
+		_toast(tr("The cube could not be made."))
+		return
+	var n := 0
+	for c in cube.get("cards", []):
+		n += int(c.get("count", 1)) if c is Dictionary else 0
+	_toast(tr("Imported %d cards from Cube Cobra.") % n)
+	if shell != null and shell.has_method("open_cube"):
+		shell.open_cube(id)
 
 
 ## Import dall'elenco: un deck nuovo con la lista letta, poi l'editor (`xe` del sito: nome della
