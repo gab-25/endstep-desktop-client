@@ -1,0 +1,60 @@
+{
+ "request": {
+  "nativeBoosterSize": true,
+  "packSets": [
+   "TRK",
+   "TRK",
+   "TRK"
+  ],
+  "packSource": "set"
+ },
+ "response": {
+  "blindPairing": false,
+  "config": {
+   "allowSpectators": true,
+   "botSeats": [
+    {
+     "id": "bot-7374a0ed-6d63-4242-b2db-c43137f60bb6"
+    },
+    {
+     "id": "bot-70482daf-c748-462a-ba95-50241c9f80a0"
+    }
+   ],
+   "cardsPerPack": 15,
+   "deckBuildMinutes": 30,
+   "draftTournament": false,
+   "format": "booster",
+   "formatId": "casual",
+   "nativeBoosterSize": true,
+   "packSets": [
+    "TRK",
+    "TRK",
+    "TRK"
+   ],
+   "packSource": "set",
+   "packsPerPlayer": 3,
+   "pickTimerSeconds": 60,
+   "podSize": 8,
+   "ranked": false
+  },
+  "created_at": "2026-12-31T09:42:39.213Z",
+  "deckFormat": {},
+  "host_user_id": "8abbc354-2ad9-491c-ada0-ed14b98b14d0",
+  "id": "0fd287af-9de7-4f62-b8a3-4919d20409af",
+  "invite_code": "<redacted>",
+  "is_private": true,
+  "lastActiveAt": 1798710159213,
+  "name": "recon draft",
+  "podEventPossible": false,
+  "ready": [],
+  "seats": [
+   {
+    "seat_number": 0,
+    "user_id": "8abbc354-2ad9-491c-ada0-ed14b98b14d0",
+    "username": "guest_1TbsxAlL"
+   }
+  ],
+  "status": "waiting",
+  "visibility": "private"
+ }
+}

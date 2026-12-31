@@ -1,0 +1,10 @@
+{
+ "request": {
+  "deckId": "71de987e-f72e-4ebe-a008-953992aa17ca"
+ },
+ "status": 200,
+ "response": {
+  "ok": true,
+  "registered": false
+ }
+}

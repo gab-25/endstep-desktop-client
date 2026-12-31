@@ -1,0 +1,123 @@
+{
+ "request": {
+  "cardName": "Test of Conviction"
+ },
+ "response": {
+  "art": {
+   "temporal conqueror": {
+    "collectorNumber": "219",
+    "setCode": "TRK"
+   },
+   "i'm a doctor, not a . . .": {
+    "collectorNumber": "203",
+    "setCode": "TRK"
+   },
+   "suurok-class science vessel": {
+    "collectorNumber": "83",
+    "setCode": "TRK"
+   }
+  },
+  "canUndo": false,
+  "draftId": "bd6622dd-a504-4fe9-ac9f-ae1d769470d7",
+  "format": "booster",
+  "idleKickAt": null,
+  "isComplete": true,
+  "lobbyId": "0fd287af-9de7-4f62-b8a3-4919d20409af",
+  "pack": [],
+  "packNumber": 3,
+  "pickDeadline": null,
+  "pickNumber": 0,
+  "picks": [
+   "Temporal Conqueror",
+   "I'm a Doctor, Not a . . .",
+   "Suurok-Class Science Vessel",
+   "Starfleet Spanner Jockey",
+   "Astute Terraformer",
+   "Dominion Supervisor",
+   "Dominion Supervisor",
+   "First Contact",
+   "Photosynthetic Physician",
+   "Humpback Whales",
+   "Tea, Earl Grey, Hot",
+   "Test of Conviction",
+   "Photosynthetic Physician",
+   "Swamp",
+   "Tal Shiar Analyst",
+   "Tenacious Drone",
+   "Class-F Shuttlecraft",
+   "Xenobotanist",
+   "Xindi Surveyors",
+   "Horta",
+   "First Contact",
+   "DOT-7 Repair Squad",
+   "Starfleet Security",
+   "Saurian Explorer",
+   "Pet Sehlat",
+   "I'm a Doctor, Not a . . .",
+   "Planetary Patrol",
+   "Forest",
+   "Suus Mahna Practitioner",
+   "Shuttle Ace",
+   "Captain's Tutelage",
+   "Cetacean Ops",
+   "Dahar Master",
+   "Saurian Explorer",
+   "Andromedan Automatons",
+   "Starfleet Security",
+   "Final Frontier",
+   "Astute Terraformer",
+   "Tal Shiar Operative",
+   "Tal Shiar Analyst",
+   "Test of Conviction",
+   "Test of Conviction"
+  ],
+  "picksPerPass": 1,
+  "picksRemainingInPack": 0,
+  "players": [
+   {
+    "id": "8abbc354-2ad9-491c-ada0-ed14b98b14d0",
+    "isBot": false,
+    "name": "guest_1TbsxAlL"
+   },
+   {
+    "id": "bot-ai-1",
+    "isBot": true,
+    "name": "Bot 1"
+   },
+   {
+    "id": "bot-ai-2",
+    "isBot": true,
+    "name": "Bot 2"
+   },
+   {
+    "id": "bot-ai-3",
+    "isBot": true,
+    "name": "Bot 3"
+   },
+   {
+    "id": "bot-ai-4",
+    "isBot": true,
+    "name": "Bot 4"
+   },
+   {
+    "id": "bot-ai-5",
+    "isBot": true,
+    "name": "Bot 5"
+   },
+   {
+    "id": "bot-ai-6",
+    "isBot": true,
+    "name": "Bot 6"
+   },
+   {
+    "id": "bot-ai-7",
+    "isBot": true,
+    "name": "Bot 7"
+   }
+  ],
+  "serverNow": 1798710212367,
+  "timerSeconds": 60,
+  "totalPicks": 42,
+  "waitDeadline": null
+ }
+}

@@ -1,0 +1,103 @@
+{
+ "art": {
+  "temporal conqueror": {
+   "collectorNumber": "219",
+   "setCode": "TRK"
+  },
+  "cetacean ops": {
+   "collectorNumber": "48",
+   "setCode": "TRK"
+  },
+  "photosynthetic physician": {
+   "collectorNumber": "210",
+   "setCode": "TRK"
+  },
+  "shields up!": {
+   "collectorNumber": "35",
+   "setCode": "TRK"
+  },
+  "final frontier": {
+   "collectorNumber": "198",
+   "setCode": "TRK"
+  },
+  "mogis, god of slaughter": {
+   "collectorNumber": "26",
+   "setCode": "SDS"
+  }
+ },
+ "canUndo": false,
+ "completionSettled": false,
+ "draftId": "bd6622dd-a504-4fe9-ac9f-ae1d769470d7",
+ "format": "booster",
+ "idleKickAt": null,
+ "isComplete": false,
+ "lobbyId": "0fd287af-9de7-4f62-b8a3-4919d20409af",
+ "pack": [
+  "Temporal Conqueror",
+  "Cetacean Ops",
+  "Photosynthetic Physician",
+  "Shields Up!",
+  "Final Frontier",
+  "Mogis, God of Slaughter",
+  "Reckless Impulse",
+  "Support Mission",
+  "The Measure of a Man",
+  "Hologram Janeway",
+  "U.S.S. Enterprise-A, Free Spirit",
+  "Locutus, the One Who Speaks",
+  "Worf, Intelligence Contractor",
+  "Island"
+ ],
+ "packNumber": 0,
+ "pickDeadline": null,
+ "pickNumber": 0,
+ "picks": [],
+ "picksPerPass": 1,
+ "picksRemainingInPack": 1,
+ "players": [
+  {
+   "id": "8abbc354-2ad9-491c-ada0-ed14b98b14d0",
+   "isBot": false,
+   "name": "guest_1TbsxAlL"
+  },
+  {
+   "id": "bot-ai-1",
+   "isBot": true,
+   "name": "Bot 1"
+  },
+  {
+   "id": "bot-ai-2",
+   "isBot": true,
+   "name": "Bot 2"
+  },
+  {
+   "id": "bot-ai-3",
+   "isBot": true,
+   "name": "Bot 3"
+  },
+  {
+   "id": "bot-ai-4",
+   "isBot": true,
+   "name": "Bot 4"
+  },
+  {
+   "id": "bot-ai-5",
+   "isBot": true,
+   "name": "Bot 5"
+  },
+  {
+   "id": "bot-ai-6",
+   "isBot": true,
+   "name": "Bot 6"
+  },
+  {
+   "id": "bot-ai-7",
+   "isBot": true,
+   "name": "Bot 7"
+  }
+ ],
+ "serverNow": 1798710163305,
+ "timerSeconds": 60,
+ "totalPicks": 42,
+ "waitDeadline": null
+}

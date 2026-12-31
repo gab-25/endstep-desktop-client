@@ -1,0 +1,34 @@
+{
+ "editions": [
+  {
+   "code": "TRK",
+   "name": "Star Trek",
+   "releaseDate": "2026-11-13"
+  },
+  {
+   "code": "FRA",
+   "name": "Reality Fracture",
+   "releaseDate": "2026-10-02"
+  },
+  {
+   "code": "SLZ",
+   "name": "The Zeta Set",
+   "releaseDate": "2026-09-02"
+  },
+  {
+   "code": "HOB",
+   "name": "The Hobbit",
+   "releaseDate": "2026-08-14"
+  },
+  {
+   "code": "MSH",
+   "name": "Marvel Super Heroes",
+   "releaseDate": "2026-06-26"
+  },
+  {
+   "code": "YSOS",
+   "name": "Alchemy: Secrets of Strixhaven",
+   "releaseDate": "2026-05-19"
+  }
+ ]
+}

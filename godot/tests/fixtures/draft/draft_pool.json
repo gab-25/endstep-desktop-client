@@ -1,0 +1,63 @@
+{
+ "art": {
+  "temporal conqueror": {
+   "collectorNumber": "219",
+   "setCode": "TRK"
+  },
+  "i'm a doctor, not a . . .": {
+   "collectorNumber": "203",
+   "setCode": "TRK"
+  },
+  "suurok-class science vessel": {
+   "collectorNumber": "83",
+   "setCode": "TRK"
+  }
+ },
+ "draftId": "bd6622dd-a504-4fe9-ac9f-ae1d769470d7",
+ "format": "booster",
+ "pool": [
+  "Temporal Conqueror",
+  "I'm a Doctor, Not a . . .",
+  "Suurok-Class Science Vessel",
+  "Starfleet Spanner Jockey",
+  "Astute Terraformer",
+  "Dominion Supervisor",
+  "Dominion Supervisor",
+  "First Contact",
+  "Photosynthetic Physician",
+  "Humpback Whales",
+  "Tea, Earl Grey, Hot",
+  "Test of Conviction",
+  "Photosynthetic Physician",
+  "Swamp",
+  "Tal Shiar Analyst",
+  "Tenacious Drone",
+  "Class-F Shuttlecraft",
+  "Xenobotanist",
+  "Xindi Surveyors",
+  "Horta",
+  "First Contact",
+  "DOT-7 Repair Squad",
+  "Starfleet Security",
+  "Saurian Explorer",
+  "Pet Sehlat",
+  "I'm a Doctor, Not a . . .",
+  "Planetary Patrol",
+  "Forest",
+  "Suus Mahna Practitioner",
+  "Shuttle Ace",
+  "Captain's Tutelage",
+  "Cetacean Ops",
+  "Dahar Master",
+  "Saurian Explorer",
+  "Andromedan Automatons",
+  "Starfleet Security",
+  "Final Frontier",
+  "Astute Terraformer",
+  "Tal Shiar Operative",
+  "Tal Shiar Analyst",
+  "Test of Conviction",
+  "Test of Conviction"
+ ],
+ "serverNow": "2026-12-31T09:43:34.860Z"
+}

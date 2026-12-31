@@ -1,0 +1,68 @@
+{
+ "request": {
+  "nativeBoosterSize": true,
+  "packSource": "set",
+  "sealedPackSets": [
+   "TRK",
+   "TRK",
+   "TRK",
+   "TRK",
+   "TRK",
+   "TRK"
+  ]
+ },
+ "response": {
+  "blindPairing": false,
+  "config": {
+   "allowSpectators": true,
+   "botSeats": [
+    {
+     "id": "bot-2bf2c1f2-033b-4873-aad0-761c0afa3b83"
+    },
+    {
+     "id": "bot-9924aad5-36c6-4ecf-853b-2814df0855ea"
+    }
+   ],
+   "cardsPerPack": 15,
+   "draftTournament": false,
+   "format": "sealed",
+   "formatId": "casual",
+   "nativeBoosterSize": true,
+   "packSets": [
+    "RANDOM",
+    "RANDOM",
+    "RANDOM"
+   ],
+   "packSource": "set",
+   "podSize": 8,
+   "ranked": false,
+   "sealedPackSets": [
+    "TRK",
+    "TRK",
+    "TRK",
+    "TRK",
+    "TRK",
+    "TRK"
+   ]
+  },
+  "created_at": "2026-12-31T09:46:18.497Z",
+  "deckFormat": {},
+  "host_user_id": "8abbc354-2ad9-491c-ada0-ed14b98b14d0",
+  "id": "5208555a-4027-46a4-965b-d106d58860da",
+  "invite_code": "<redacted>",
+  "is_private": true,
+  "lastActiveAt": 1798710378497,
+  "name": "recon sealed",
+  "podEventPossible": false,
+  "ready": [],
+  "seats": [
+   {
+    "seat_number": 0,
+    "user_id": "8abbc354-2ad9-491c-ada0-ed14b98b14d0",
+    "username": "guest_1TbsxAlL"
+   }
+  ],
+  "status": "waiting",
+  "visibility": "private"
+ }
+}

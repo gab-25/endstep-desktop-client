@@ -1,0 +1,108 @@
+{
+ "request": {
+  "cardName": "Temporal Conqueror"
+ },
+ "response": {
+  "art": {
+   "i'm a doctor, not a . . .": {
+    "collectorNumber": "203",
+    "setCode": "TRK"
+   },
+   "humpback whales": {
+    "collectorNumber": "65",
+    "setCode": "TRK"
+   },
+   "tactical officer": {
+    "collectorNumber": "38",
+    "setCode": "TRK"
+   },
+   "starfleet security": {
+    "collectorNumber": "173",
+    "setCode": "TRK"
+   },
+   "perils of the past": {
+    "collectorNumber": "161",
+    "setCode": "TRK"
+   },
+   "federation probe": {
+    "collectorNumber": "59",
+    "setCode": "TRK"
+   }
+  },
+  "canUndo": false,
+  "draftId": "bd6622dd-a504-4fe9-ac9f-ae1d769470d7",
+  "format": "booster",
+  "idleKickAt": null,
+  "isComplete": false,
+  "lobbyId": "0fd287af-9de7-4f62-b8a3-4919d20409af",
+  "pack": [
+   "I'm a Doctor, Not a . . .",
+   "Humpback Whales",
+   "Tactical Officer",
+   "Starfleet Security",
+   "Perils of the Past",
+   "Federation Probe",
+   "Cleveland Booker, Empath",
+   "Jett Reno, Problem Solver",
+   "Resistance Is Futile",
+   "The Needs of the Many",
+   "Tell Me What You See",
+   "DOT-7 Repair Squad",
+   "Plains"
+  ],
+  "packNumber": 0,
+  "pickDeadline": null,
+  "pickNumber": 1,
+  "picks": [
+   "Temporal Conqueror"
+  ],
+  "picksPerPass": 1,
+  "picksRemainingInPack": 1,
+  "players": [
+   {
+    "id": "8abbc354-2ad9-491c-ada0-ed14b98b14d0",
+    "isBot": false,
+    "name": "guest_1TbsxAlL"
+   },
+   {
+    "id": "bot-ai-1",
+    "isBot": true,
+    "name": "Bot 1"
+   },
+   {
+    "id": "bot-ai-2",
+    "isBot": true,
+    "name": "Bot 2"
+   },
+   {
+    "id": "bot-ai-3",
+    "isBot": true,
+    "name": "Bot 3"
+   },
+   {
+    "id": "bot-ai-4",
+    "isBot": true,
+    "name": "Bot 4"
+   },
+   {
+    "id": "bot-ai-5",
+    "isBot": true,
+    "name": "Bot 5"
+   },
+   {
+    "id": "bot-ai-6",
+    "isBot": true,
+    "name": "Bot 6"
+   },
+   {
+    "id": "bot-ai-7",
+    "isBot": true,
+    "name": "Bot 7"
+   }
+  ],
+  "serverNow": 1798710163985,
+  "timerSeconds": 60,
+  "totalPicks": 42,
+  "waitDeadline": null
+ }
+}

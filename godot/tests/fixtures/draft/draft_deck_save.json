@@ -1,0 +1,184 @@
+{
+ "request": {
+  "cards": [
+   {
+    "name": "Temporal Conqueror",
+    "quantity": 1
+   },
+   {
+    "name": "I'm a Doctor, Not a . . .",
+    "quantity": 1
+   },
+   {
+    "name": "Suurok-Class Science Vessel",
+    "quantity": 1
+   },
+   {
+    "name": "Starfleet Spanner Jockey",
+    "quantity": 1
+   },
+   {
+    "name": "Astute Terraformer",
+    "quantity": 1
+   },
+   {
+    "name": "Dominion Supervisor",
+    "quantity": 2
+   },
+   {
+    "name": "First Contact",
+    "quantity": 2
+   },
+   {
+    "name": "Photosynthetic Physician",
+    "quantity": 2
+   },
+   {
+    "name": "Humpback Whales",
+    "quantity": 1
+   },
+   {
+    "name": "Tea, Earl Grey, Hot",
+    "quantity": 1
+   },
+   {
+    "name": "Test of Conviction",
+    "quantity": 1
+   },
+   {
+    "name": "Swamp",
+    "quantity": 1
+   },
+   {
+    "name": "Tal Shiar Analyst",
+    "quantity": 1
+   },
+   {
+    "name": "Tenacious Drone",
+    "quantity": 1
+   },
+   {
+    "name": "Class-F Shuttlecraft",
+    "quantity": 1
+   },
+   {
+    "name": "Xenobotanist",
+    "quantity": 1
+   },
+   {
+    "name": "Xindi Surveyors",
+    "quantity": 1
+   },
+   {
+    "name": "Horta",
+    "quantity": 1
+   },
+   {
+    "name": "DOT-7 Repair Squad",
+    "quantity": 1
+   },
+   {
+    "name": "Starfleet Security",
+    "quantity": 1
+   },
+   {
+    "name": "Forest",
+    "quantity": 9
+   },
+   {
+    "name": "Mountain",
+    "quantity": 8
+   }
+  ],
+  "format": "draft",
+  "name": "Draft pool — recon",
+  "sideboard": [
+   {
+    "name": "Saurian Explorer",
+    "quantity": 2
+   },
+   {
+    "name": "Pet Sehlat",
+    "quantity": 1
+   },
+   {
+    "name": "I'm a Doctor, Not a . . .",
+    "quantity": 1
+   },
+   {
+    "name": "Planetary Patrol",
+    "quantity": 1
+   },
+   {
+    "name": "Forest",
+    "quantity": 1
+   },
+   {
+    "name": "Suus Mahna Practitioner",
+    "quantity": 1
+   },
+   {
+    "name": "Shuttle Ace",
+    "quantity": 1
+   },
+   {
+    "name": "Captain's Tutelage",
+    "quantity": 1
+   },
+   {
+    "name": "Cetacean Ops",
+    "quantity": 1
+   },
+   {
+    "name": "Dahar Master",
+    "quantity": 1
+   },
+   {
+    "name": "Andromedan Automatons",
+    "quantity": 1
+   },
+   {
+    "name": "Starfleet Security",
+    "quantity": 1
+   },
+   {
+    "name": "Final Frontier",
+    "quantity": 1
+   },
+   {
+    "name": "Astute Terraformer",
+    "quantity": 1
+   },
+   {
+    "name": "Tal Shiar Operative",
+    "quantity": 1
+   },
+   {
+    "name": "Tal Shiar Analyst",
+    "quantity": 1
+   },
+   {
+    "name": "Test of Conviction",
+    "quantity": 2
+   }
+  ]
+ },
+ "status": 201,
+ "response": {
+  "cardCount": 40,
+  "commanders": [],
+  "companion": null,
+  "cover": {
+   "cardName": "Temporal Conqueror",
+   "chosen": false,
+   "collectorNumber": null,
+   "setCode": null
+  },
+  "folderId": null,
+  "format": "draft",
+  "formatId": null,
+  "id": "71de987e-f72e-4ebe-a008-953992aa17ca",
+  "name": "Draft pool — recon",
+  "updatedAt": "2026-12-31T09:43:42.259Z"
+ }
+}
