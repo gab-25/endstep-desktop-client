@@ -43,7 +43,9 @@ func test_offline_senza_file_unavailable() -> void:
 func test_loading_subito() -> void:
 	_convert()
 	var sig: Signal = LocalCatalogCore.start_open(_abs(DIR), false)
-	assert_eq(LocalCatalogCore.state(), "loading")
+	# "loading" è impostato prima di avviare il worker; col file piccolo il worker può già
+	# aver finito quando si legge lo stato, quindi anche "ready" è corretto.
+	assert_has(["loading", "ready"], LocalCatalogCore.state())
 	assert_eq(await sig, "ready")
 
 
