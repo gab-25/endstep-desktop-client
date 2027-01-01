@@ -1,0 +1,47 @@
+{
+  "entry": {
+    "code": "guest_username",
+    "error": "Ranked needs a named account. Choose a username first."
+  },
+  "leaveCostUndecided": false,
+  "mode": "public",
+  "pod": null,
+  "podCooldownUntil": null,
+  "products": [
+    {
+      "cardCount": 540,
+      "cardsPerPack": 15,
+      "coverCard": null,
+      "endsAt": null,
+      "id": "3f418fe4-ce93-4825-9e07-3112cc039323",
+      "mode": "pod_draft",
+      "name": "Vintage Cube",
+      "packsPerPlayer": 3,
+      "queued": 3,
+      "sourceKind": "cube",
+      "sourceRef": "cubecobra:modovintage"
+    }
+  ],
+  "rating": null,
+  "readyCheck": null,
+  "recent": [],
+  "rules": {
+    "deadlineExtensionHours": 12,
+    "gamesPerMatch": 3,
+    "podPickSeconds": 75,
+    "podSeats": 8,
+    "ratingRange": {
+      "max": 1000,
+      "min": 25,
+      "presets": [
+        100,
+        200,
+        400
+      ]
+    },
+    "readyCheckSeconds": 60,
+    "runDeadlineHours": 168
+  },
+  "run": null,
+  "slotsPerRun": 3
+}

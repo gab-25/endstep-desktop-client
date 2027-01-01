@@ -6,6 +6,7 @@ pub mod limited;
 pub mod log;
 pub mod net;
 pub mod protocol;
+pub mod ranked;
 pub mod redact;
 pub mod runtime;
 pub mod services;

@@ -1,0 +1,86 @@
+{
+  "entry": null,
+  "leaveCostUndecided": false,
+  "mode": "public",
+  "pod": null,
+  "podCooldownUntil": null,
+  "products": [
+    {
+      "cardCount": 540,
+      "cardsPerPack": 15,
+      "coverCard": null,
+      "endsAt": null,
+      "id": "3f418fe4-ce93-4825-9e07-3112cc039323",
+      "mode": "pod_draft",
+      "name": "Vintage Cube",
+      "packsPerPlayer": 3,
+      "queued": 3,
+      "sourceKind": "cube",
+      "sourceRef": "cubecobra:modovintage"
+    }
+  ],
+  "rating": {
+    "rating": 1500,
+    "matchesPlayed": 0
+  },
+  "readyCheck": {
+    "kind": "match",
+    "expiresAt": "2027-01-01T12:01:00.000Z",
+    "confirmed": false,
+    "confirmedCount": 0,
+    "seats": 2
+  },
+  "recent": [],
+  "rules": {
+    "deadlineExtensionHours": 12,
+    "gamesPerMatch": 3,
+    "podPickSeconds": 75,
+    "podSeats": 8,
+    "ratingRange": {
+      "max": 1000,
+      "min": 25,
+      "presets": [
+        100,
+        200,
+        400
+      ]
+    },
+    "readyCheckSeconds": 60,
+    "runDeadlineHours": 168
+  },
+  "run": {
+    "id": "9b1c2d3e-0000-4000-8000-000000000001",
+    "productId": "3f418fe4-ce93-4825-9e07-3112cc039323",
+    "productName": "Vintage Cube",
+    "mode": "pod_draft",
+    "status": "active",
+    "closeReason": null,
+    "pendingClose": false,
+    "queuedSince": "2027-01-01T12:00:00.000Z",
+    "ratingRange": 200,
+    "effectiveDeadlineAt": "2027-01-08T12:00:00.000Z",
+    "slotsTotal": 3,
+    "slots": [
+      {
+        "state": "played",
+        "result": "win",
+        "opponentName": "Opponent",
+        "ratingDelta": null,
+        "matchId": null,
+        "matchDbId": null
+      }
+    ],
+    "leaveCostNow": -24,
+    "leaveQuote": {
+      "free": false,
+      "nextCost": 24,
+      "freeAgainAt": null
+    },
+    "hasDeck": true,
+    "podLobbyId": "7a6b5c4d-0000-4000-8000-000000000002",
+    "openedAt": "2027-01-01T12:00:00.000Z",
+    "closedAt": null,
+    "settled": null
+  },
+  "slotsPerRun": 3
+}
