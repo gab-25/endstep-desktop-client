@@ -160,11 +160,17 @@ async fn salva_il_deck() {
     let body = json!({"mainboard": [], "sideboard": [], "art": {}});
     lapi::save_run_deck(&c, &body).await.unwrap();
     match lapi::save_run_deck(&c, &body).await {
-        Err(RunDeckError::Illegal(i)) => assert_eq!(i, vec!["Mainboard has 39 cards"]),
+        Err(RunDeckError::Illegal(e, i)) => {
+            assert_eq!(e, "This deck can't be used.");
+            assert_eq!(i, vec!["Mainboard has 39 cards"]);
+        }
         other => panic!("{other:?}"),
     }
     match lapi::save_run_deck(&c, &body).await {
-        Err(RunDeckError::Illegal(i)) => assert_eq!(i, vec!["Too many copies", "3"]),
+        Err(RunDeckError::Illegal(e, i)) => {
+            assert_eq!(e, "");
+            assert_eq!(i, vec!["Too many copies", "3"]);
+        }
         other => panic!("{other:?}"),
     }
     assert!(matches!(lapi::save_run_deck(&c, &body).await, Err(RunDeckError::Other(_))));

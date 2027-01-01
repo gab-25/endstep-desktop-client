@@ -10,6 +10,7 @@ pub mod game;
 pub mod limited;
 pub mod net;
 pub mod protocol;
+pub mod ranked;
 pub mod runtime;
 pub mod services;
 pub mod settings;

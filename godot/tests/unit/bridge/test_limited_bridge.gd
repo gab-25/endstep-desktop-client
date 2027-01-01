@@ -139,3 +139,41 @@ func test_save_ripreso() -> void:
 	assert_eq(r["deck_id"], DECK_ID)
 	assert_eq(_reqs("/api/decks").size(), 1)
 	assert_eq(_reqs(claim).size(), 2)
+
+
+func _rfx(name: String) -> Variant:
+	return JSON.parse_string(FileAccess.get_file_as_string("res://tests/fixtures/ranked/" + name + ".json"))
+
+
+func test_pool_della_run() -> void:
+	http.set_route("/api/ranked-draft/run/cards", 200, JSON.stringify(_rfx("run_cards_bundle")), JSON_H)
+	var r: Dictionary = await LimitedCore.fetch_run_pool(api)
+	assert_true(r["ok"])
+	assert_eq(r["data"]["source"], "run")
+	assert_eq(r["data"]["id"], "d-run-1")
+	assert_eq(r["data"]["mode"], "pod_draft")
+	assert_null(r["data"]["deck"])
+	assert_eq(r["data"]["cards"].size(), 16)
+
+
+func test_divisione_run_salvata() -> void:
+	http.set_route("/api/ranked-draft/run/cards", 200, JSON.stringify(_rfx("run_cards_saved_bundle")), JSON_H)
+	var pool: Dictionary = (await LimitedCore.fetch_run_pool(api))["data"]
+	assert_eq(pool["deck"]["sideboard"], ["Duress"])
+	var s: Dictionary = LimitedCore.run_initial_split(pool, [])
+	assert_eq(s["basics"], {"Island": 3, "Forest": 2})
+	assert_eq(Array(s["deck"]), ["Lightning Bolt", "Lightning Bolt", "Counterspell", "Shock"])
+	assert_eq(s["pool"].size(), 12)
+	var body: Dictionary = LimitedCore.run_deck_body(pool, ["Shock"], [], {"Island": 2})
+	assert_eq(body["mainboard"], ["Shock", "Island", "Island"])
+
+
+func test_deck_illegale_run() -> void:
+	http.set_route("/api/ranked-draft/run/deck", 400, JSON.stringify(_rfx("run_deck_illegal_bundle")), JSON_H)
+	var r: Dictionary = await LimitedCore.save_run_deck(api, {"mainboard": [], "sideboard": [], "art": {}})
+	assert_false(r["ok"])
+	assert_eq(Array(r["issues"]), ["Mainboard has 39 cards"])
+	http.set_route("/api/ranked-draft/run/deck", 200, '{}', JSON_H)
+	r = await LimitedCore.save_run_deck(api, {"mainboard": [], "sideboard": [], "art": {}})
+	assert_true(r["ok"])
+	assert_eq(Array(r["issues"]), [])

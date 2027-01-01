@@ -153,8 +153,8 @@ pub async fn fetch_run_pool(client: &Client) -> R<RunPool> {
 
 #[derive(Debug)]
 pub enum RunDeckError {
-    /// 400 `deck_illegal`: i problemi del deck, come testi.
-    Illegal(Vec<String>),
+    /// 400 `deck_illegal`: testo del server (può essere vuoto) e problemi del deck, come testi.
+    Illegal(String, Vec<String>),
     Other(Box<ApiOutcome>),
 }
 
@@ -182,7 +182,8 @@ pub async fn save_run_deck(client: &Client, body: &Value) -> Result<(), RunDeckE
                     .collect()
             })
             .unwrap_or_default();
-        return Err(RunDeckError::Illegal(issues));
+        let error = o.data.get("error").and_then(Value::as_str).unwrap_or_default().to_string();
+        return Err(RunDeckError::Illegal(error, issues));
     }
     Err(RunDeckError::Other(Box::new(o)))
 }
