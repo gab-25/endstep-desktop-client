@@ -32,6 +32,12 @@ var _cards_title: Label
 var _cards_button: Button
 var _footer: Label
 var _leave: Button
+var _leave_cost: Label
+var _leave_dialog: ConfirmationDialog
+var _secondary: Button
+var _range: RatingRangePicker
+var _range_run := ""
+var _deadline := ""
 var _cards_popup: PopupPanel
 var _cards_search: LineEdit
 var _cards_list: ItemList
@@ -113,12 +119,20 @@ func _build() -> void:
 	_extra = VBoxContainer.new()
 	_extra.add_theme_constant_override("separation", 8)
 	main.add_child(_extra)
+	_range = RatingRangePicker.new()
+	_range.visible = false
+	_range.changed.connect(_on_range_changed)
+	main.add_child(_range)
 	var go := HBoxContainer.new()
 	go.add_theme_constant_override("separation", 12)
 	main.add_child(go)
 	_action = PlayScreen.gold_button("", 15, Vector2(22, 8))
 	_action.pressed.connect(_on_action)
 	go.add_child(_action)
+	_secondary = PlayScreen.ghost_button("", 13, Vector2(14, 5))
+	_secondary.visible = false
+	_secondary.pressed.connect(_on_secondary)
+	go.add_child(_secondary)
 	_note = _label(12, PlayScreen.DIM)
 	_note.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_note.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
@@ -135,10 +149,22 @@ func _build() -> void:
 	_footer = _label(12, PlayScreen.DIM)
 	_footer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	foot.add_child(_footer)
+	_leave_cost = _label(12, PlayScreen.DIM, false)
+	_leave_cost.visible = false
+	foot.add_child(_leave_cost)
 	_leave = PlayScreen.ghost_button("", 12, Vector2(10, 4))
 	_leave.visible = false
 	_leave.pressed.connect(_on_leave)
 	foot.add_child(_leave)
+	_leave_dialog = ConfirmationDialog.new()
+	_leave_dialog.title = tr("Leave this run?")
+	_leave_dialog.ok_button_text = tr("Leave run")
+	_leave_dialog.cancel_button_text = tr("Keep playing")
+	_leave_dialog.confirmed.connect(func() -> void:
+		var r := _ranked()
+		if r != null:
+			r.leave_run())
+	add_child(_leave_dialog)
 	var side := VBoxContainer.new()
 	side.custom_minimum_size = Vector2(220, 0)
 	side.add_theme_constant_override("separation", 8)
@@ -224,6 +250,11 @@ func render(hub: Dictionary) -> void:
 	_action.disabled = busy
 	action_id = ""
 	_leave.visible = false
+	_leave_cost.visible = false
+	_secondary.visible = false
+	_secondary.disabled = busy
+	_range.visible = false
+	_deadline = ""
 	_render_state(busy)
 	_big.visible = _big.text != ""
 	_small.visible = _small.text != ""
@@ -356,9 +387,125 @@ func _render_check(rc: Dictionary, busy: bool, gold: bool) -> void:
 	_set_gold(gold)
 
 
-## Stati della run (drafting, building, ready, looking, playing, settling): Task 7.
-func render_run_state(_busy: bool, _rc: Dictionary) -> void:
-	pass
+## Stati della run (drafting, building, ready, looking, playing, settling), come `Ge` del sito.
+func render_run_state(busy: bool, rc: Dictionary) -> void:
+	var r := run()
+	if r.is_empty():
+		return
+	match _kind:
+		"drafting":
+			_big.text = tr("Drafting now")
+			_small.text = tr("Your pod of %s is picking. Each pick has a %d-second clock.") % [number_word(_rule("podSeats", 8)), _rule("podPickSeconds", 75)]
+			_set_action("draft", tr("Back to the draft"), busy)
+			return
+		"building":
+			_big.text = tr("Build your deck")
+			_small.text = tr("Take as long as you need. Your matches start once you submit it, and you can change it between matches.")
+			_set_action("build", tr("Build your deck"), false)
+			_show_leave(busy)
+			return
+	var lines := _record_lines(r)
+	_big.text = lines[0]
+	_small.text = lines[1]
+	match _kind:
+		"ready":
+			_show_range(r)
+			_set_action("find", tr("Find a match"), busy or not _range.valid())
+			_note.text = _range_note(r)
+			_show_leave(busy)
+		"looking":
+			if not rc.is_empty() and str(rc.get("kind", "")) == "match":
+				_big.text = ""
+				_small.text = ""
+				_render_check(rc, busy, true)
+			else:
+				var since: Variant = _ms_until(r.get("queuedSince"))
+				_big.text = tr("Looking for an opponent") + ("  " + clock_text(-int(since)) if since != null else "")
+				_small.text = ""
+			_secondary.text = tr("Stop looking")
+			_secondary.visible = true
+			_show_leave(busy)
+		"playing":
+			if r.get("pendingClose", false) == true:
+				_small.text = (_small.text + "\n" if _small.text != "" else "") + tr("This run ends after this match.")
+			var ranked := _ranked()
+			var mid: String = ranked.live_match_id() if ranked != null and ranked.has_method("live_match_id") else ""
+			if mid != "":
+				_set_action("match", tr("Return to the match"), false)
+			_show_leave(busy)
+
+
+func _set_action(id: String, text: String, disabled: bool) -> void:
+	action_id = id
+	_action.text = text
+	_action.visible = true
+	_action.disabled = disabled
+	_set_gold(true)
+
+
+func _show_range(r: Dictionary) -> void:
+	var rr: Variant = _rules().get("ratingRange")
+	_range.setup(rr if rr is Dictionary else {})
+	var rid := str(r.get("id", ""))
+	if rid != _range_run:
+		_range_run = rid
+		var v: Variant = r.get("ratingRange")
+		_range.select(int(v) if v is float or v is int else null)
+	_range.visible = true
+
+
+func _range_note(r: Dictionary) -> String:
+	var v: Variant = _range.value()
+	if v == null:
+		var pname := str(r.get("productName", "")) if r.get("productName") != null else ""
+		return tr("Anyone with a %s run open, closest rating first.") % (pname if pname != "" else tr("this product’s"))
+	return tr("Only players within %d of your Limited rating. Fewer people, so it can take longer.") % int(v)
+
+
+func _on_range_changed() -> void:
+	if _kind != "ready":
+		return
+	var ranked := _ranked()
+	_action.disabled = (ranked != null and ranked.busy) or not _range.valid()
+	_note.text = _range_note(run())
+
+
+## "Leave run" in `building` o `active` senza `pendingClose` (come il sito).
+func _show_leave(busy: bool) -> void:
+	var r := run()
+	if r.get("pendingClose", false) == true or not str(r.get("status", "")) in ["building", "active"]:
+		return
+	_leave.text = tr("Leave run")
+	_leave.visible = true
+	_leave.disabled = busy
+	if _hub.get("leaveCostUndecided", false) != true:
+		_leave_cost.text = RankedCore.leave_text(r)
+		_leave_cost.visible = true
+
+
+## Due righe del riepilogo della run (`Fe` del sito).
+func _record_lines(r: Dictionary) -> Array:
+	var rec: Dictionary = RankedCore.record(r)
+	var played := int(rec["won"]) + int(rec["lost"]) + int(rec["drawn"])
+	var live: Dictionary = RankedCore.live_slot(r)
+	var total := int(r.get("slotsTotal", 0)) if r.get("slotsTotal") != null else 0
+	if _kind == "settling":
+		return [tr("Run complete."), tr("Your Limited rating is being updated.")]
+	if _kind == "playing":
+		var opp := ""
+		if not live.is_empty():
+			var s: Dictionary = _slot_list(r)[int(live["index"])]
+			opp = str(s.get("opponentName", "")) if s.get("opponentName") != null else ""
+		return ["Match %d is on." % (played + 1), ("Against %s." % opp) if opp != "" else ""]
+	var left: int = maxi(0, total - played - (0 if live.is_empty() else 1))
+	var first := tr("No matches played yet.") if played == 0 else "%s %s played." % [cap(number_word(played)), "match" if played == 1 else "matches"]
+	var second := "%s left to play." % cap(number_word(left)) if left > 0 else ""
+	return [first, second]
+
+
+static func _slot_list(r: Dictionary) -> Array:
+	var s: Variant = r.get("slots")
+	return s if s is Array else []
 
 
 func _set_gold(gold: bool) -> void:
@@ -404,9 +551,38 @@ func _footer_line() -> String:
 	return run_footer_line()
 
 
-## Piè di pagina degli stati della run: Task 7.
+## Piè di pagina degli stati della run (`Le` del sito).
 func run_footer_line() -> String:
-	return ""
+	match _kind:
+		"drafting":
+			return tr("Quitting the draft ends the run, prices its matches like leaving, and can hold you out of the pod queue for a while.")
+		"playing":
+			return tr("A match in progress always finishes, even past the deadline or if you leave the run.")
+		"settling":
+			return tr("When the rating is in, this run moves to Recent runs and you can start another.")
+	var when := _date_time(str(run().get("effectiveDeadlineAt", "")))
+	if when == "":
+		return tr("Matches not played by the deadline cost the same as leaving.")
+	_deadline = tr("Play your matches by ") + when
+	var rest := ". " + tr("Matches not played by then cost the same as leaving.")
+	var ext := _rule("deadlineExtensionHours", 0)
+	if _kind == "looking" and ext > 0:
+		rest = ". " + tr("While you are looking or playing, that can stretch by up to %s.") % hours_text(ext)
+	return _deadline + rest
+
+
+## "Fri, Jan 8, 12:00" nell'ora locale (`Ee` del sito).
+static func _date_time(iso: String) -> String:
+	if iso == "":
+		return ""
+	var unix := Time.get_unix_time_from_datetime_string(iso.substr(0, 19))
+	if unix == 0 and not iso.begins_with("1970"):
+		return ""
+	var bias: int = int(Time.get_time_zone_from_system().get("bias", 0)) * 60
+	var d := Time.get_datetime_dict_from_unix_time(unix + bias)
+	const DAYS := ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
+	const MONTHS := ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+	return "%s, %s %d, %02d:%02d" % [DAYS[int(d["weekday"])], MONTHS[int(d["month"]) - 1], int(d["day"]), int(d["hour"]), int(d["minute"])]
 
 
 # --- tessere -------------------------------------------------------------------------------------
@@ -435,9 +611,61 @@ func _tile_steps() -> Array:
 	return [first, build, play]
 
 
-## Tessere della run (Task 7); qui quelle della spiegazione ("How a run works", "What happens next").
+## Tessere della run (`Me`/`Pe` del sito).
 func run_tiles() -> Array:
-	return []
+	var r := run()
+	var mode := _mode()
+	var total := int(r.get("slotsTotal", _hub.get("slotsPerRun", 3))) if r.get("slotsTotal", _hub.get("slotsPerRun")) != null else 3
+	var games := _rule("gamesPerMatch", 3)
+	var play_later := [tr("Play"), "%s %s" % [cap(number_word(total)), "match" if total == 1 else "matches"],
+			"Best of %s, within %s" % [number_word(games), hours_text(_rule("runDeadlineHours", 168))]]
+	match _kind:
+		"drafting":
+			return [[tr("Draft"), tr("In progress"), tr("At your pod’s table")],
+					[tr("Build"), tr("Your deck"), tr("After the draft, at your own pace") if mode == "pod_draft" else tr("At your own pace")], play_later]
+		"building":
+			var by := _month_day_weekday(str(r.get("effectiveDeadlineAt", "")))
+			if by != "":
+				play_later[2] = "By " + by
+			return [[tr("Draft") if mode == "pod_draft" else tr("Open"), tr("Done"), ""],
+					[tr("Build"), tr("Build your deck"), tr("From your pool, no time limit")], play_later]
+	var slots := _slot_list(r)
+	var rc: Variant = _hub.get("readyCheck")
+	var next := -1
+	if _kind in ["ready", "looking"]:
+		for i in total:
+			var st := str(slots[i].get("state", "")) if i < slots.size() and slots[i] is Dictionary else ""
+			if st != "played" and st != "matched":
+				next = i
+				break
+	var out: Array = []
+	for i in total:
+		var s: Dictionary = slots[i] if i < slots.size() and slots[i] is Dictionary else {}
+		var label := "Match %d" % (i + 1)
+		var opp := str(s.get("opponentName", "")) if s.get("opponentName") != null else ""
+		var against := ("against " + opp) if opp != "" else ""
+		match str(s.get("state", "")):
+			"played":
+				out.append([label, {"win": tr("Won"), "loss": tr("Lost"), "draw": tr("Draw")}.get(str(s.get("result", "")), tr("Played")), against])
+			"matched":
+				out.append([label, tr("Live"), against])
+			_:
+				if i == next and _kind == "looking":
+					if rc is Dictionary and str(rc.get("kind", "")) == "match":
+						out.append([label, tr("Opponent found"), tr("Confirm to start")])
+					else:
+						var rr: Variant = r.get("ratingRange")
+						out.append([label, tr("Looking"), tr("Closest rating first, then wider") if rr == null else "Within ±%d of your rating" % int(rr)])
+				elif i == next:
+					out.append([label, tr("Up next"), tr("Starts when you find a match")])
+				else:
+					out.append([label, tr("Not played"), ("After match %d" % i) if i > 0 else ""])
+	return out
+
+
+static func _month_day_weekday(iso: String) -> String:
+	var full := _date_time(iso)
+	return full.substr(0, full.rfind(",")) if full != "" else ""
 
 
 func _render_tiles() -> void:
@@ -550,9 +778,31 @@ func _on_action() -> void:
 			on_run_action(action_id)
 
 
-## Azioni della run (Task 7).
-func on_run_action(_id: String) -> void:
-	pass
+## Azioni della run: riprende il draft, apre la costruzione, torna alla partita, cerca.
+func on_run_action(id: String) -> void:
+	var sh: Node = screen.shell if screen != null else null
+	var ranked := _ranked()
+	match id:
+		"draft":
+			if sh != null and sh.has_method("open_run_draft"):
+				sh.open_run_draft(str(run().get("podLobbyId", "")))
+			elif sh != null:
+				sh.open_draft()
+		"build":
+			if sh != null:
+				sh.open_build({"source": "run"})
+		"match":
+			if sh != null and ranked != null:
+				sh.open_game(ranked.live_match_id())
+		"find":
+			if ranked != null and _range.valid():
+				ranked.find_match(_range.value())
+
+
+func _on_secondary() -> void:
+	var ranked := _ranked()
+	if ranked != null and _kind == "looking":
+		ranked.stop_looking()
 
 
 func _on_leave() -> void:
@@ -563,9 +813,18 @@ func _on_leave() -> void:
 		on_run_leave()
 
 
-## Uscita dalla run (Task 7).
+## "Leave run": dialogo con il costo (`Leave this run?`).
 func on_run_leave() -> void:
-	pass
+	var lines: Array = []
+	if _kind == "playing":
+		lines.append(tr("Your run ends when the match in progress finishes."))
+	if _hub.get("leaveCostUndecided", false) == true:
+		lines.append(tr("How leaving is rated has not been decided yet."))
+	else:
+		lines.append(RankedCore.leave_text(run()))
+	_leave_dialog.dialog_text = "\n\n".join(lines)
+	if is_inside_tree():
+		_leave_dialog.popup_centered()
 
 
 # --- accesso per i test --------------------------------------------------------------------------
@@ -604,3 +863,23 @@ func footer_text() -> String:
 
 func leave_button() -> Button:
 	return _leave
+
+
+func secondary_button() -> Button:
+	return _secondary
+
+
+func range_picker() -> RatingRangePicker:
+	return _range
+
+
+func leave_text() -> String:
+	return _leave_cost.text if _leave_cost.visible else ""
+
+
+func leave_dialog() -> ConfirmationDialog:
+	return _leave_dialog
+
+
+func deadline_text() -> String:
+	return _deadline

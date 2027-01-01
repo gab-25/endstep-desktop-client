@@ -29,6 +29,9 @@ var _action_error: Label
 var _tables_anchor: Control
 var _ticker: Timer
 var _frames_key := ""
+var _recent: VBoxContainer
+var _recent_grid: GridContainer
+var _recent_rows: Array = []
 
 
 func _ready() -> void:
@@ -144,9 +147,24 @@ func _build() -> void:
 	build_sections(_body)
 
 
-## Sezioni sotto le cornici ("Open tables", "Recent runs"): Task 7 e 8.
-func build_sections(_parent: VBoxContainer) -> void:
-	pass
+## Sezioni sotto le cornici: "Recent runs" (i tavoli aperti stanno in `_tables_anchor`).
+func build_sections(parent: VBoxContainer) -> void:
+	_recent = VBoxContainer.new()
+	_recent.add_theme_constant_override("separation", 8)
+	_recent.visible = false
+	parent.add_child(_recent)
+	var t := _label(18, PlayScreen.GOLD2, false)
+	t.text = tr("Recent runs")
+	t.add_theme_font_override("font", PlayScreen.cinzel(700))
+	_recent.add_child(t)
+	var panel := PanelContainer.new()
+	panel.add_theme_stylebox_override("panel", PlayScreen.panel_style())
+	_recent.add_child(panel)
+	_recent_grid = GridContainer.new()
+	_recent_grid.columns = 5
+	_recent_grid.add_theme_constant_override("h_separation", 28)
+	_recent_grid.add_theme_constant_override("v_separation", 8)
+	panel.add_child(_recent_grid)
 
 
 var _notice_action := ""
@@ -219,9 +237,58 @@ func render() -> void:
 	render_sections(hub)
 
 
-## Sezioni sotto le cornici: Task 7 e 8.
-func render_sections(_hub: Dictionary) -> void:
+## Sezioni sotto le cornici: run recenti (Task 7) e tavoli aperti (Task 8).
+func render_sections(hub: Dictionary) -> void:
+	_render_recent(hub)
+	render_tables()
+
+
+## Tavoli Limited aperti: Task 8.
+func render_tables() -> void:
 	pass
+
+
+func _render_recent(hub: Dictionary) -> void:
+	_recent_rows = []
+	for r in hub.get("recent", []) if hub.get("recent") is Array else []:
+		if r is Dictionary:
+			_recent_rows.append(recent_row(r))
+	_recent.visible = not _recent_rows.is_empty()
+	for c in _recent_grid.get_children():
+		c.queue_free()
+	if _recent_rows.is_empty():
+		return
+	for h in ["Run", "Mode", "Record", "Rating", "Change"]:
+		var l := _label(11, PlayScreen.GOLD, false)
+		l.text = tr(h)
+		_recent_grid.add_child(l)
+	for row in _recent_rows:
+		for i in row.size():
+			var l := _label(13, PlayScreen.INK if i != 2 or row[i] != tr("Did not count") else PlayScreen.DIM, false)
+			l.text = row[i]
+			_recent_grid.add_child(l)
+
+
+## Celle di una run recente: Run, Mode, Record, Rating ("1,506 → 1,520"), Change ("+14").
+static func recent_row(r: Dictionary) -> Array:
+	var void_run := str(r.get("status", "")) == "void"
+	var name := str(r.get("productName", "")) if r.get("productName") != null and str(r.get("productName", "")) != "" else "Ranked run"
+	var mode := "Sealed" if str(r.get("mode", "")) == "sealed" else "Draft"
+	var record := "Did not count"
+	if not void_run:
+		var rec: Dictionary = RankedCore.record(r)
+		record = "%d–%d" % [int(rec["won"]), int(rec["lost"])] + ("–%d" % int(rec["drawn"]) if int(rec["drawn"]) > 0 else "")
+	var rating := ""
+	var change := ""
+	var st: Variant = r.get("settled")
+	if st is Dictionary and not void_run:
+		rating = "%s → %s" % [PlayScreen.thousands(int(round(float(st.get("ratingBefore", 0))))), PlayScreen.thousands(int(round(float(st.get("ratingAfter", 0)))))]
+		var d := int(round(float(st.get("playedDelta", 0)) + float(st.get("leaveDelta", 0))))
+		change = "+%d" % d if d > 0 else str(d)
+		var leave := int(round(float(st.get("leaveDelta", 0))))
+		if leave != 0:
+			change += " (%s from leaving)" % ("+%d" % leave if leave > 0 else str(leave))
+	return [name, mode, record, rating, change]
 
 
 func _run_product(hub: Dictionary) -> Dictionary:
@@ -338,3 +405,7 @@ func action_error_text() -> String:
 
 func frames() -> Array[RankedFrame]:
 	return _frames
+
+
+func recent_rows() -> Array:
+	return _recent_rows
