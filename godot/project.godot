@@ -20,6 +20,7 @@ Cubes="*res://src/services/cubes.gd"
 Lobby="*res://src/services/lobby.gd"
 Matchmaking="*res://src/services/matchmaking.gd"
 Draft="*res://src/services/draft.gd"
+RankedDraft="*res://src/services/ranked_draft.gd"
 
 [display]
 
