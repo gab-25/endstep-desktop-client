@@ -59,6 +59,11 @@ func _now() -> int:
 	return screen.now_ms() if screen != null else int(Time.get_unix_time_from_system() * 1000.0)
 
 
+## Numero da un campo del server: `def` se manca, è null o non è un numero.
+static func num(v: Variant, def: float = 0.0) -> float:
+	return float(v) if v is int or v is float else def
+
+
 static func number_word(n: int) -> String:
 	return NUMBERS[n] if n >= 0 and n < NUMBERS.size() else PlayScreen.thousands(n)
 
@@ -325,7 +330,7 @@ func _render_pod() -> void:
 	var pod: Variant = _hub.get("pod")
 	if not pod is Dictionary:
 		return
-	var seats := int(pod.get("seats", 8))
+	var seats := int(num(pod.get("seats"), _rule("podSeats", 8)))
 	var waiting := int(pod.get("waiting", 0)) if pod.get("waiting") != null else 0
 	var confirming := int(pod.get("confirming", 0)) if pod.get("confirming") != null else 0
 	var taken: int = mini(maxi(1, maxi(0, waiting - confirming)), seats)
@@ -372,7 +377,7 @@ func _seat_bar(taken: int, seats: int) -> Control:
 func _render_check(rc: Dictionary, busy: bool, gold: bool) -> void:
 	var left: Variant = _ms_until(rc.get("expiresAt"))
 	var pod := str(rc.get("kind", "")) == "pod"
-	var line := tr("%d of %d confirmed. The draft starts when everyone has.") % [int(rc.get("confirmedCount", 0)), int(rc.get("seats", 8))] if pod \
+	var line := tr("%d of %d confirmed. The draft starts when everyone has.") % [int(num(rc.get("confirmedCount"))), int(num(rc.get("seats"), _rule("podSeats", 8)))] if pod \
 			else tr("The match starts when you both have. Your opponent is named when it starts.")
 	_big.text = (tr("Your pod is ready") if pod else tr("Opponent found")) + ("  " + clock_text(int(left)) if left != null else "")
 	var confirmed: bool = rc.get("confirmed", false) == true
@@ -517,7 +522,7 @@ func _kind_line() -> String:
 		return ""
 	var t := ""
 	if str(product.get("sourceKind", "")) == "cube":
-		t = "Cube · %s cards" % PlayScreen.thousands(int(product.get("cardCount", 0)))
+		t = "Cube · %s cards" % PlayScreen.thousands(int(num(product.get("cardCount"))))
 	else:
 		var ref := str(product.get("sourceRef", "")) if product.get("sourceRef") != null else ""
 		t = "Set" + (" · " + ref if ref != "" else "")
@@ -603,7 +608,7 @@ func _tile_steps() -> Array:
 	else:
 		var sub := ""
 		if not product.is_empty():
-			sub = "%s packs of %d" % [cap(number_word(int(product.get("packsPerPlayer", 0)))), int(product.get("cardsPerPack", 0))]
+			sub = "%s packs of %d" % [cap(number_word(int(num(product.get("packsPerPlayer"))))), int(num(product.get("cardsPerPack")))]
 		first = [tr("Open"), tr("Your sealed pool"), sub]
 	var build := [tr("Build"), tr("Your deck"), tr("After the draft, at your own pace") if mode == "pod_draft" else tr("At your own pace")]
 	var play := [tr("Play"), "%s %s" % [cap(number_word(slots)), "match" if slots == 1 else "matches"],

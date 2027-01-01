@@ -980,12 +980,18 @@ func test_niente_passaggio_in_partita() -> void:
 	shell.open_game("M0")
 	ranked.open_requested.emit("draft", "L1")
 	await wait_frames(2)
-	assert_eq(d.resumed, [])
 	assert_true(shell.game_open())
+	assert_eq(shell.current_id, "play")
+	# La sessione del draft parte comunque in background (avvisi dei pacchetti).
+	assert_eq(d.resumed, [["L1", true]])
 	var t := _toast("Drafting now")
 	assert_not_null(t)
 	assert_true(t.is_persistent())
 	assert_eq(t.action_button().text, "Back to the draft")
+	t.action_button().pressed.emit()
+	await wait_frames(2)
+	assert_false(shell.game_open())
+	assert_eq(shell.current_id, "draft")
 
 
 func test_niente_passaggio_con_draft_casual() -> void:
@@ -1011,7 +1017,7 @@ func test_niente_passaggio_con_editor_sporco() -> void:
 	shell.show_screen("decks")
 	ranked.open_requested.emit("draft", "L1")
 	await wait_frames(2)
-	assert_eq(d.resumed, [])
+	assert_eq(d.resumed, [["L1", true]], "sessione in background, schermata intatta")
 	assert_eq(shell.current_id, "decks")
 	assert_not_null(_toast("Drafting now"))
 	ranked.open_requested.emit("match", "M1")
@@ -1093,3 +1099,36 @@ func test_errore_della_run_fuori_da_limited() -> void:
 	shell.show_screen("play")
 	ranked.failed.emit("Could not join the pod.")
 	assert_not_null(_toast("Could not join the pod."))
+
+
+
+func _open_check_hub() -> Dictionary:
+	var h := RankedFakes.fx("hub_pod_ready_bundle")
+	h["readyCheck"]["expiresAt"] = _in(60)
+	return h
+
+
+func test_conferma_ricompare_uscendo_da_limited() -> void:
+	shell.screen_factories["limited"] = func() -> Control: return Control.new()
+	shell.show_screen("limited")
+	var h := _open_check_hub()
+	ranked.hub = h
+	ranked.ready_check.emit(h["readyCheck"])
+	assert_null(_toast("Your pod is ready"))
+	shell.show_screen("play")
+	assert_not_null(_toast("Your pod is ready"))
+
+
+func test_conferma_non_partita_ricompare() -> void:
+	shell.show_screen("play")
+	var h := _open_check_hub()
+	ranked.hub = h
+	ranked.ready_check.emit(h["readyCheck"])
+	ranked.busy = true
+	_toast("Your pod is ready").action_button().pressed.emit()
+	assert_not_null(_toast("Your pod is ready"), "confirm() non partita: il toast torna")
+	ranked.busy = false
+	_toast("Your pod is ready").action_button().pressed.emit()
+	assert_eq(ranked.calls, [["confirm"]])
+	ranked.failed.emit("Could not confirm. Try again.")
+	assert_not_null(_toast("Your pod is ready"), "conferma fallita: il toast torna")

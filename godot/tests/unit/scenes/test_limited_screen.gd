@@ -269,3 +269,23 @@ func test_nessun_tavolo() -> void:
 	var s := _make("hub_guest")
 	assert_eq(s.table_rows(), [])
 	assert_eq(s.tables_empty_text(), "No open tables.")
+
+
+
+func test_campi_nulli() -> void:
+	var h := R.fx("hub_pod_ready_bundle")
+	h["readyCheck"]["confirmedCount"] = null
+	h["readyCheck"]["seats"] = null
+	h["pod"]["seats"] = null
+	h["rating"] = {"rating": 1500, "matchesPlayed": null}
+	h["recent"] = null
+	var s := _make()
+	ranked.set_hub(h)
+	assert_string_contains(s.frames()[0].status_text(), "Your pod is ready")
+	assert_string_contains(s.rating_text(), "1,500")
+	assert_eq(s.recent_rows(), [])
+	var r := R.fx("hub_recent_bundle")
+	r["recent"][0]["settled"]["ratingBefore"] = null
+	r["recent"][0]["settled"]["leaveDelta"] = null
+	ranked.set_hub(r)
+	assert_eq(s.recent_rows().size(), 2)

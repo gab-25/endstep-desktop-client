@@ -232,3 +232,40 @@ func test_logout_ferma_tutto() -> void:
 	assert_true(svc._poll.is_stopped())
 	await _sign_in("hub_run_drafting_bundle")
 	assert_signal_emit_count(svc, "open_requested", 2)
+
+
+func test_risoluzione_riprova_dopo_un_vuoto() -> void:
+	http.set_route("/api/matches/active", 200, '[]', JSON_H)
+	await _sign_in("hub_run_playing_dbid_bundle")
+	await _settle(30)
+	assert_signal_not_emitted(svc, "open_requested")
+	http.set_route("/api/matches/active", 200, '[{"id":"m-risolto","dbId":4242}]', JSON_H)
+	await _reload("hub_run_playing_dbid_bundle")
+	await _settle(30)
+	assert_eq(get_signal_parameters(svc, "open_requested"), ["match", "m-risolto"])
+	assert_eq(svc.live_match_id(), "m-risolto")
+
+
+func test_occupato_fino_alla_rilettura() -> void:
+	await _sign_in("hub_guest")
+	http.set_route(HUB + "/pod-queue", 200, "{}", JSON_H)
+	assert_true(svc.join_pod("p1"))
+	var seen_free_before_reload := [false]
+	var hub_reads := _reqs(HUB).size()
+	svc.changed.connect(func() -> void:
+		if not svc.busy and _reqs(HUB).size() == hub_reads:
+			seen_free_before_reload[0] = true)
+	await _settle(60)
+	assert_false(svc.busy)
+	assert_gt(_reqs(HUB).size(), hub_reads)
+	assert_false(seen_free_before_reload[0], "il pulsante non si riaccende prima della rilettura")
+
+
+func test_prima_lettura_fallita_riprova() -> void:
+	http.set_route(HUB, 500, '{}', JSON_H)
+	session.user = {"username": "me"}
+	session.signed_in.emit(session.user)
+	await wait_for_signal(svc.changed, 5)
+	assert_true(svc.read_failed)
+	assert_false(svc._poll.is_stopped())
+	assert_eq(svc._poll.wait_time, svc.slow_secs)

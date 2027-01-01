@@ -422,10 +422,10 @@ static func recent_row(r: Dictionary) -> Array:
 	var change := ""
 	var st: Variant = r.get("settled")
 	if st is Dictionary and not void_run:
-		rating = "%s → %s" % [PlayScreen.thousands(int(round(float(st.get("ratingBefore", 0))))), PlayScreen.thousands(int(round(float(st.get("ratingAfter", 0)))))]
-		var d := int(round(float(st.get("playedDelta", 0)) + float(st.get("leaveDelta", 0))))
+		rating = "%s → %s" % [PlayScreen.thousands(int(round(RankedFrame.num(st.get("ratingBefore"))))), PlayScreen.thousands(int(round(RankedFrame.num(st.get("ratingAfter")))))]
+		var d := int(round(RankedFrame.num(st.get("playedDelta")) + RankedFrame.num(st.get("leaveDelta"))))
 		change = "+%d" % d if d > 0 else str(d)
-		var leave := int(round(float(st.get("leaveDelta", 0))))
+		var leave := int(round(RankedFrame.num(st.get("leaveDelta"))))
 		if leave != 0:
 			change += " (%s from leaving)" % ("+%d" % leave if leave > 0 else str(leave))
 	return [name, mode, record, rating, change]
@@ -477,14 +477,14 @@ func _show_notice(title: String, text: String, button: String, action: String) -
 
 func _render_rating(hub: Dictionary) -> void:
 	var r: Variant = hub.get("rating")
-	if r is Dictionary and r.get("rating") != null:
-		_rating.text = PlayScreen.thousands(int(round(float(r["rating"]))))
+	if r is Dictionary and (r.get("rating") is int or r.get("rating") is float):
+		_rating.text = PlayScreen.thousands(int(round(RankedFrame.num(r["rating"]))))
 		var parts: Array = []
 		var delta: Variant = _last_delta(hub)
 		if delta != null:
-			var d := int(round(float(delta)))
+			var d := int(round(RankedFrame.num(delta)))
 			parts.append(("+%d" % d if d > 0 else str(d)) + " " + tr("from your last run"))
-		var n := int(r.get("matchesPlayed", 0))
+		var n := int(RankedFrame.num(r.get("matchesPlayed")))
 		parts.append("%s rated %s" % [PlayScreen.thousands(n), "match" if n == 1 else "matches"])
 		_rating_s.text = " · ".join(parts)
 	else:
@@ -494,10 +494,10 @@ func _render_rating(hub: Dictionary) -> void:
 
 ## `playedDelta + leaveDelta` della run più recente conclusa e contata.
 func _last_delta(hub: Dictionary) -> Variant:
-	for r in hub.get("recent", []):
+	for r in hub.get("recent") if hub.get("recent") is Array else []:
 		if r is Dictionary and r.get("settled") is Dictionary and str(r.get("status", "")) != "void":
 			var s: Dictionary = r["settled"]
-			return float(s.get("playedDelta", 0)) + float(s.get("leaveDelta", 0))
+			return RankedFrame.num(s.get("playedDelta")) + RankedFrame.num(s.get("leaveDelta"))
 	return null
 
 

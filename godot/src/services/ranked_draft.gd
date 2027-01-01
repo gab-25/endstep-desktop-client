@@ -20,6 +20,9 @@ signal notice(text: String)
 ## Un'azione non riuscita (testo già pronto).
 signal failed(message: String)
 
+## Fine di una lettura dell'hub (interno: attesa di `_finish`).
+signal _refreshed()
+
 const NOTIFICATION_KINDS := ["ranked_draft_ready", "ranked_draft_missed"]
 
 ## Iniettabili (test). Senza `session` si usa l'autoload `Session`; `clock` = ms Unix.
@@ -164,6 +167,7 @@ func refresh() -> void:
 		last_error = str(r["error"])
 		changed.emit()
 		_schedule()
+	_refreshed.emit()
 	if _again:
 		_again = false
 		refresh()
@@ -197,6 +201,9 @@ func _schedule() -> void:
 			secs = fast_secs
 		elif _watching and not window_hidden.call():
 			secs = slow_secs
+	elif _signed() and read_failed:
+		# Prima lettura non riuscita: si riprova (una conferma in corso non deve perdersi).
+		secs = slow_secs
 	if secs <= 0.0:
 		_poll.stop()
 	elif _poll.is_stopped() or not is_equal_approx(_poll.wait_time, secs):
@@ -244,7 +251,11 @@ func _resolve(db_id: String) -> void:
 	_resolved[db_id] = ""
 	var gen := _gen
 	var r: Dictionary = await RankedCore.match_id_for(session.api, db_id)
-	if gen != _gen or not r["ok"] or str(r["data"]) == "":
+	if gen != _gen:
+		return
+	if not r["ok"] or str(r["data"]) == "":
+		# Non ancora elencata (o lettura fallita): ci riprova la prossima rilettura dell'hub.
+		_resolved.erase(db_id)
 		return
 	_resolved[db_id] = str(r["data"])
 	_open_once("match", str(r["data"]))
@@ -356,15 +367,19 @@ func _finish(call: Callable, with_run: bool) -> void:
 	var r: Dictionary = await call.call()
 	if gen != _gen:
 		return
-	busy = false
 	if r["ok"]:
 		var data: Variant = r["data"]
 		if with_run and data is Dictionary and not (data as Dictionary).is_empty():
 			_set_hub(RankedCore.apply_run(hub, data))
-		else:
-			changed.emit()
 	else:
 		last_error = str(r["error"])
 		failed.emit(last_error)
-		changed.emit()
+	# `busy` resta vero fino alla rilettura: il pulsante non si riaccende con lo stato vecchio.
 	refresh()
+	while _refreshing or _again:
+		# Segnale del servizio: se il servizio sparisce, l'attesa sparisce con lui.
+		await _refreshed
+		if gen != _gen:
+			return
+	busy = false
+	changed.emit()

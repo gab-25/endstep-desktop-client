@@ -68,6 +68,8 @@ var window_unfocused: Callable = func() -> bool:
 	return not DisplayServer.window_is_focused() or DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_MINIMIZED
 var request_attention: Callable = func() -> void: DisplayServer.window_request_attention()
 var _check_toast: ShellToast = null
+## Conferma aperta (pod o partita) ricevuta da `RankedDraft`: {} se nessuna.
+var _open_check: Dictionary = {}
 ## Partite della run aperte (al termine si torna a Limited).
 var _run_matches: Dictionary = {}
 ## Sorgente del pool della costruzione aperta ("run" accende Limited).
@@ -512,6 +514,7 @@ func _set_screen(id: String, node: Control) -> void:
 	if node.has_signal("interest_changed"):
 		node.interest_changed.connect(_on_screen_interest.bind(node))
 	_declare_interest()
+	_show_check_toast()
 
 
 ## Voce della barra accesa per la schermata `id`: draft e costruzione della run accendono
@@ -614,6 +617,7 @@ func _open_game(kind: String, arg: String) -> void:
 	add_child(g)
 	move_child(g, _toasts.get_index())
 	_declare_interest()
+	_show_check_toast()
 	match kind:
 		"match":
 			g.open_match(arg)
@@ -717,21 +721,48 @@ func _on_ready_check(check: Dictionary) -> void:
 		sfx.play("your_priority")
 	if window_unfocused.call():
 		request_attention.call()
-	_on_ready_check_ended()
-	if current_id == "limited" and _game == null:
-		return
-	var left: Variant = RankedCore.ms_until(str(check.get("expiresAt", "")), int(Time.get_unix_time_from_system() * 1000.0))
-	var secs := maxf(1.0, float(left) / 1000.0) if left != null else 60.0
-	var text := tr("Your pod is ready") if str(check.get("kind", "")) == "pod" else tr("Opponent found")
-	_check_toast = show_toast(text, tr("I’m ready"), func() -> void:
-		if ranked != null:
-			ranked.confirm(), secs)
+	_dismiss_check_toast()
+	_open_check = check
+	_show_check_toast()
 
 
 func _on_ready_check_ended() -> void:
+	_open_check = {}
+	_dismiss_check_toast()
+
+
+func _dismiss_check_toast() -> void:
 	if _check_toast != null and is_instance_valid(_check_toast) and not _check_toast.is_dismissed():
 		_check_toast.dismiss()
 	_check_toast = null
+
+
+## Secondi rimasti della conferma aperta (0 se nessuna o scaduta o già data).
+func _check_left() -> float:
+	if _open_check.is_empty() or _open_check.get("confirmed", false) == true:
+		return 0.0
+	var left: Variant = RankedCore.ms_until(str(_open_check.get("expiresAt", "")), int(Time.get_unix_time_from_system() * 1000.0))
+	return float(left) / 1000.0 if left != null else 0.0
+
+
+## Toast della conferma aperta, se serve e non c'è già: fuori da Limited o con una partita sopra.
+## Si richiama uscendo da Limited, aprendo una partita, dopo un clic non andato a buon fine.
+func _show_check_toast() -> void:
+	if current_id == "limited" and _game == null:
+		return
+	if _check_toast != null and is_instance_valid(_check_toast) and not _check_toast.is_dismissed():
+		return
+	var secs := _check_left()
+	if secs <= 0.0:
+		return
+	var text := tr("Your pod is ready") if str(_open_check.get("kind", "")) == "pod" else tr("Opponent found")
+	_check_toast = show_toast(text, tr("I’m ready"), _on_check_toast_ready, maxf(1.0, secs))
+
+
+func _on_check_toast_ready() -> void:
+	_dismiss_check_toast()
+	if ranked == null or not ranked.confirm():
+		_show_check_toast()
 
 
 ## true se il client può portare l'utente al draft o alla partita della run senza chiudere nulla
@@ -755,6 +786,10 @@ func _on_run_open_requested(what: String, id: String) -> void:
 			if can_take_over():
 				open_run_draft(id)
 			else:
+				# La sessione parte comunque in background (avvisi dei pacchetti e dell'inattività),
+				# se non c'è un draft casual attivo.
+				if draft != null and draft.has_method("is_active") and not draft.is_active():
+					draft.resume_from_lobby(id, true)
 				show_toast(tr("Drafting now"), tr("Back to the draft"), open_run_draft.bind(id), 0.0)
 		"match":
 			if can_take_over():
@@ -768,8 +803,6 @@ func open_run_draft(lobby_id: String) -> void:
 	if draft == null or lobby_id == "":
 		return
 	if not (draft.has_method("is_active") and draft.is_active() and str(draft.get("lobby_id")) == lobby_id):
-		if _game != null and _game_kind in ["match", "spectate"]:
-			return
 		var ok: bool = await draft.resume_from_lobby(lobby_id, true)
 		if not ok:
 			var e: Variant = draft.get("last_error")
@@ -796,6 +829,8 @@ func _on_ranked_notice(text: String) -> void:
 func _on_ranked_failed(message: String) -> void:
 	if message != "" and (current_id != "limited" or _game != null):
 		show_toast(message)
+	# Una conferma ancora aperta (per esempio "I’m ready" non riuscito): il toast torna.
+	_show_check_toast()
 
 
 # --- replay, menu dell'account, About ------------------------------------------------------------
