@@ -33,6 +33,12 @@ var _banner_label: Label
 var _menu: GameMenu
 var _chat: GameChat
 var _over: GameOverPanel
+## Partita di una run classificata: niente rivincita, a fine partita "Return to Limited".
+var ranked_run := false:
+	set(v):
+		ranked_run = v
+		if _over != null:
+			_over.set_home_text(tr("Return to Limited") if v else tr("Return to Home"))
 var _replay_anchor: Control
 var _last_winner := -1
 var _over_shown := false
@@ -156,6 +162,8 @@ func _build_layer() -> void:
 	root.add_child(center)
 	_over = GameOverPanel.new()
 	_over.home_pressed.connect(func() -> void: closed.emit())
+	if ranked_run:
+		_over.set_home_text(tr("Return to Limited"))
 	center.add_child(_over)
 
 

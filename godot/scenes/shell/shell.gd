@@ -59,6 +59,19 @@ var catalog: Node = null
 ## Sessione del draft (autoload `Draft`): i suoi avvisi diventano toast fuori dalla schermata del
 ## draft (il draft continua in background).
 var draft: Node = null
+## Draft classificato (autoload `RankedDraft`): conferme come toast ovunque, passaggi alla run.
+var ranked: Node = null
+## Suoni (autoload `Sfx`): "your_priority" all'arrivo di una conferma.
+var sfx: Node = null
+## true se la finestra non ha il fuoco o è ridotta a icona (conferma: richiesta di attenzione).
+var window_unfocused: Callable = func() -> bool:
+	return not DisplayServer.window_is_focused() or DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_MINIMIZED
+var request_attention: Callable = func() -> void: DisplayServer.window_request_attention()
+var _check_toast: ShellToast = null
+## Partite della run aperte (al termine si torna a Limited).
+var _run_matches: Dictionary = {}
+## Sorgente del pool della costruzione aperta ("run" accende Limited).
+var _build_source := ""
 ## Servizio del tavolo per "Open a draft" da un cube (iniettabile nei test).
 var make_table_service: Callable = func() -> Node: return TableService.new()
 var _cube_draft_busy := false
@@ -112,6 +125,8 @@ func _ready() -> void:
 	decks = _autoload(decks, "Decks")
 	catalog = _autoload(catalog, "CardCatalog")
 	draft = _autoload(draft, "Draft")
+	ranked = _autoload(ranked, "RankedDraft")
+	sfx = _autoload(sfx, "Sfx")
 	if default_screens and not screen_factories.has("play"):
 		screen_factories["play"] = _make_play
 	if default_screens and not screen_factories.has("table"):
@@ -122,8 +137,11 @@ func _ready() -> void:
 		screen_factories["deck"] = _make_deck
 	if default_screens and not screen_factories.has("cube"):
 		screen_factories["cube"] = _make_cube
+	if default_screens and not screen_factories.has("limited"):
+		screen_factories["limited"] = _make_limited
 	_build()
 	_bind_draft()
+	_bind_ranked()
 	if lobby != null and lobby.has_signal("figures_changed"):
 		lobby.figures_changed.connect(_on_figures)
 		_on_figures()
@@ -300,6 +318,7 @@ func open_draft() -> void:
 
 ## Costruzione del deck limited del pool `{source: "draft"|"sealed", id}`.
 func open_build(pool_ref: Dictionary) -> void:
+	_build_source = str(pool_ref.get("source", ""))
 	var node: Control
 	if screen_factories.has("build"):
 		node = screen_factories["build"].call(pool_ref)
@@ -367,6 +386,9 @@ func _on_draft_idle(seconds: int) -> void:
 
 
 func _on_draft_completed(ref: Dictionary) -> void:
+	if str(ref.get("source", "")) == "run":
+		_on_run_draft_completed()
+		return
 	if _in_draft() or current_id == "build":
 		return
 	# Sealed avviato dal tavolo aperto: la lobby apre da sé la costruzione.
@@ -411,6 +433,18 @@ func _make_play() -> Control:
 	p.catalog = catalog
 	p.shell = self
 	return p
+
+
+func _make_limited() -> Control:
+	var l := LimitedScreen.new()
+	l.ranked = ranked
+	l.lobby = lobby
+	l.catalog = catalog
+	l.settings = settings
+	l.session = session
+	l.shell = self
+	l.make_table_service = make_table_service
+	return l
 
 
 func _make_decks() -> Control:
@@ -474,10 +508,21 @@ func _set_screen(id: String, node: Control) -> void:
 	current_deck_id = ""
 	node.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_content.add_child(node)
-	_bar.set_active(NAV_OF.get(id, id))
+	_bar.set_active(nav_of(id))
 	if node.has_signal("interest_changed"):
 		node.interest_changed.connect(_on_screen_interest.bind(node))
 	_declare_interest()
+
+
+## Voce della barra accesa per la schermata `id`: draft e costruzione della run accendono
+## "Limited", quelli casual "Play".
+func nav_of(id: String) -> String:
+	if id == "draft" and ranked != null and draft != null and ranked.has_method("is_run_draft") \
+			and ranked.is_run_draft(str(draft.get("lobby_id"))):
+		return "limited"
+	if id == "build" and _build_source == "run":
+		return "limited"
+	return NAV_OF.get(id, id)
 
 
 func _leave_screen() -> void:
@@ -557,6 +602,9 @@ func _open_game(kind: String, arg: String) -> void:
 	if kind == "match" and is_instance_valid(notice) and notice is ShellToast:
 		(notice as ShellToast).dismiss()
 	var g: Control = make_game.call()
+	if kind == "match" and "ranked_run" in g and (_run_matches.has(arg) or (ranked != null and ranked.has_method("is_run_match") and ranked.is_run_match(arg))):
+		_run_matches[arg] = true
+		g.ranked_run = true
 	_game = g
 	_game_kind = kind
 	_game_arg = arg
@@ -600,7 +648,9 @@ func _close_game(restore: bool) -> void:
 	_main.visible = true
 	if not restore:
 		return
-	if current_id == "table" and kind == "match" and _is_table_match(arg):
+	if kind == "match" and _run_matches.has(arg):
+		show_screen("limited")
+	elif current_id == "table" and kind == "match" and _is_table_match(arg):
 		show_screen("play")
 	else:
 		_declare_interest()
@@ -647,6 +697,105 @@ func _on_match_status(p: Dictionary) -> void:
 		_game_notices[id] = show_toast(tr("Your game is starting"), tr("Open"), open_game.bind(id), 15.0)
 	else:
 		_game_notices[id] = show_toast(tr("Your game is starting"), "", Callable(), 15.0)
+
+
+# --- draft classificato (progetto D) -------------------------------------------------------------
+
+func _bind_ranked() -> void:
+	if ranked == null:
+		return
+	for pair in [["ready_check", _on_ready_check], ["ready_check_ended", _on_ready_check_ended],
+			["open_requested", _on_run_open_requested], ["notice", _on_ranked_notice], ["failed", _on_ranked_failed]]:
+		if ranked.has_signal(pair[0]):
+			ranked.connect(pair[0], pair[1])
+
+
+## Conferma del pod o della partita (60 s): suono, attenzione del sistema a finestra senza fuoco,
+## toast con "I’m ready" fuori dalla schermata Limited (o con una partita aperta sopra).
+func _on_ready_check(check: Dictionary) -> void:
+	if sfx != null and sfx.has_method("play"):
+		sfx.play("your_priority")
+	if window_unfocused.call():
+		request_attention.call()
+	_on_ready_check_ended()
+	if current_id == "limited" and _game == null:
+		return
+	var left: Variant = RankedCore.ms_until(str(check.get("expiresAt", "")), int(Time.get_unix_time_from_system() * 1000.0))
+	var secs := maxf(1.0, float(left) / 1000.0) if left != null else 60.0
+	var text := tr("Your pod is ready") if str(check.get("kind", "")) == "pod" else tr("Opponent found")
+	_check_toast = show_toast(text, tr("I’m ready"), func() -> void:
+		if ranked != null:
+			ranked.confirm(), secs)
+
+
+func _on_ready_check_ended() -> void:
+	if _check_toast != null and is_instance_valid(_check_toast) and not _check_toast.is_dismissed():
+		_check_toast.dismiss()
+	_check_toast = null
+
+
+## true se il client può portare l'utente al draft o alla partita della run senza chiudere nulla
+## di suo (la via di mezzo scelta dall'utente): no con una partita o uno spettatore aperti, con un
+## draft casual attivo, con una schermata che ha modifiche in sospeso (`blocks_takeover`).
+func can_take_over() -> bool:
+	if _game != null and _game_kind in ["match", "spectate"]:
+		return false
+	if draft != null and draft.has_method("is_active") and draft.is_active():
+		var lid := str(draft.get("lobby_id"))
+		if ranked == null or not ranked.has_method("is_run_draft") or not ranked.is_run_draft(lid):
+			return false
+	if _screen != null and is_instance_valid(_screen) and _screen.has_method("blocks_takeover") and _screen.blocks_takeover():
+		return false
+	return true
+
+
+func _on_run_open_requested(what: String, id: String) -> void:
+	match what:
+		"draft":
+			if can_take_over():
+				open_run_draft(id)
+			else:
+				show_toast(tr("Drafting now"), tr("Back to the draft"), open_run_draft.bind(id), 0.0)
+		"match":
+			if can_take_over():
+				open_game(id)
+			else:
+				show_toast(tr("Your game is starting"), tr("Return to the match"), open_game.bind(id), 0.0)
+
+
+## Draft della run: riprende la sessione sul tavolo del pod (se non è già quella) e la apre.
+func open_run_draft(lobby_id: String) -> void:
+	if draft == null or lobby_id == "":
+		return
+	if not (draft.has_method("is_active") and draft.is_active() and str(draft.get("lobby_id")) == lobby_id):
+		if _game != null and _game_kind in ["match", "spectate"]:
+			return
+		var ok: bool = await draft.resume_from_lobby(lobby_id, true)
+		if not ok:
+			var e: Variant = draft.get("last_error")
+			show_toast(str(e) if e is String and e != "" else tr("Failed to load draft"))
+			return
+	open_draft()
+
+
+## Fine del draft della run: la costruzione (sorgente "run", con il banner) se si può, altrimenti
+## un toast che resta.
+func _on_run_draft_completed() -> void:
+	var ref := {"source": "run", "banner": true}
+	if _in_draft() or can_take_over():
+		open_build(ref)
+	else:
+		show_toast(tr("Draft complete"), tr("Build"), open_build.bind(ref), 0.0)
+
+
+func _on_ranked_notice(text: String) -> void:
+	if text != "":
+		show_toast(text)
+
+
+func _on_ranked_failed(message: String) -> void:
+	if message != "" and (current_id != "limited" or _game != null):
+		show_toast(message)
 
 
 # --- replay, menu dell'account, About ------------------------------------------------------------

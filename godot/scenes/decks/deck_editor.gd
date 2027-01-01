@@ -1567,3 +1567,9 @@ func back_to_table() -> void:
 		return
 	before_leave()
 	shell.open_table(str(return_to.get("id", "")))
+
+
+## true con modifiche in sospeso o un salvataggio in corso: la shell non porta altrove da sola
+## (passaggi alla run classificata).
+func blocks_takeover() -> bool:
+	return decks != null and deck_id != "" and (decks.is_dirty(deck_id) or decks.is_saving(deck_id))

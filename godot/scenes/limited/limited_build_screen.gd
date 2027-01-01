@@ -437,3 +437,8 @@ func pool_strip() -> SideboardStrip:
 
 func back_dialog() -> ConfirmationDialog:
 	return _back_dialog
+
+
+## true con un pool aperto e non salvato (salvando si esce): la shell non porta altrove da sola.
+func blocks_takeover() -> bool:
+	return _draft != null

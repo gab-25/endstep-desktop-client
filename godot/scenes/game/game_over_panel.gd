@@ -148,5 +148,10 @@ func reason_text() -> String:
 	return _reason.text if _reason.visible else ""
 
 
+## Testo del pulsante di uscita ("Return to Limited" per una partita della run classificata).
+func set_home_text(text: String) -> void:
+	_home.text = text
+
+
 func home_button() -> Button:
 	return _home

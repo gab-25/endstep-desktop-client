@@ -7,6 +7,43 @@ extends GutTest
 const JSON_H := ["Content-Type: application/json"]
 const LOBBY_ID := "00000000-0000-4000-8000-000000000029"
 const REPLAY := "res://tests/fixtures/replay_pauper_1.esreplay"
+const RankedFakes := preload("res://tests/helpers/ranked_fakes.gd")
+
+
+class FakeSfx extends Node:
+	var played: Array = []
+	func play(id: String) -> void:
+		played.append(id)
+
+
+## `Draft` finto per i passaggi alla run: `resume_from_lobby` registra e attiva.
+class FakeRunDraft extends Node:
+	signal state_changed(state: Dictionary)
+	signal pack_ready()
+	signal idle_warning(seconds: int)
+	signal completed(pool_ref: Dictionary)
+	signal ended(message: String)
+	signal seat_released(message: String)
+	signal failed(message: String)
+	var state: Dictionary = {}
+	var on_side: Array[String] = []
+	var selected := ""
+	var picking := false
+	var lobby_id := ""
+	var active := false
+	var resumed: Array = []
+	var last_error := ""
+	func is_active() -> bool:
+		return active
+	func seconds_left() -> Variant:
+		return null
+	func pool_ref() -> Dictionary:
+		return {}
+	func resume_from_lobby(lid: String, ranked_run: bool = false) -> bool:
+		resumed.append([lid, ranked_run])
+		lobby_id = lid
+		active = true
+		return true
 
 
 class FakeSocket extends Node:
@@ -69,6 +106,7 @@ class FakeScreen extends Control:
 class FakeGame extends Control:
 	signal closed()
 	var opened: Array = []
+	var ranked_run := false
 	func open_match(id: String) -> void:
 		opened.append(["match", id])
 	func open_spectate(id: String) -> void:
@@ -88,6 +126,10 @@ var settings: FakeSettings
 var games: Array = []
 var urls: Array = []
 var minimized := false
+var ranked: RankedFakes.FakeRanked
+var sfx: FakeSfx
+var unfocused := false
+var attention := 0
 
 
 func before_each() -> void:
@@ -105,6 +147,12 @@ func before_each() -> void:
 	add_child_autofree(mm)
 	settings = FakeSettings.new()
 	add_child_autofree(settings)
+	ranked = RankedFakes.FakeRanked.new()
+	add_child_autofree(ranked)
+	sfx = FakeSfx.new()
+	add_child_autofree(sfx)
+	unfocused = false
+	attention = 0
 	shell = _make()
 
 
@@ -117,6 +165,10 @@ func _make() -> Shell:
 	s.default_screens = false
 	s.native_dialogs = false
 	s.window_hidden = func() -> bool: return minimized
+	s.ranked = ranked
+	s.sfx = sfx
+	s.window_unfocused = func() -> bool: return unfocused
+	s.request_attention = func() -> void: attention += 1
 	s.open_url = func(u: String) -> void: urls.append(u)
 	s.make_game = func() -> Control:
 		var g := FakeGame.new()
@@ -795,3 +847,249 @@ func test_fonte_fallita() -> void:
 	await shell.open_cube_draft("c1", "My cube")
 	assert_eq(shell.current_id, "table")
 	assert_eq(shell.toasts().back().text(), "Failed to set cube")
+
+
+
+# --- progetto D: Limited, conferme e passaggi alla run ----------------------------------------------
+
+func _in(secs: int) -> String:
+	return Time.get_datetime_string_from_unix_time(int(Time.get_unix_time_from_system()) + secs) + "Z"
+
+
+func _run_shell() -> FakeRunDraft:
+	builds = []
+	var d := FakeRunDraft.new()
+	add_child_autofree(d)
+	shell.get_parent().remove_child(shell)
+	shell.free()
+	var s: Shell = load("res://scenes/shell/shell.tscn").instantiate()
+	s.session = session
+	s.lobby = lobby
+	s.matchmaking = mm
+	s.settings = settings
+	s.default_screens = false
+	s.native_dialogs = false
+	s.draft = d
+	s.ranked = ranked
+	s.sfx = sfx
+	s.window_unfocused = func() -> bool: return unfocused
+	s.request_attention = func() -> void: attention += 1
+	s.make_game = func() -> Control:
+		var g := FakeGame.new()
+		games.append(g)
+		return g
+	s.screen_factories["draft"] = func() -> Control: return Control.new()
+	s.screen_factories["build"] = func(ref: Dictionary) -> Control:
+		builds.append(ref)
+		return Control.new()
+	s.screen_factories["limited"] = func() -> Control: return Control.new()
+	add_child_autofree(s)
+	shell = s
+	return d
+
+
+var builds: Array = []
+
+
+func _toast(text: String) -> ShellToast:
+	for t in shell.toasts():
+		if t.text() == text:
+			return t
+	return null
+
+
+func test_voce_limited_apre_la_schermata() -> void:
+	shell.screen_factories["limited"] = shell._make_limited
+	ranked.set_hub(RankedFakes.fx("hub_guest"))
+	shell.show_screen("limited")
+	assert_true(shell.current_screen() is LimitedScreen)
+	assert_eq(shell.top_bar().active_id(), "limited")
+	assert_eq(lobby.owners.get("screen"), ["lobbies", "lobbiesMine"])
+
+
+func test_conferma_fuori_da_limited() -> void:
+	shell.show_screen("play")
+	ranked.ready_check.emit({"kind": "pod", "expiresAt": _in(60), "confirmed": false})
+	var t := _toast("Your pod is ready")
+	assert_not_null(t)
+	assert_eq(t.action_button().text, "I’m ready")
+	t.action_button().pressed.emit()
+	assert_eq(ranked.calls, [["confirm"]])
+	assert_eq(sfx.played, ["your_priority"])
+	assert_eq(attention, 0)
+
+
+func test_conferma_partita() -> void:
+	shell.show_screen("play")
+	ranked.ready_check.emit({"kind": "match", "expiresAt": _in(60), "confirmed": false})
+	assert_not_null(_toast("Opponent found"))
+
+
+func test_conferma_con_finestra_senza_fuoco() -> void:
+	unfocused = true
+	shell.show_screen("play")
+	ranked.ready_check.emit({"kind": "pod", "expiresAt": _in(60), "confirmed": false})
+	assert_eq(attention, 1)
+
+
+func test_toast_conferma_sparisce() -> void:
+	shell.show_screen("play")
+	ranked.ready_check.emit({"kind": "pod", "expiresAt": _in(60), "confirmed": false})
+	ranked.ready_check_ended.emit()
+	assert_null(_toast("Your pod is ready"))
+
+
+func test_conferma_in_limited_senza_toast() -> void:
+	shell.screen_factories["limited"] = func() -> Control: return Control.new()
+	shell.show_screen("limited")
+	ranked.ready_check.emit({"kind": "pod", "expiresAt": _in(60), "confirmed": false})
+	assert_null(_toast("Your pod is ready"))
+	assert_eq(sfx.played, ["your_priority"])
+
+
+func test_conferma_in_limited_con_partita_aperta() -> void:
+	shell.screen_factories["limited"] = func() -> Control: return Control.new()
+	shell.show_screen("limited")
+	shell.open_game("M0")
+	ranked.ready_check.emit({"kind": "match", "expiresAt": _in(60), "confirmed": false})
+	assert_not_null(_toast("Opponent found"))
+
+
+func test_passaggio_al_draft_da_play() -> void:
+	var d := _run_shell()
+	ranked.run_drafts = ["L1"]
+	shell.show_screen("play")
+	ranked.open_requested.emit("draft", "L1")
+	await wait_frames(2)
+	assert_eq(d.resumed, [["L1", true]])
+	assert_eq(shell.current_id, "draft")
+	assert_eq(shell.top_bar().active_id(), "limited")
+
+
+func test_draft_casual_accende_play() -> void:
+	var d := _run_shell()
+	d.lobby_id = "casual"
+	d.active = true
+	shell.open_draft()
+	assert_eq(shell.top_bar().active_id(), "play")
+
+
+func test_niente_passaggio_in_partita() -> void:
+	var d := _run_shell()
+	shell.show_screen("play")
+	shell.open_game("M0")
+	ranked.open_requested.emit("draft", "L1")
+	await wait_frames(2)
+	assert_eq(d.resumed, [])
+	assert_true(shell.game_open())
+	var t := _toast("Drafting now")
+	assert_not_null(t)
+	assert_true(t.is_persistent())
+	assert_eq(t.action_button().text, "Back to the draft")
+
+
+func test_niente_passaggio_con_draft_casual() -> void:
+	var d := _run_shell()
+	d.lobby_id = "casual"
+	d.active = true
+	shell.show_screen("play")
+	ranked.open_requested.emit("draft", "L1")
+	await wait_frames(2)
+	assert_eq(d.resumed, [])
+	assert_eq(shell.current_id, "play")
+	assert_not_null(_toast("Drafting now"))
+
+
+class BusyScreen extends Control:
+	func blocks_takeover() -> bool:
+		return true
+
+
+func test_niente_passaggio_con_editor_sporco() -> void:
+	var d := _run_shell()
+	shell.screen_factories["decks"] = func() -> Control: return BusyScreen.new()
+	shell.show_screen("decks")
+	ranked.open_requested.emit("draft", "L1")
+	await wait_frames(2)
+	assert_eq(d.resumed, [])
+	assert_eq(shell.current_id, "decks")
+	assert_not_null(_toast("Drafting now"))
+	ranked.open_requested.emit("match", "M1")
+	assert_eq(games.size(), 0)
+	var t := _toast("Your game is starting")
+	assert_not_null(t)
+	assert_eq(t.action_button().text, "Return to the match")
+
+
+func test_passaggio_alla_partita() -> void:
+	_run_shell()
+	ranked.run_matches = ["M1"]
+	shell.show_screen("decks")
+	ranked.open_requested.emit("match", "M1")
+	assert_eq(games.size(), 1)
+	assert_eq(games[0].opened, [["match", "M1"]])
+	assert_true(games[0].ranked_run)
+
+
+func test_passaggio_dal_replay() -> void:
+	_run_shell()
+	ranked.run_matches = ["M1"]
+	shell.show_screen("play")
+	shell.open_replay_file(REPLAY)
+	ranked.open_requested.emit("match", "M1")
+	assert_eq(games.size(), 2)
+	assert_eq(games[1].opened, [["match", "M1"]])
+
+
+func test_passaggio_non_ripetuto_dopo_uscita() -> void:
+	_run_shell()
+	ranked.run_matches = ["M1"]
+	shell.show_screen("play")
+	ranked.open_requested.emit("match", "M1")
+	games[0].closed.emit()
+	assert_false(shell.game_open())
+	assert_eq(shell.current_id, "limited")
+	assert_eq(games.size(), 1)
+
+
+func test_partita_normale_non_e_della_run() -> void:
+	_run_shell()
+	shell.show_screen("play")
+	shell.open_game("M9")
+	assert_false(games[0].ranked_run)
+	games[0].closed.emit()
+	assert_eq(shell.current_id, "play")
+
+
+func test_fine_draft_della_run() -> void:
+	var d := _run_shell()
+	ranked.run_drafts = ["L1"]
+	d.lobby_id = "L1"
+	d.active = true
+	shell.open_draft()
+	d.completed.emit({"source": "run", "id": "D"})
+	assert_eq(builds, [{"source": "run", "banner": true}])
+	assert_eq(shell.current_id, "build")
+	assert_eq(shell.top_bar().active_id(), "limited")
+
+
+func test_fine_draft_della_run_in_partita() -> void:
+	var d := _run_shell()
+	shell.show_screen("play")
+	shell.open_game("M0")
+	d.completed.emit({"source": "run", "id": "D"})
+	assert_eq(builds, [])
+	var t := _toast("Draft complete")
+	assert_not_null(t)
+	assert_true(t.is_persistent())
+
+
+func test_notifica_della_run() -> void:
+	ranked.notice.emit("You missed the ready check")
+	assert_not_null(_toast("You missed the ready check"))
+
+
+func test_errore_della_run_fuori_da_limited() -> void:
+	shell.show_screen("play")
+	ranked.failed.emit("Could not join the pod.")
+	assert_not_null(_toast("Could not join the pod."))

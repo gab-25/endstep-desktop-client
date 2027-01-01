@@ -397,3 +397,10 @@ func test_exit_after_main_socket_freed() -> void:
 	screen.get_parent().remove_child(screen)
 	screen.free()
 	assert_true(true, "nessun errore")
+
+
+
+func test_fine_partita_della_run() -> void:
+	screen.ranked_run = true
+	feed.game_over.emit(_over(2, 1))
+	assert_eq(screen.game_over_panel().home_button().text, "Return to Limited")
