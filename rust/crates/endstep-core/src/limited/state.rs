@@ -50,6 +50,8 @@ pub struct DraftState {
 pub enum PoolSource {
     Draft,
     Sealed,
+    /// Run del draft classificato (`GET /api/ranked-draft/run/cards`, id = draftId).
+    Run,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -86,8 +88,12 @@ fn names(v: &Value, k: &str) -> Vec<String> {
 }
 
 fn art(v: &Value) -> BTreeMap<String, Printing> {
+    art_map(v.get("art"))
+}
+
+fn art_map(m: Option<&Value>) -> BTreeMap<String, Printing> {
     let mut out = BTreeMap::new();
-    if let Some(m) = v.get("art").and_then(Value::as_object) {
+    if let Some(m) = m.and_then(Value::as_object) {
         for (name, p) in m {
             let set_code = s(p, "setCode");
             if set_code.is_empty() {
@@ -180,4 +186,35 @@ pub fn parse_pool(v: &Value) -> Option<Pool> {
 /// Stampa di una carta per nome (senza distinzione di maiuscole).
 pub fn printing_of<'a>(art: &'a BTreeMap<String, Printing>, card_name: &str) -> Option<&'a Printing> {
     art.get(&card_name.to_lowercase())
+}
+
+/// Deck già salvato nella run (`deck` di `run/cards`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct RunDeck {
+    pub mainboard: Vec<String>,
+    pub sideboard: Vec<String>,
+}
+
+/// Pool della run: `mode` "pod_draft" o "sealed", deck salvato se c'è.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RunPool {
+    pub pool: Pool,
+    pub mode: String,
+    pub deck: Option<RunDeck>,
+}
+
+/// `{pool, poolArt, deck, mode, draftId}`; stampe da `deck.art` se c'è, altrimenti `poolArt`.
+pub fn parse_run_pool(v: &Value) -> Option<RunPool> {
+    let cards = v.get("pool")?.as_array()?.iter().filter_map(Value::as_str).map(String::from).collect();
+    let deck_v = v.get("deck").filter(|d| d.is_object());
+    let art = match deck_v.and_then(|d| d.get("art")).filter(|a| a.as_object().is_some_and(|m| !m.is_empty())) {
+        Some(a) => art_map(Some(a)),
+        None => art_map(v.get("poolArt")),
+    };
+    let deck = deck_v.map(|d| RunDeck { mainboard: names(d, "mainboard"), sideboard: names(d, "sideboard") });
+    Some(RunPool {
+        pool: Pool { source: PoolSource::Run, id: s(v, "draftId"), cards, art },
+        mode: s(v, "mode"),
+        deck,
+    })
 }

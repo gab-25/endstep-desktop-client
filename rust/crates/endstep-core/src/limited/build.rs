@@ -1,7 +1,7 @@
 //! Regole della costruzione del deck limited: divisione iniziale del pool, terre base, conto,
 //! nome e corpo di `POST /api/decks`.
 
-use super::state::{Pool, PoolSource, Printing, printing_of};
+use super::state::{Pool, PoolSource, Printing, RunPool, printing_of};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
@@ -83,4 +83,70 @@ pub fn deck_count(deck: &[String], basics: &[(String, i64)]) -> usize {
 /// "Save deck" attivo da `MIN_DECK` carte.
 pub fn can_save(deck: &[String], basics: &[(String, i64)]) -> bool {
     deck_count(deck, basics) >= MIN_DECK
+}
+
+/// Toglie da `from` una copia per ogni carta di `take` (molteplicità).
+fn minus(from: &[String], take: &[String]) -> Vec<String> {
+    let mut left: Vec<String> = take.to_vec();
+    from.iter()
+        .filter(|c| match left.iter().position(|x| x == *c) {
+            Some(i) => {
+                left.remove(i);
+                false
+            }
+            None => true,
+        })
+        .cloned()
+        .collect()
+}
+
+/// (mazzo, resto del pool, terre base) iniziali della run: con un deck salvato lo ripristina
+/// (terre base contate a parte, in ordine di comparsa); senza deck il sealed parte tutto nel
+/// pool, il draft come `initial_split`.
+pub fn run_initial_split(p: &RunPool, on_side: &[String]) -> (Vec<String>, Vec<String>, Vec<(String, i64)>) {
+    if let Some(d) = &p.deck {
+        let mut deck = Vec::new();
+        let mut basics: Vec<(String, i64)> = Vec::new();
+        for c in &d.mainboard {
+            if BASICS.contains(&c.as_str()) {
+                match basics.iter_mut().find(|(n, _)| n == c) {
+                    Some((_, q)) => *q += 1,
+                    None => basics.push((c.clone(), 1)),
+                }
+            } else {
+                deck.push(c.clone());
+            }
+        }
+        let rest = minus(&p.pool.cards, &deck);
+        return (deck, rest, basics);
+    }
+    if p.mode == "sealed" {
+        return (Vec::new(), p.pool.cards.clone(), Vec::new());
+    }
+    let (deck, rest) = initial_split(&p.pool, on_side);
+    (deck, rest, Vec::new())
+}
+
+/// Corpo di `PUT /api/ranked-draft/run/deck`: nomi piatti (terre base ripetute in coda al
+/// mazzo), stampe note solo delle carte presenti.
+pub fn run_deck_body(
+    deck: &[String],
+    sideboard: &[String],
+    basics: &[(String, i64)],
+    art: &BTreeMap<String, Printing>,
+) -> Value {
+    let mut main: Vec<String> = deck.to_vec();
+    for (b, n) in basics {
+        for _ in 0..(*n).max(0) {
+            main.push(b.clone());
+        }
+    }
+    let mut arts = serde_json::Map::new();
+    for c in main.iter().chain(sideboard) {
+        if let Some(p) = printing_of(art, c) {
+            arts.entry(c.clone())
+                .or_insert_with(|| json!({"setCode": p.set_code, "collectorNumber": p.collector_number}));
+        }
+    }
+    json!({"mainboard": main, "sideboard": sideboard, "art": arts})
 }

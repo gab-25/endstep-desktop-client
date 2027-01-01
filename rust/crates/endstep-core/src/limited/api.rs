@@ -3,7 +3,7 @@
 //! scrittura si ripete da sola; l'unica ripresa è il salvataggio con il deck già creato, che
 //! ripete solo il claim.
 
-use super::state::{DraftState, Pool, PoolSource, parse_pool, parse_state};
+use super::state::{DraftState, Pool, PoolSource, RunPool, parse_pool, parse_run_pool, parse_state};
 use crate::net::api_client::{ApiOutcome, Body};
 use crate::net::cell_api::{CellApi, SocketCreds};
 use crate::net::client::Client;
@@ -82,6 +82,7 @@ pub async fn fetch_pool(cells: &CellApi, sock: &SocketCreds, source: PoolSource,
     let path = match source {
         PoolSource::Draft => format!("/drafts/{id}/pool"),
         PoolSource::Sealed => format!("/lobbies/{id}/sealed-pool"),
+        PoolSource::Run => return Err(unexpected(ApiOutcome::default())),
     };
     let o = cell(cells, sock, Method::Get, &path, Body::None).await?;
     match parse_pool(&o.data) {
@@ -121,6 +122,7 @@ pub async fn save_deck(
     let (path, claim_body) = match pool.source {
         PoolSource::Draft => (format!("/drafts/{}/pool/claim", pool.id), Body::Json(json!({"deckId": progress.deck_id}))),
         PoolSource::Sealed => (format!("/lobbies/{}/sealed-pool/claim", pool.id), Body::None),
+        PoolSource::Run => return Err(SaveError::Claim(unexpected(ApiOutcome::default()))),
     };
     cell(cells, sock, Method::Post, &path, claim_body).await.map_err(SaveError::Claim)?;
     Ok(progress.deck_id.clone())
@@ -138,4 +140,49 @@ pub async fn cubes(client: &Client) -> R<Vec<Value>> {
         Some(a) => Ok(a.clone()),
         None => Err(unexpected(o)),
     }
+}
+
+/// `GET /api/ranked-draft/run/cards`: pool della run (gateway con i cookie).
+pub async fn fetch_run_pool(client: &Client) -> R<RunPool> {
+    let o = check(client.request(Method::Get, "/api/ranked-draft/run/cards", Body::None, "").await)?;
+    match parse_run_pool(&o.data) {
+        Some(p) => Ok(p),
+        None => Err(unexpected(o)),
+    }
+}
+
+#[derive(Debug)]
+pub enum RunDeckError {
+    /// 400 `deck_illegal`: i problemi del deck, come testi.
+    Illegal(Vec<String>),
+    Other(Box<ApiOutcome>),
+}
+
+/// `PUT /api/ranked-draft/run/deck`.
+pub async fn save_run_deck(client: &Client, body: &Value) -> Result<(), RunDeckError> {
+    let o = client.request(Method::Put, "/api/ranked-draft/run/deck", Body::Json(body.clone()), "").await;
+    if o.ok {
+        return Ok(());
+    }
+    if o.status == 400 && o.data.get("code").and_then(Value::as_str) == Some("deck_illegal") {
+        let issues = o
+            .data
+            .get("issues")
+            .and_then(Value::as_array)
+            .map(|a| {
+                a.iter()
+                    .map(|i| match i {
+                        Value::String(t) => t.clone(),
+                        Value::Object(m) => match m.get("message").and_then(Value::as_str) {
+                            Some(t) => t.to_string(),
+                            None => i.to_string(),
+                        },
+                        other => other.to_string(),
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        return Err(RunDeckError::Illegal(issues));
+    }
+    Err(RunDeckError::Other(Box::new(o)))
 }

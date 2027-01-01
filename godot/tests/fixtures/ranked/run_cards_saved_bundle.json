@@ -1,0 +1,58 @@
+{
+  "pool": [
+    "Lightning Bolt",
+    "Counterspell",
+    "Llanowar Elves",
+    "Swords to Plowshares",
+    "Dark Ritual",
+    "Giant Growth",
+    "Brainstorm",
+    "Ponder",
+    "Lightning Bolt",
+    "Shock",
+    "Opt",
+    "Duress",
+    "Disenchant",
+    "Forest",
+    "Island",
+    "Mox Pearl"
+  ],
+  "poolArt": {
+    "Lightning Bolt": {
+      "setCode": "lea",
+      "collectorNumber": "161"
+    },
+    "Counterspell": {
+      "setCode": "lea",
+      "collectorNumber": "54"
+    },
+    "Mox Pearl": {
+      "setCode": "lea",
+      "collectorNumber": "262"
+    }
+  },
+  "deck": {
+    "mainboard": [
+      "Lightning Bolt",
+      "Lightning Bolt",
+      "Counterspell",
+      "Shock",
+      "Island",
+      "Island",
+      "Island",
+      "Forest",
+      "Forest"
+    ],
+    "sideboard": [
+      "Duress"
+    ],
+    "art": {
+      "Lightning Bolt": {
+        "setCode": "m10",
+        "collectorNumber": "146"
+      }
+    }
+  },
+  "mode": "pod_draft",
+  "draftId": "d-run-1"
+}

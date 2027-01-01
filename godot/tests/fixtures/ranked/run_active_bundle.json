@@ -1,0 +1,36 @@
+{
+  "run": {
+    "id": "9b1c2d3e-0000-4000-8000-000000000001",
+    "productId": "3f418fe4-ce93-4825-9e07-3112cc039323",
+    "productName": "Vintage Cube",
+    "mode": "pod_draft",
+    "status": "active",
+    "closeReason": null,
+    "pendingClose": false,
+    "queuedSince": null,
+    "ratingRange": null,
+    "effectiveDeadlineAt": "2027-01-08T12:00:00.000Z",
+    "slotsTotal": 3,
+    "slots": [
+      {
+        "state": "played",
+        "result": "win",
+        "opponentName": "Opponent",
+        "ratingDelta": null,
+        "matchId": null,
+        "matchDbId": null
+      }
+    ],
+    "leaveCostNow": -24,
+    "leaveQuote": {
+      "free": false,
+      "nextCost": 24,
+      "freeAgainAt": null
+    },
+    "hasDeck": true,
+    "podLobbyId": "7a6b5c4d-0000-4000-8000-000000000002",
+    "openedAt": "2027-01-01T12:00:00.000Z",
+    "closedAt": null,
+    "settled": null
+  }
+}

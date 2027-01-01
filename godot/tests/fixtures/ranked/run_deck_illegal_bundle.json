@@ -1,0 +1,7 @@
+{
+  "code": "deck_illegal",
+  "error": "This deck can't be used.",
+  "issues": [
+    "Mainboard has 39 cards"
+  ]
+}
