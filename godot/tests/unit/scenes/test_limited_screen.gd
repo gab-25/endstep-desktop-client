@@ -15,6 +15,8 @@ class ScreenShell extends Fakes.FakeShell:
 
 var ranked: R.FakeRanked
 var shell: ScreenShell
+var lobby: Fakes.FakeLobby
+var table_svc: Fakes.FakeTableService
 var screen: LimitedScreen
 var now := NOW
 
@@ -25,6 +27,9 @@ func before_each() -> void:
 	add_child_autofree(ranked)
 	shell = ScreenShell.new()
 	add_child_autofree(shell)
+	lobby = Fakes.FakeLobby.new()
+	add_child_autofree(lobby)
+	table_svc = null
 
 
 func _make(hub_name: String = "") -> LimitedScreen:
@@ -34,6 +39,14 @@ func _make(hub_name: String = "") -> LimitedScreen:
 	s.ranked = ranked
 	s.shell = shell
 	s.clock = func() -> int: return now
+	s.lobby = lobby
+	var st := Fakes.FakeSettings.new()
+	add_child_autofree(st)
+	s.settings = st
+	s.make_table_service = func() -> Node:
+		table_svc = Fakes.FakeTableService.new()
+		table_svc.reply = {"id": "new-table", "name": "Draft", "status": "waiting", "config": {"format": "booster"}, "seats": []}
+		return table_svc
 	s.size = Vector2(1280, 800)
 	add_child_autofree(s)
 	screen = s
@@ -201,3 +214,58 @@ func test_guarda_mentre_aperta() -> void:
 	assert_false(ranked.watching)
 	add_child(s)
 	assert_true(ranked.watching)
+
+
+
+func _table(id: String, fmt: String, name: String, host: String = "h") -> Dictionary:
+	return {"id": id, "name": name, "status": "waiting", "host_user_id": host, "is_private": false,
+		"visibility": "public", "gamesPerMatch": 1, "stakes": "casual",
+		"config": {"format": fmt, "formatId": "casual", "podSize": 8},
+		"seats": [{"seat_number": 0, "user_id": host, "username": host}]}
+
+
+func test_tavoli_limited() -> void:
+	lobby.tables = Fakes.tables_of([_table("a", "booster", "Cube night"), _table("b", "sealed", "Sealed fun"), _table("c", "constructed", "Pauper")])
+	var s := _make("hub_guest")
+	assert_eq(s.table_rows().size(), 2)
+	assert_string_contains(s.table_rows()[0], "Cube night")
+	assert_string_contains(s.table_rows()[0], "Join")
+	assert_eq(s.interest_lists(), ["lobbies", "lobbiesMine"])
+	lobby.tables = Fakes.tables_of([_table("a", "booster", "Cube night")])
+	lobby.list_updated.emit("lobbies")
+	assert_eq(s.table_rows().size(), 1)
+
+
+func test_entra_in_un_tavolo() -> void:
+	lobby.tables = Fakes.tables_of([_table("a", "booster", "Cube night")])
+	var s := _make("hub_guest")
+	var err: String = await s.join_table("a")
+	assert_eq(err, "")
+	assert_eq(table_svc.calls, [["join", "a"]])
+	assert_eq(shell.tables[0][0], "new-table")
+
+
+func test_nuovo_tavolo_draft() -> void:
+	var s := _make("hub_guest")
+	var menu := s.new_table_menu()
+	assert_eq(menu.get_item_text(0), "Draft table")
+	assert_eq(menu.get_item_text(1), "Sealed table")
+	menu.id_pressed.emit(menu.get_item_id(0))
+	await wait_frames(5)
+	assert_eq(table_svc.calls[0], ["create", "draft", ""])
+	assert_eq(shell.tables[0][0], "new-table")
+
+
+func test_cerca_tavoli() -> void:
+	lobby.tables = Fakes.tables_of([_table("a", "booster", "Cube night"), _table("b", "sealed", "Sealed fun")])
+	var s := _make("hub_guest")
+	s.table_search().text = "seal"
+	s.table_search().text_changed.emit("seal")
+	assert_eq(s.table_rows().size(), 1)
+	assert_string_contains(s.table_rows()[0], "Sealed fun")
+
+
+func test_nessun_tavolo() -> void:
+	var s := _make("hub_guest")
+	assert_eq(s.table_rows(), [])
+	assert_eq(s.tables_empty_text(), "No open tables.")

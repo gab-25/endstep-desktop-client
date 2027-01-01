@@ -76,9 +76,7 @@ var _open: OpenTablePanel
 var _now: NowPanel
 ## Servizio dell'azione sui tavoli in volo (fuori dall'albero), condiviso tra le istanze di Gioca.
 static var _busy_service: Node = null
-signal _table_action_done(result: Array)
 ## Esito dell'ultima azione di questa istanza: [ok, servizio].
-var _action_result: Array = []
 
 
 static func cinzel(weight: int = 700, spacing: int = 1) -> FontVariation:
@@ -315,57 +313,80 @@ func table_busy() -> bool:
 	return is_instance_valid(_busy_service)
 
 
+## Come `table_busy`, senza un'istanza (un'azione sui tavoli in volo in tutto il client).
+static func table_busy_static() -> bool:
+	return is_instance_valid(_busy_service)
+
+
 ## Azione sui tavoli con un `TableService` nuovo: `op` "create" (`arg` = tipo di
 ## `Formats.TABLE_KINDS`), "join" (`arg` = id del tavolo pubblico) o "code" (`arg` = codice o
 ## link d'invito). Il tavolo nuovo usa la config ricordata per il suo tipo (`TableMemory`).
 ## Riuscita: la Shell apre la lobby con il servizio. Restituisce "" oppure il
 ## messaggio d'errore da mostrare; "" senza fare nulla se un'altra azione è in volo.
 func table_action(op: String, arg: String) -> String:
-	if table_busy() or arg == "":
+	return await run_table_action(self, op, arg)
+
+
+## Attesa della fine di un'azione sui tavoli, indipendente dalla schermata che l'ha avviata.
+class _TableWait extends RefCounted:
+	signal done()
+	var result: Array = []
+
+	func finish(ok: bool, svc: Node) -> void:
+		result = [ok, svc]
+		done.emit()
+
+
+## Azione sui tavoli ("create" con il tipo di tavolo, "join" con l'id, "code") per una schermata
+## `host` che ha `shell`, `settings`, `make_table_service` (Gioca e Limited). Un'azione alla volta
+## in tutto il client; a fine azione la lobby si apre solo se `host` è ancora la schermata della
+## Shell e nessuna partita si è aperta nel frattempo. Restituisce l'errore ("" se riuscita).
+static func run_table_action(host: Control, op: String, arg: String) -> String:
+	if is_instance_valid(_busy_service) or arg == "":
 		return ""
-	var svc: Node = make_table_service.call()
+	var svc: Node = host.make_table_service.call()
 	_busy_service = svc
-	table_busy_changed.emit(true)
-	var fallback := tr("Failed to open table") if op == "create" else tr("Failed to join lobby")
+	if host.has_signal("table_busy_changed"):
+		host.table_busy_changed.emit(true)
+	var fallback := host.tr("Failed to open table") if op == "create" else host.tr("Failed to join lobby")
 	# Config ricordata per quel tipo di tavolo (`_w` del sito), dalla lobby dell'host.
-	var cfg: Dictionary = TableMemory.config_for(arg, TableMemory.read(settings, arg)) if op == "create" else {}
-	_action_result = []
-	_run_table_action(svc, op, arg, cfg, _on_table_action_done)
-	if _action_result.is_empty():
-		await _table_action_done
-	var ok: bool = _action_result[0]
+	var cfg: Dictionary = TableMemory.config_for(arg, TableMemory.read(host.settings, arg)) if op == "create" else {}
+	var wait := _TableWait.new()
+	_run_table_action(svc, op, arg, cfg, wait.finish)
+	if wait.result.is_empty():
+		await wait.done
+	var ok: bool = wait.result[0]
 	var err := ""
-	var t: Variant = svc.get("table")
-	if ok and t is TableInfo and (t as TableInfo).id != "" and _can_open_table():
-		shell.open_table((t as TableInfo).id, svc)
+	var t: Variant = svc.get("table") if is_instance_valid(svc) else null
+	if ok and t is TableInfo and (t as TableInfo).id != "" and _can_open_table_for(host):
+		host.shell.open_table((t as TableInfo).id, svc)
 	else:
 		if not ok:
-			var e: Variant = svc.get("last_error")
+			var e: Variant = svc.get("last_error") if is_instance_valid(svc) else null
 			err = str(e) if e is String and e != "" else fallback
 		# Riuscita ma non più apribile (partita aperta nel frattempo, altra schermata): il tavolo
 		# resta sul server e compare in Yours con "Return"; il servizio non serve più.
-		if svc.get_parent() == null:
+		if is_instance_valid(svc) and svc.get_parent() == null:
 			svc.free()
-	table_busy_changed.emit(false)
+	if is_instance_valid(host) and host.has_signal("table_busy_changed"):
+		host.table_busy_changed.emit(false)
 	return err
 
 
-## true se la lobby si può ancora aprire alla fine di un'azione sui tavoli: Gioca è ancora la
+## true se la lobby si può ancora aprire alla fine di un'azione sui tavoli: `host` è ancora la
 ## schermata della Shell e nessuna partita è stata aperta nel frattempo (Review Focus 1: la partita
 ## trovata o "Back" hanno la precedenza).
-func _can_open_table() -> bool:
-	if shell == null or not is_inside_tree() or is_queued_for_deletion():
+static func _can_open_table_for(host: Variant) -> bool:
+	if not is_instance_valid(host) or host.shell == null or not host.is_inside_tree() or host.is_queued_for_deletion():
 		return false
-	if shell.has_method("game_open") and shell.game_open():
+	var sh: Node = host.shell
+	if sh.has_method("game_open") and sh.game_open():
 		return false
-	if shell.has_method("current_screen") and shell.current_screen() != self:
+	if sh.has_method("current_screen") and sh.current_screen() != host:
 		return false
 	return true
 
 
-## L'azione sul servizio, legata alla classe e non all'istanza: finisce anche se Gioca si chiude
-## nel frattempo. Poi `done(ok, svc)` se Gioca c'è ancora, altrimenti il servizio si libera (un
-## tavolo già creato resta sul server, in Yours).
 static func _run_table_action(svc: Node, op: String, arg: String, cfg: Dictionary, done: Callable) -> void:
 	var ok := false
 	match op:
@@ -381,11 +402,6 @@ static func _run_table_action(svc: Node, op: String, arg: String, cfg: Dictionar
 		done.call(ok, svc)
 	elif is_instance_valid(svc) and svc.get_parent() == null:
 		svc.free()
-
-
-func _on_table_action_done(ok: bool, svc: Node) -> void:
-	_action_result = [ok, svc]
-	_table_action_done.emit(_action_result)
 
 
 ## Rientrando in Gioca con un'azione di un'altra istanza in volo: i pannelli si aggiornano quando

@@ -12,6 +12,12 @@ var catalog: Node = null
 var settings: Node = null
 var shell: Node = null
 var clock: Callable = func() -> int: return int(Time.get_unix_time_from_system() * 1000.0)
+var session: Node = null
+## Servizio del tavolo per "New table" e "Join" (`PlayScreen.run_table_action`).
+var make_table_service: Callable = func() -> Node: return TableService.new()
+
+## Un'azione sui tavoli in volo (contratto di `PlayScreen.run_table_action`).
+signal table_busy_changed(busy: bool)
 
 var _scroll: ScrollContainer
 var _body: VBoxContainer
@@ -43,11 +49,16 @@ func _ready() -> void:
 		catalog = get_node_or_null("/root/CardCatalog")
 	if settings == null:
 		settings = get_node_or_null("/root/Settings")
+	if session == null:
+		session = get_node_or_null("/root/Session")
 	_build()
 	if ranked != null:
 		ranked.changed.connect(render)
 		if ranked.has_signal("failed"):
 			ranked.failed.connect(_on_failed)
+	if lobby != null and lobby.has_signal("list_updated"):
+		lobby.list_updated.connect(func(_l: String) -> void: render_tables())
+	table_busy_changed.connect(func(_b: bool) -> void: render_tables())
 	_ticker = Timer.new()
 	_ticker.wait_time = 1.0
 	_ticker.timeout.connect(_tick)
@@ -143,7 +154,9 @@ func _build() -> void:
 	_body.add_child(_action_error)
 	_tables_anchor = VBoxContainer.new()
 	_tables_anchor.name = "OpenTables"
+	_tables_anchor.add_theme_constant_override("separation", 8)
 	_body.add_child(_tables_anchor)
+	_build_tables()
 	build_sections(_body)
 
 
@@ -243,9 +256,136 @@ func render_sections(hub: Dictionary) -> void:
 	render_tables()
 
 
-## Tavoli Limited aperti: Task 8.
+var _new_table: MenuButton
+var _table_search: LineEdit
+var _table_list: VBoxContainer
+var _tables_empty: Label
+var _table_rows: Array = []
+
+
+## "Open tables": tavoli Limited dell'elenco pubblico (e i propri), "New table" con Draft table /
+## Sealed table, ricerca. Azioni con `PlayScreen.run_table_action` (come Gioca).
+func _build_tables() -> void:
+	var head := HBoxContainer.new()
+	head.add_theme_constant_override("separation", 12)
+	_tables_anchor.add_child(head)
+	var t := _label(18, PlayScreen.GOLD2, false)
+	t.text = tr("Open tables")
+	t.add_theme_font_override("font", PlayScreen.cinzel(700))
+	t.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	head.add_child(t)
+	_table_search = LineEdit.new()
+	_table_search.placeholder_text = tr("Search tables")
+	_table_search.clear_button_enabled = true
+	_table_search.custom_minimum_size = Vector2(220, 0)
+	_table_search.text_changed.connect(func(_q: String) -> void: render_tables())
+	head.add_child(_table_search)
+	_new_table = MenuButton.new()
+	_new_table.text = tr("New table")
+	_new_table.flat = false
+	var menu := _new_table.get_popup()
+	menu.add_item(tr("Draft table"), 0)
+	menu.add_item(tr("Sealed table"), 1)
+	menu.id_pressed.connect(func(id: int) -> void: _create_table("draft" if id == 0 else "sealed"))
+	head.add_child(_new_table)
+	var panel := PanelContainer.new()
+	panel.add_theme_stylebox_override("panel", PlayScreen.panel_style())
+	_tables_anchor.add_child(panel)
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 6)
+	panel.add_child(box)
+	_table_list = VBoxContainer.new()
+	_table_list.add_theme_constant_override("separation", 6)
+	box.add_child(_table_list)
+	_tables_empty = _label(13, PlayScreen.DIM, false)
+	_tables_empty.text = tr("No open tables.")
+	box.add_child(_tables_empty)
+
+
+func _me_id() -> String:
+	var u: Variant = session.get("user") if session != null else null
+	return str(u.get("id", "")) if u is Dictionary else ""
+
+
+## Tavoli Limited da mostrare: i propri per primi, poi quelli dell'elenco pubblico.
+func _limited_tables() -> Array:
+	if lobby == null:
+		return []
+	var me := _me_id()
+	var seen := {}
+	var out: Array = []
+	var mine: Array = lobby.get("my_tables") if lobby.get("my_tables") is Array else []
+	var listed: Array = lobby.get("tables") if lobby.get("tables") is Array else []
+	for t in mine + listed:
+		if not t is TableInfo or seen.has(t.id) or not NowPanel.is_limited(t):
+			continue
+		seen[t.id] = true
+		out.append(t)
+	out.sort_custom(func(a: TableInfo, b: TableInfo) -> bool: return a.is_host(me) and not b.is_host(me))
+	return out
+
+
 func render_tables() -> void:
-	pass
+	if _table_list == null:
+		return
+	for c in _table_list.get_children():
+		c.queue_free()
+	_table_rows = []
+	var q := _table_search.text.strip_edges().to_lower()
+	var me := _me_id()
+	var busy := PlayScreen.table_busy_static()
+	for t: TableInfo in _limited_tables():
+		if q != "" and not NowPanel._table_search(t).to_lower().contains(q):
+			continue
+		var s := NowPanel._seats(t)
+		var full := s.x >= s.y or ((t.raw.get("openSeats") is float or t.raw.get("openSeats") is int) and int(t.raw["openSeats"]) <= 0)
+		var mine := t.is_host(me) or lobby.get("my_tables") is Array and (lobby.get("my_tables") as Array).any(func(m): return m is TableInfo and m.id == t.id)
+		var meta := " · ".join([NowPanel._table_format(t), NowPanel._seated_text(t)] + ([tr("Private")] if t.is_private else []))
+		var verb := tr("Open") if mine else (tr("Full") if full else tr("Join"))
+		_table_rows.append("%s — %s — %s" % [t.name, meta, verb])
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 12)
+		var v := VBoxContainer.new()
+		v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		var n := _label(14, PlayScreen.INK, false)
+		n.text = t.name
+		v.add_child(n)
+		var m := _label(12, PlayScreen.DIM, false)
+		m.text = meta
+		v.add_child(m)
+		row.add_child(v)
+		var b := PlayScreen.gold_button(verb, 13, Vector2(14, 5)) if verb == tr("Join") else PlayScreen.ghost_button(verb, 13, Vector2(14, 5))
+		b.disabled = verb == tr("Full") or (busy and verb == tr("Join"))
+		var id := t.id
+		if mine:
+			b.pressed.connect(func() -> void:
+				if shell != null:
+					shell.open_table(id))
+		elif not full:
+			b.pressed.connect(func() -> void: join_table(id))
+		row.add_child(b)
+		_table_list.add_child(row)
+	_tables_empty.visible = _table_rows.is_empty()
+	_new_table.disabled = busy
+
+
+## "Join" di un tavolo: restituisce l'errore ("" se riuscito), mostrato anche come toast.
+func join_table(id: String) -> String:
+	var err: String = await PlayScreen.run_table_action(self, "join", id)
+	if err != "" and shell != null:
+		shell.show_toast(err)
+	return err
+
+
+func _create_table(kind: String) -> void:
+	var err: String = await PlayScreen.run_table_action(self, "create", kind)
+	if err != "" and shell != null:
+		shell.show_toast(err)
+
+
+## Elenchi di `Lobby` mostrati (contratto con la Shell, come Gioca).
+func interest_lists() -> Array:
+	return ["lobbies", "lobbiesMine"]
 
 
 func _render_recent(hub: Dictionary) -> void:
@@ -409,3 +549,19 @@ func frames() -> Array[RankedFrame]:
 
 func recent_rows() -> Array:
 	return _recent_rows
+
+
+func table_rows() -> Array:
+	return _table_rows
+
+
+func tables_empty_text() -> String:
+	return _tables_empty.text if _tables_empty.visible else ""
+
+
+func new_table_menu() -> PopupMenu:
+	return _new_table.get_popup()
+
+
+func table_search() -> LineEdit:
+	return _table_search
