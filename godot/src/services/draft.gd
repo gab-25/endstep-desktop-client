@@ -13,7 +13,8 @@ signal state_changed(state: Dictionary)
 signal pack_ready()
 ## Avviso d'inattività: mancano `seconds` secondi alla scelta automatica (una volta per pacchetto).
 signal idle_warning(seconds: int)
-## Draft o sealed finito: `pool_ref` = `{source: "draft"|"sealed", id}` per la costruzione.
+## Draft o sealed finito: `pool_ref` = `{source: "draft"|"sealed"|"run", id}` per la costruzione
+## ("run" = draft di una run classificata, costruzione con `GET /api/ranked-draft/run/cards`).
 signal completed(pool_ref: Dictionary)
 ## Sessione chiusa dal server o lasciata ("" quando la lascia l'utente).
 signal ended(message: String)
@@ -38,6 +39,9 @@ var on_side: Array[String] = []
 var picking := false
 var last_error := ""
 var selected := ""
+## Draft del pod di una run classificata (`rankedRun` dello stato o di `DRAFT_COMPLETE`, o da chi
+## lo avvia): a fine draft il pool ha sorgente "run".
+var ranked_run := false
 
 var _active := false
 var _pool: Dictionary = {}
@@ -105,10 +109,13 @@ func _cells() -> Object:
 # --- sessione ------------------------------------------------------------------------------------
 
 ## Attiva la sessione del draft del tavolo `lid`. Senza `first` rilegge subito lo stato.
-func begin(lid: String, first: Dictionary = {}) -> void:
+func begin(lid: String, first: Dictionary = {}, is_ranked_run: bool = false) -> void:
 	if lid != lobby_id:
 		_close()
 		on_side = []
+		ranked_run = false
+	if is_ranked_run:
+		ranked_run = true
 	lobby_id = lid
 	_active = true
 	_pool = {}
@@ -123,12 +130,12 @@ func begin(lid: String, first: Dictionary = {}) -> void:
 
 ## Rientro (da "Yours" o dopo un riavvio): rilegge lo stato e attiva la sessione. false se il
 ## draft non c'è più o non è nostro (`last_error`).
-func resume_from_lobby(lid: String) -> bool:
+func resume_from_lobby(lid: String, is_ranked_run: bool = false) -> bool:
 	var r: Dictionary = await LimitedCore.fetch_state(_cells(), lid)
 	if not r["ok"]:
 		last_error = _load_error(int(r["status"]), str(r["error"]))
 		return false
-	begin(lid, r["data"])
+	begin(lid, r["data"], is_ranked_run)
 	return true
 
 
@@ -221,6 +228,8 @@ func _apply(raw: Variant) -> void:
 	var s: Variant = LimitedCore.parse_state(raw)
 	if s == null:
 		return
+	if raw is Dictionary and raw.get("rankedRun", false) == true:
+		ranked_run = true
 	var prev: Variant = null if state.is_empty() else state
 	if not LimitedCore.is_newer(prev, s):
 		return
@@ -251,7 +260,7 @@ func _pack_key(s: Dictionary) -> String:
 func _complete() -> void:
 	if not _pool.is_empty():
 		return
-	_pool = {"source": "draft", "id": draft_id}
+	_pool = {"source": "run" if ranked_run else "draft", "id": draft_id}
 	_active = false
 	_poll.stop()
 	_idle.stop()
@@ -376,6 +385,8 @@ func _on_message(type: String, payload: Dictionary) -> void:
 				if lid != "":
 					begin_sealed(lid)
 			elif draft_id != "" and str(payload.get("draftId", "")) == draft_id:
+				if payload.get("rankedRun", false) == true:
+					ranked_run = true
 				_complete()
 		"LISTS_CHANGED":
 			if _active and "activeDrafts" in (payload.get("lists", []) as Array):

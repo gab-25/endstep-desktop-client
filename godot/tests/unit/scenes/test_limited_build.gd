@@ -36,8 +36,10 @@ class SideDraft extends Node:
 class BuildShell extends Fakes.FakeShell:
 	var screens: Array = []
 	var decks_opened: Array = []
+	var shown := ""
 	func show_screen(id: String) -> void:
 		screens.append(id)
+		shown = id
 	func open_deck(id: String, _back: Dictionary = {}) -> void:
 		decks_opened.append(id)
 
@@ -226,3 +228,96 @@ func test_menu_della_carta_sposta() -> void:
 	assert_has(s.pool_names(), "Temporal Conqueror")
 	s.pool_strip().card_menu.emit("Temporal Conqueror", "sideboard", Vector2.ZERO)
 	assert_does_not_have(s.pool_names(), "Temporal Conqueror")
+
+
+
+const RFIX := "res://tests/fixtures/ranked/"
+
+
+func _serve_run(name: String) -> void:
+	http.set_route("/api/ranked-draft/run/cards", 200, FileAccess.get_file_as_string(RFIX + name + ".json"), JSON_H)
+
+
+func test_apre_la_run_con_deck_salvato() -> void:
+	_serve_run("run_cards_saved_bundle")
+	var s := _make()
+	assert_true(await s.open({"source": "run"}))
+	var basics := Array(LimitedCore.basics())
+	assert_eq(s.deck_names().filter(func(n): return not n in basics).size(), 4)
+	assert_eq(s.deck_names().size(), 9)
+	var c: Dictionary = s.basics_panel().counts()
+	assert_eq(c["Island"], 3)
+	assert_eq(c["Forest"], 2)
+	assert_eq(s.count_text(), "9/40")
+	assert_eq(s.pool_names().size(), 12)
+	assert_string_contains(s.title_text(), tr("Draft pool"))
+	assert_string_contains(s.hint_text(), "Take as long as you need.")
+	assert_eq(_reqs("/api/ranked-draft/run/cards").size(), 1)
+
+
+func test_banner_a_fine_draft() -> void:
+	_serve_run("run_cards_bundle")
+	var s := _make()
+	await s.open({"source": "run", "banner": true})
+	assert_string_contains(s.banner_text(), "Draft complete. Build a deck of at least 40 cards")
+	var t := _make()
+	_serve_run("run_cards_bundle")
+	await t.open({"source": "run"})
+	assert_eq(t.banner_text(), "")
+
+
+func test_sealed_run_tutto_nel_pool() -> void:
+	var v: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(RFIX + "run_cards_bundle.json"))
+	v["mode"] = "sealed"
+	http.set_route("/api/ranked-draft/run/cards", 200, JSON.stringify(v), JSON_H)
+	var s := _make()
+	assert_true(await s.open({"source": "run"}))
+	assert_true(s.deck_names().is_empty())
+	assert_eq(s.pool_names().size(), 16)
+	assert_string_contains(s.title_text(), tr("Sealed pool"))
+
+
+func _forty(s: LimitedBuildScreen) -> void:
+	s.basics_panel().add("Island", 40 - s.deck_names().size())
+
+
+func test_salva_la_run() -> void:
+	_serve_run("run_cards_bundle")
+	http.set_route("/api/ranked-draft/run/deck", 200, "{}", JSON_H)
+	var s := _make()
+	await s.open({"source": "run"})
+	s.move("Shock", false)
+	_forty(s)
+	await s.save()
+	var put := _reqs("/api/ranked-draft/run/deck")
+	assert_eq(put.size(), 1)
+	assert_eq(put[0]["method"], "PUT")
+	var body: Dictionary = JSON.parse_string(put[0]["body"])
+	assert_eq(body["mainboard"].size(), 40)
+	assert_eq(body["sideboard"], ["Shock"])
+	assert_eq(_reqs("/api/decks").size(), 0)
+	assert_eq(shell.shown, "limited")
+	assert_eq(side.cleared, 1)
+
+
+func test_run_illegale() -> void:
+	_serve_run("run_cards_bundle")
+	http.set_route("/api/ranked-draft/run/deck", 400, FileAccess.get_file_as_string(RFIX + "run_deck_illegal_bundle.json"), JSON_H)
+	var s := _make()
+	await s.open({"source": "run"})
+	_forty(s)
+	await s.save()
+	assert_string_contains(s.note_text(), "Mainboard has 39 cards")
+	assert_string_contains(s.note_text(), "This deck can't be used.")
+	assert_eq(shell.shown, "")
+	assert_false(s.save_button().disabled)
+
+
+func test_indietro_dalla_run() -> void:
+	_serve_run("run_cards_bundle")
+	var s := _make()
+	await s.open({"source": "run"})
+	s.go_back()
+	s.back_dialog().confirmed.emit()
+	assert_eq(shell.shown, "limited")
+	assert_eq(s.back_dialog().dialog_text, tr("Your pool stays with your run: you can build it later from Limited."))

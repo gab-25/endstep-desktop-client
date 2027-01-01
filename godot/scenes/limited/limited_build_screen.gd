@@ -5,6 +5,10 @@ extends Control
 ## Il deck si crea solo al salvataggio (`POST /api/decks`), poi il pool gli viene assegnato
 ## (claim); se il claim fallisce si ripete solo quello, senza duplicare il deck.
 ##
+## Sorgente "run" (draft classificato, progetto D): pool da `GET /api/ranked-draft/run/cards`, il
+## deck già salvato nella run si ripristina, il salvataggio è `PUT /api/ranked-draft/run/deck` e
+## si torna alla pagina Limited. Nessun timer.
+##
 ## Le pile e la striscia del pool sono i componenti dell'editor, sopra una bozza `LimitedDraft`:
 ## "+" prende una copia dal pool, "−" la rimanda nel pool (le terre base sono libere).
 
@@ -49,6 +53,9 @@ var _rule: Label
 var _save: Button
 var _back: Button
 var _note: Label
+var _hint: Label
+var _banner: HBoxContainer
+var _banner_text: Label
 var _piles: DeckPiles
 var _basics: BasicLandsPanel
 var _stats: DeckStats
@@ -114,6 +121,26 @@ func _build() -> void:
 	_note.add_theme_font_size_override("font_size", 13)
 	_note.add_theme_color_override("font_color", PlayScreen.RED)
 	root.add_child(_note)
+	_banner = HBoxContainer.new()
+	_banner.visible = false
+	_banner.add_theme_constant_override("separation", 10)
+	root.add_child(_banner)
+	_banner_text = Label.new()
+	_banner_text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_banner_text.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_banner_text.add_theme_font_size_override("font_size", 13)
+	_banner_text.add_theme_color_override("font_color", PlayScreen.INK)
+	_banner.add_child(_banner_text)
+	var close := PlayScreen.ghost_button(tr("Close"), 12, Vector2(10, 4))
+	close.tooltip_text = tr("Close the draft complete note")
+	close.pressed.connect(func() -> void: _banner.visible = false)
+	_banner.add_child(close)
+	_hint = Label.new()
+	_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_hint.add_theme_font_size_override("font_size", 12)
+	_hint.add_theme_color_override("font_color", PlayScreen.DIM)
+	_hint.visible = false
+	root.add_child(_hint)
 	var body := HBoxContainer.new()
 	body.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	body.add_theme_constant_override("separation", 18)
@@ -147,7 +174,7 @@ func _build() -> void:
 	_back_dialog.cancel_button_text = tr("Stay")
 	_back_dialog.confirmed.connect(func() -> void:
 		if shell != null:
-			shell.show_screen("play"))
+			shell.show_screen("limited" if _is_run() else "play"))
 	add_child(_back_dialog)
 	_render(true)
 
@@ -155,8 +182,13 @@ func _build() -> void:
 ## Apre il pool `{source: "draft"|"sealed", id}`. false se non si legge o è vuoto.
 func open(ref: Dictionary) -> bool:
 	_note.text = ""
-	var cells: Object = session.cell_api if session != null and "cell_api" in session else null
-	var r: Dictionary = await LimitedCore.fetch_pool(cells, str(ref.get("source", "draft")), str(ref.get("id", "")))
+	var run := str(ref.get("source", "")) == "run"
+	var r: Dictionary
+	if run:
+		r = await LimitedCore.fetch_run_pool(session.api if session != null and "api" in session else null)
+	else:
+		var cells: Object = session.cell_api if session != null and "cell_api" in session else null
+		r = await LimitedCore.fetch_pool(cells, str(ref.get("source", "draft")), str(ref.get("id", "")))
 	if not is_inside_tree():
 		return false
 	if not r["ok"]:
@@ -169,18 +201,29 @@ func open(ref: Dictionary) -> bool:
 	var side: Array = []
 	if str(_pool["source"]) == "draft" and draft_service != null and "on_side" in draft_service:
 		side = Array(draft_service.on_side)
-	var split: Dictionary = LimitedCore.initial_split(_pool, side)
+	if run and draft_service != null and "on_side" in draft_service and str(draft_service.get("draft_id")) == str(_pool.get("id", "")):
+		side = Array(draft_service.on_side)
+	var split: Dictionary = LimitedCore.run_initial_split(_pool, side) if run else LimitedCore.initial_split(_pool, side)
 	_draft = LimitedDraft.new(null, _info)
 	for n in split["deck"]:
 		_draft.load_card(n, "main")
 	for n in split["pool"]:
 		_draft.load_card(n, "sideboard")
+	var basics: Dictionary = split.get("basics", {})
+	for b in basics:
+		_draft.add(str(b), "main", int(basics[b]))
 	_draft.changed.connect(func() -> void: _render(false))
 	_ref = ref.duplicate()
 	_piles.draft = _draft
 	_side.draft = _draft
 	_basics.draft = _draft
-	_deck_id = draft_service.pending_deck(ref) if draft_service != null and draft_service.has_method("pending_deck") else ""
+	_deck_id = "" if run or draft_service == null or not draft_service.has_method("pending_deck") else draft_service.pending_deck(ref)
+	_hint.visible = run
+	_hint.text = tr("Take as long as you need. Your matches start once you submit it, and you can change it between matches.") if run else ""
+	_banner.visible = run and ref.get("banner", false) == true
+	_banner_text.text = tr("Draft complete.") + " " + tr("Build a deck of at least 40 cards from your pool and save it, then find your matches from Limited. There is no clock.") if _banner.visible else ""
+	_back_dialog.dialog_text = tr("Your pool stays with your run: you can build it later from Limited.") if run \
+			else tr("Your pool stays on the server: you can build it later from Yours.")
 	if catalog != null and catalog.has_method("request"):
 		catalog.request(_pool["cards"])
 	_render(true)
@@ -237,6 +280,9 @@ func save() -> void:
 	for c in _draft.cards("sideboard"):
 		for i in c.count:
 			side.append(c.name)
+	if _is_run():
+		await _save_run(deck, side, basics)
+		return
 	var name := LimitedCore.deck_name(str(_pool["source"]), Time.get_date_string_from_system())
 	var body: Dictionary = LimitedCore.deck_body(_pool, name, deck, side, basics)
 	var cells: Object = session.cell_api if session != null and "cell_api" in session else null
@@ -261,6 +307,33 @@ func save() -> void:
 			shell.show_screen("play")
 		return
 	if shell != null:
+		shell.show_toast(str(r["error"]) if str(r["error"]) != "" else tr("Failed to save deck"))
+	_render(false)
+
+
+func _is_run() -> bool:
+	return str(_pool.get("source", "")) == "run"
+
+
+## Salvataggio nella run: `PUT /api/ranked-draft/run/deck`, poi la pagina Limited. Un deck non
+## valido (`deck_illegal`) resta qui con i problemi nella nota.
+func _save_run(deck: Array, side: Array, basics: Dictionary) -> void:
+	_note.text = ""
+	var body: Dictionary = LimitedCore.run_deck_body(_pool, deck, side, basics)
+	var r: Dictionary = await LimitedCore.save_run_deck(session.api if session != null and "api" in session else null, body)
+	_saving = false
+	if r["ok"] and draft_service != null and draft_service.has_method("clear_pool"):
+		draft_service.clear_pool()
+	if not is_inside_tree():
+		return
+	if r["ok"]:
+		if shell != null:
+			shell.show_screen("limited")
+		return
+	var issues: Array = Array(r.get("issues", []))
+	if not issues.is_empty():
+		_note.text = "\n".join([str(r["error"])] + issues.map(func(i): return "• " + str(i)))
+	elif shell != null:
 		shell.show_toast(str(r["error"]) if str(r["error"]) != "" else tr("Failed to save deck"))
 	_render(false)
 
@@ -295,7 +368,8 @@ func before_leave() -> void:
 # --- accesso per i test --------------------------------------------------------------------------
 
 func title_text() -> String:
-	var kind := tr("Sealed pool") if str(_pool.get("source", "")) == "sealed" else tr("Draft pool")
+	var sealed := str(_pool.get("source", "")) == "sealed" or (_is_run() and str(_pool.get("mode", "")) == "sealed")
+	var kind := tr("Sealed pool") if sealed else tr("Draft pool")
 	return tr("Build your deck") + " · " + kind
 
 
@@ -327,6 +401,14 @@ func rule_text() -> String:
 
 func note_text() -> String:
 	return _note.text
+
+
+func hint_text() -> String:
+	return _hint.text
+
+
+func banner_text() -> String:
+	return _banner_text.text if _banner.visible else ""
 
 
 func save_button() -> Button:

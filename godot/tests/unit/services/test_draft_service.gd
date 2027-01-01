@@ -251,3 +251,30 @@ func test_deck_in_attesa_per_pool() -> void:
 	svc.set_pending_deck({"source": "draft", "id": "D9"}, "deck-1")
 	assert_eq(svc.pending_deck({"source": "draft", "id": "D9"}), "deck-1")
 	assert_eq(svc.pending_deck({"source": "sealed", "id": "D9"}), "")
+
+
+func test_fine_del_draft_della_run() -> void:
+	svc.begin(LOBBY, _state("draft_pick", "response"), true)
+	assert_true(svc.ranked_run)
+	sock.message.emit("DRAFT_COMPLETE", {"draftId": DRAFT, "lobbyId": LOBBY, "rankedRun": true})
+	assert_signal_emitted_with_parameters(svc, "completed", [{"source": "run", "id": DRAFT}])
+
+
+func test_ranked_run_dal_messaggio() -> void:
+	svc.begin(LOBBY, _state("draft_pick", "response"))
+	assert_false(svc.ranked_run)
+	sock.message.emit("DRAFT_COMPLETE", {"draftId": DRAFT, "lobbyId": LOBBY, "rankedRun": true})
+	assert_signal_emitted_with_parameters(svc, "completed", [{"source": "run", "id": DRAFT}])
+
+
+func test_ranked_run_dallo_stato() -> void:
+	var s: Dictionary = _state("draft_pick", "response")
+	s["rankedRun"] = true
+	svc.begin(LOBBY, s)
+	assert_true(svc.ranked_run)
+
+
+func test_nuovo_tavolo_azzera_ranked_run() -> void:
+	svc.begin(LOBBY, _state("draft_pick", "response"), true)
+	svc.begin("altro-tavolo", {})
+	assert_false(svc.ranked_run)
